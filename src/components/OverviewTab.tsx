@@ -2,6 +2,7 @@ import { ArrowRight, Check, Copy, Download } from 'lucide-react';
 import { EXTENSION_FILES, PREVIOUS_VERSION, REPO_SLUG, TARGET_VERSION } from '../data/extensionBundle';
 
 interface OverviewTabProps {
+  onOpenPreview: () => void;
   onOpenDiff: (fileName?: string) => void;
   onOpenSimulator: () => void;
   onOpenGitHubGuide: () => void;
@@ -59,9 +60,16 @@ const ROOT_CAUSES = [
     before: 'The character could only reply to your own comments, users could not publish their own posts or stories for her to react to, and captions dropped Character Card lore whenever active presets were enabled (or truncated description at 450 chars).',
     after: 'Adds per-comment and batch character replies to random people and you, adds a My Post / Your Story publisher with automatic character + follower comments and interactive Story Viewer replies, and always passes full Character Card job, occupation, personality, and lorebook details into captions.',
   },
+  {
+    index: '09',
+    title: 'WhatsApp (CharWA) groups, curated members, tons of history & polished 5-tab UI',
+    before: 'Only had an Instagram feed and a 4-column bottom bar that clipped the 5th tab, with no way to peek into her WhatsApp group chats or personal DMs.',
+    after: 'Adds a full WhatsApp tab (plus Wand & Drawer launchers) that auto-populates her groups & personal DMs inside Tauri, backfills +15 multi-day message history packs on demand, lets you curate every group member, and upgrades the entire phone UI with frosted headers and crisp 5-tab navigation.',
+  },
 ];
 
 export function OverviewTab({
+  onOpenPreview,
   onOpenDiff,
   onOpenSimulator,
   onOpenGitHubGuide,
@@ -87,28 +95,35 @@ export function OverviewTab({
             <span className="font-mono text-[#f87171]">-{totalRemoved}</span>
           </div>
           <h1 className="text-2xl font-semibold tracking-tight text-[#f8fafc] sm:text-3xl [text-wrap:balance]">
-            Active TauriTavern preset adherence fixed across all CharGram AI tasks
+            CharGram, WhatsApp (CharWA) &amp; Plot Director — polished for TauriTavern
           </h1>
           <p className="text-sm leading-relaxed text-[#94a3b8] sm:text-[15px]">
-            The updated v{TARGET_VERSION} extension files (<code className="font-mono text-[#cbd5e1]">manifest.json</code>, <code className="font-mono text-[#cbd5e1]">index.js</code>, <code className="font-mono text-[#cbd5e1]">style.css</code>, and <code className="font-mono text-[#cbd5e1]">README.md</code>) are placed directly at the repository root—push this workspace to a new GitHub repository via AI Studio&apos;s GitHub panel and install that repo URL straight into TauriTavern.
+            The updated v{TARGET_VERSION} extension files (<code className="font-mono text-[#cbd5e1]">manifest.json</code>, <code className="font-mono text-[#cbd5e1]">index.js</code>, <code className="font-mono text-[#cbd5e1]">style.css</code>, and <code className="font-mono text-[#cbd5e1]">README.md</code>) are placed directly at the repository root—push this workspace to GitHub and install straight into TauriTavern.
           </p>
         </div>
 
         <div className="flex flex-wrap items-center gap-3 shrink-0">
           <button
             type="button"
+            onClick={onOpenPreview}
+            className="inline-flex items-center gap-2 rounded-lg bg-[#00a884] px-4 py-2.5 text-sm font-semibold text-[#052215] transition-colors hover:bg-[#10b981] whitespace-nowrap shrink-0 cursor-pointer"
+          >
+            Try Live Phone UI
+            <ArrowRight className="h-4 w-4" aria-hidden="true" />
+          </button>
+          <button
+            type="button"
             onClick={() => onOpenDiff('index.js')}
             className="inline-flex items-center gap-2 rounded-lg bg-[#2563eb] px-4 py-2.5 text-sm font-medium text-white transition-colors hover:bg-[#1d4ed8] whitespace-nowrap shrink-0 cursor-pointer"
           >
-            Inspect Diff & Export Files
-            <ArrowRight className="h-4 w-4" aria-hidden="true" />
+            Inspect Diff &amp; Export
           </button>
           <button
             type="button"
             onClick={onOpenSimulator}
             className="inline-flex items-center gap-2 rounded-lg border border-[#2a3245] bg-[#131722] px-4 py-2.5 text-sm font-medium text-[#e2e8f0] transition-colors hover:border-[#3b4761] hover:bg-[#181e2c] whitespace-nowrap shrink-0 cursor-pointer"
           >
-            Test in Preset Simulator
+            Preset Simulator
           </button>
         </div>
       </section>

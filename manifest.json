@@ -1,11 +1,11 @@
 {
-  "display_name": "ComfyUI Ref Picker & IG",
+  "display_name": "ComfyUI Ref Picker, CharGram & WhatsApp",
   "loading_order": 50,
   "requires": [],
   "optional": [],
   "js": "index.js",
   "css": "style.css",
   "author": "Custom",
-  "version": "3.14.0",
+  "version": "3.15.1",
   "auto_update": false
 }

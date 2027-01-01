@@ -2,14 +2,16 @@ import { useCallback, useState } from 'react';
 import { Download } from 'lucide-react';
 import { DiffExportTab } from './components/DiffExportTab';
 import { GitHubGuideTab } from './components/GitHubGuideTab';
+import { LivePhonePreviewTab } from './components/LivePhonePreviewTab';
 import { OverviewTab } from './components/OverviewTab';
 import { PresetSimulatorTab } from './components/PresetSimulatorTab';
 import { FULL_GIT_PATCH, TARGET_VERSION } from './data/extensionBundle';
 
-type TabId = 'overview' | 'diff' | 'simulator' | 'github';
+type TabId = 'overview' | 'preview' | 'diff' | 'simulator' | 'github';
 
 const NAV_TABS: Array<{ id: TabId; label: string }> = [
   { id: 'overview', label: 'Overview' },
+  { id: 'preview', label: 'Live Preview' },
   { id: 'diff', label: 'Files & Diff' },
   { id: 'simulator', label: 'Preset Simulator' },
   { id: 'github', label: 'GitHub Push' },
@@ -126,19 +128,27 @@ export default function App() {
 
         <nav
           aria-label="Mobile navigation"
-          className="grid grid-cols-4 gap-1 border-t border-[#181e2c] px-3 py-2 md:hidden"
+          className="grid grid-cols-5 gap-1 border-t border-[#181e2c] px-2 py-2 md:hidden"
         >
           {NAV_TABS.map((tab) => {
             const active = activeTab === tab.id;
             const mobileLabel =
-              tab.id === 'diff' ? 'Files' : tab.id === 'simulator' ? 'Simulator' : tab.id === 'github' ? 'GitHub' : 'Overview';
+              tab.id === 'preview'
+                ? 'Phone'
+                : tab.id === 'diff'
+                  ? 'Files'
+                  : tab.id === 'simulator'
+                    ? 'Preset'
+                    : tab.id === 'github'
+                      ? 'GitHub'
+                      : 'Home';
             return (
               <button
                 key={tab.id}
                 type="button"
                 onClick={() => setActiveTab(tab.id)}
                 aria-current={active ? 'page' : undefined}
-                className={`rounded-md px-2 py-1.5 text-center text-xs font-medium whitespace-nowrap cursor-pointer ${
+                className={`rounded-md px-1.5 py-1.5 text-center text-xs font-medium whitespace-nowrap cursor-pointer ${
                   active ? 'bg-[#1c2538] text-white' : 'text-[#94a3b8] hover:text-[#e2e8f0]'
                 }`}
               >
@@ -152,6 +162,7 @@ export default function App() {
       <main className="mx-auto max-w-[1200px] px-4 py-8 sm:px-6 sm:py-10">
         {activeTab === 'overview' && (
           <OverviewTab
+            onOpenPreview={() => setActiveTab('preview')}
             onOpenDiff={handleOpenDiff}
             onOpenSimulator={() => setActiveTab('simulator')}
             onOpenGitHubGuide={() => setActiveTab('github')}
@@ -160,6 +171,8 @@ export default function App() {
             copiedKey={copiedKey}
           />
         )}
+
+        {activeTab === 'preview' && <LivePhonePreviewTab />}
 
         {activeTab === 'diff' && (
           <DiffExportTab

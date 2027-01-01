@@ -1,6 +1,23 @@
-# ComfyUI Ref Picker & CharGram (Instagram Extension for TauriTavern / SillyTavern)
+# ComfyUI Ref Picker, CharGram & WhatsApp (Extension for TauriTavern / SillyTavern)
 
-Turn your character into a living **Instagram-style feed (`CharGram`)** powered by **Gemma 4** (or any active TauriTavern LLM) + **ComfyUI Qwen-Image-2.1**, with a persistent reference photo library and Lasso/Crop/Resize editor.
+Turn your character's smartphone into a living **Instagram (`CharGram`) + WhatsApp (`CharWA`) + Plot Director** suite powered by **Gemma 4** (or any active TauriTavern LLM) + **ComfyUI Qwen-Image-2.1**, with a persistent reference photo library and Lasso/Crop/Resize editor.
+
+## What's New in v3.15.1
+- **Commenter Perspective Engine ("Who Am I? Why Am I Commenting? How Would I Actually Type?"):**
+  - **Private perspective-first reasoning (`who` → `text`):** Every AI Instagram comment, user-post reaction, and story reply now grounds the commenter's exact identity, anonymity level, and hidden motive privately inside `"who"` *before* writing `"text"` (e.g., an unfiltered shameless pervert / thirsty burner lurker vs. a cocky flirt vs. a petty/nosy acquaintance vs. a blunt IRL coworker/friend)—making unprompted comment threads genuinely vivid, varied, and rewarding.
+  - **Zero Prompt-Parroting + Automatic Anti-Echo Retry:** Typing a comment direction (or WhatsApp topic direction) now translates your intent into lived-in human speech instead of echoing or quoting your prompt wording/labels back. Includes a deterministic `isCommentEchoingDirection` guard that automatically retries once if the LLM parrots your direction literally.
+  - **Motive-Aware Character Replies (`angle` → `reply`):** When your character replies to comments (single or batch), she now silently reads *who* commented and *why* (including stored commenter `persona`) before crafting her comeback—cutting shutdowns or sly bait for shameless creeps, inside banter for coworkers, and personal chemistry for you.
+  - **Auto-Migration for Existing Users:** Automatically upgrades previous default Natural Prose & IG Voice prompts in Settings while keeping any custom-edited prompts untouched.
+
+## What's New in v3.15.0
+- **Polished, Lively & Intuitive Smartphone UI:**
+  - **Clean 5-tab bottom bar + top-bar Settings gear:** Fixed the old 4-column nav overflow and upgraded the phone overlay with frosted glass top/bottom bars, crisp active-tab accent indicators, smooth pop/slide micro-interactions, live unread badges, and automatic **CharGram ↔ WhatsApp Emerald** theme morphing.
+- **Full WhatsApp Feature (`CharWA` — Her Groups, Multi-Day History, Member Curation & Personal DMs):**
+  - **Auto-Populate Her Phone in 1 Click (`✨ Populate Her Phone`):** Generates 3–4 realistic WhatsApp Groups she's in (friends, workplace, family, or secret circles grounded in her Character Card, Lorebook, Plot Director & RP chat) PLUS 3–4 Personal 1-on-1 DMs—all generated directly inside TauriTavern with your active Chat Completion Preset as #1 authority.
+  - **Tons of Multi-Day Message History (`📜 +15 Earlier History` & `✨ Continue (+8)`):** Tap **+15 Earlier History** repeatedly inside any group or DM to backfill rich multi-day backstory (`2 WEEKS AGO`, `LAST WEEK`, `3 DAYS AGO`, `YESTERDAY`, `TODAY`) with quoted replies, double-texting, blue read ticks, and emoji reactions—or tap **Continue (+8)** with an optional topic/drama direction prompt to keep the chat alive.
+  - **Full Group & Member Curation (`👥 Curate`):** Create custom groups (`+ Group`), edit group name/icon/description, toggle whether `{{user}}` is in the group (or peek at her private groups), edit/add/remove every member's **Name, Role, Personality/Texting Style, and Admin badge**, or click **✨ AI Add Member** to invent someone new who fits the group's chemistry.
+  - **Personal Messages (`+ DM`) & Interactive Composer:** Generate or create private 1-on-1 DMs (with You or any contact from her life), send messages as **Her**, **You**, or **any curated member**, attach photos, quote-reply, react (`😂 ❤️ 👀`), inline-edit/delete messages, or click **Share to RP** to drop a peeking snippet straight into your main TauriTavern chat.
+  - **Quick Launch Anywhere:** Accessible from the bottom **WhatsApp** tab, the Extensions Drawer (**Open WhatsApp**), and the Wand Menu (**Open WhatsApp (CharWA)**).
 
 ## What's New in v3.14.0
 - **Upload Photos to Post Directly for Your Character (or You) + Auto-Vision:**

@@ -99,6 +99,9 @@ function loadPatchedExtensionFns(mockCtx: Record<string, unknown>, mockSettings:
     buildDirectChatCompletionVisionPayload,
     buildUploadedMediaRecord,
     isImageNotSeenResponse,
+    isCommentEchoingDirection,
+    LEGACY_NATURAL_PROSE_PROMPTS,
+    LEGACY_IG_COMMENT_STYLE_PROMPTS,
     DEFAULT_NATURAL_PROSE_PROMPT,
     DEFAULT_IG_COMMENT_STYLE_PROMPT,
     getNaturalProseGuide,
@@ -117,6 +120,20 @@ function loadPatchedExtensionFns(mockCtx: Record<string, unknown>, mockSettings:
     refinePlotWithLLM,
     refineSinglePlotBeatWithLLM,
     evaluatePlotProgressFromChat,
+    defaultWaData,
+    normalizeWaData,
+    createWaGroup,
+    createWaDm,
+    upsertWaMember,
+    removeWaMember,
+    appendWaMessages,
+    prependWaHistoryMessages,
+    getWaUnreadTotal,
+    generateWhatsAppWorldWithLLM,
+    generateWhatsAppGroupWithLLM,
+    generateWhatsAppDmWithLLM,
+    generateWhatsAppHistoryWithLLM,
+    generateWhatsAppMemberWithLLM,
     DEFAULT_SETTINGS,
     NEGATIVE_TURBO_PROMPT,
     NEGATIVE_DETAIL_PROMPT,
@@ -1233,7 +1250,7 @@ test('ACTUAL extension/index.js v3.12.0 upgrades IG comments, replies, stories, 
       if (joined.includes('"replies": [{"to":')) {
         return '{"replies":[{"to":"hana.rx","text":"@hana.rx Haha jangan jeles, iced matcha ni nyawa saya!"}]}';
       }
-      if (joined.includes('{"reply":')) {
+      if (joined.includes('"reply":')) {
         return '{"reply":"@hana.rx Haha shift petang tadi memang lenguh kaki!"}';
       }
       if (joined.includes('"replies": [{"author":')) {
@@ -2224,6 +2241,339 @@ test('ACTUAL extension/index.js v3.14.0 Plot Director builds arcs from user-give
   assert.ok(src.includes('id="crp-plot-ai-edit-btn"'), 'Plot tab must include AI Edit Whole Plot button');
   assert.ok(src.includes('data-act="ai-toggle"'), 'Each beat card must include per-beat AI Edit toggle');
 });
+
+test('ACTUAL extension/index.js v3.15.0 WhatsApp data model supports groups, personal DMs, member curation, multi-day history backfill & unread totals', () => {
+  const mockCtx = {
+    mainApi: 'openai',
+    name1: 'Syaheem',
+    name2: 'Maklang',
+    characterId: 0,
+    characters: [{ name: 'Maklang', data: { description: 'Warm, sharp-witted pharmacist.' } }],
+    chat: [],
+    extensionSettings: {},
+  };
+  const ext = loadPatchedExtensionFns(mockCtx, { useActivePreset: true });
+
+  // 1) Create a curated WhatsApp Group (peeking mode: user NOT included)
+  let wa = ext.defaultWaData();
+  const gRes = ext.createWaGroup(wa, {
+    name: 'Geng Klinik Malam',
+    emoji: '💊',
+    description: 'After-shift gossip & supper plans',
+    includeUser: false,
+    members: [
+      { name: 'Farah', role: 'Senior Nurse', personality: 'Blunt, gossips in caps', isAdmin: true },
+      { name: 'Hana', role: 'Junior Pharmacist', personality: 'Chaotic double-texter' },
+    ],
+  }, { name: 'Maklang' }, { name: 'Syaheem' });
+  wa = gRes.wa;
+  const grp = gRes.chat;
+  assert.equal(grp.type, 'group');
+  assert.equal(grp.members.length, 3, 'Must auto-include phone owner Maklang + 2 curated members');
+  assert.equal(grp.members[0].isChar, true);
+  assert.equal(grp.includeUser, false);
+
+  // 2) Curate members: add, edit, and remove (while protecting phone owner from deletion)
+  const addedM = ext.upsertWaMember(grp, { name: 'Nadia', role: 'Receptionist', personality: 'Dry humor' });
+  assert.equal(grp.members.length, 4);
+  ext.upsertWaMember(grp, { id: addedM.id, name: 'Nadia', role: 'Head Receptionist', personality: 'Dry humor, always online' });
+  assert.equal(grp.members.find((m: any) => m.id === addedM.id).role, 'Head Receptionist');
+  assert.equal(ext.removeWaMember(grp, '__char__'), false, 'Cannot remove the phone owner from her own group');
+  assert.equal(ext.removeWaMember(grp, addedM.id), true, 'Curated non-owner member can be removed cleanly');
+  assert.equal(grp.members.length, 3);
+
+  // 3) Append today's messages, then prepend earlier multi-day history without losing chronological order
+  ext.appendWaMessages(grp, [
+    { sender: 'Farah', text: 'Eh korang nak pergi mamak tak lepas ni?', dayLabel: 'TODAY', timeLabel: '10:15 PM' },
+    { sender: 'Maklang', text: 'Onz, tapi jangan lama sangat esok pagi aku ada shift.', dayLabel: 'TODAY', timeLabel: '10:16 PM', replyToSender: 'Farah', replyToText: 'nak pergi mamak' },
+  ], { charName: 'Maklang', userName: 'Syaheem', markUnread: true });
+  assert.equal(grp.messages.length, 2);
+  assert.equal(grp.messages[1].isChar, true);
+  assert.ok(grp.messages[1].replyToId, 'Reply quote must resolve to referenced message ID');
+
+  ext.prependWaHistoryMessages(grp, [
+    { sender: 'Hana', text: 'Last week punya roti canai banjir tu memang padu', dayLabel: '4 DAYS AGO', timeLabel: '9:05 PM' },
+    { sender: 'Maklang', text: 'Hahaha tu la aku dah cakap', dayLabel: '4 DAYS AGO', timeLabel: '9:07 PM' },
+  ], { charName: 'Maklang', userName: 'Syaheem' });
+  assert.equal(grp.messages.length, 4);
+  assert.equal(grp.messages[0].dayLabel, '4 DAYS AGO', 'Backfilled history must prepend before existing messages');
+  assert.equal(grp.messages[3].dayLabel, 'TODAY');
+
+  // 4) Create a Personal DM & verify unread totals across chats
+  const dmRes = ext.createWaDm(wa, {
+    name: 'Kak Mira',
+    contactRole: 'Older Sister',
+    contactPersonality: 'Nosy, caring, sends voice notes',
+    unreadCount: 3,
+  }, { name: 'Maklang' }, { name: 'Syaheem' });
+  wa = dmRes.wa;
+  assert.equal(dmRes.chat.type, 'dm');
+  assert.equal(wa.chats.length, 2);
+  assert.equal(ext.getWaUnreadTotal(wa), 4, 'Unread total must sum across group (1) and personal DM (3)');
+});
+
+test('ACTUAL extension/index.js v3.15.0 WhatsApp LLM generators populate groups + DMs, backfill tons of history, continue with direction, and AI-curate members', async () => {
+  const quietCalls: any[] = [];
+  const mockCtx = {
+    mainApi: 'openai',
+    name1: 'Syaheem',
+    name2: 'Maklang',
+    characterId: 0,
+    characters: [{ name: 'Maklang', data: { description: 'Pharmacist living in Shah Alam.', personality: 'Observant, warm, teasing.' } }],
+    chat: [{ is_user: true, is_system: false, name: 'Syaheem', mes: 'Maklang, tonight I am stopping by with teh tarik.' }],
+    extensionSettings: {},
+    chatCompletionSettings: {
+      prompt_order: [{ character_id: 100001, order: [{ identifier: 'main', enabled: true }] }],
+      prompts: [{ identifier: 'main', name: 'Main', role: 'system', content: 'Active TauriTavern preset #1 authority.' }],
+    },
+    generateQuietPrompt: async (opts: any) => {
+      quietCalls.push(opts);
+      const q = String(opts.quietPrompt || '');
+      if (q.includes('Generate 2 Groups and 2 Personal DMs')) {
+        return JSON.stringify({
+          chats: [
+            {
+              type: 'group',
+              name: 'Farmasi Squad',
+              emoji: '☕',
+              description: 'Shift swaps & tea',
+              includeUser: false,
+              unreadCount: 2,
+              members: [
+                { name: 'Farah', role: 'Coworker', personality: 'Blunt and hilarious', isAdmin: true },
+                { name: 'Zara', role: 'Intern', personality: 'Polite panic energy' },
+              ],
+              messages: [
+                { sender: 'Farah', text: 'Siapa ambik shift Sabtu ni wei', dayLabel: 'YESTERDAY', timeLabel: '8:10 PM' },
+                { sender: 'Maklang', isChar: true, text: 'Bukan aku haha aku dah cover minggu lepas', dayLabel: 'YESTERDAY', timeLabel: '8:12 PM', reactions: ['😂'] },
+              ],
+            },
+            {
+              type: 'dm',
+              name: 'Syaheem',
+              emoji: '❤️',
+              contactRole: 'You',
+              contactPersonality: 'Teasing',
+              isUserDm: true,
+              unreadCount: 1,
+              messages: [
+                { sender: 'Syaheem', isUser: true, text: 'Maklang dah balik ke?', dayLabel: 'TODAY', timeLabel: '7:40 PM' },
+                { sender: 'Maklang', isChar: true, text: 'Baru sampai rumah, kenapa?', dayLabel: 'TODAY', timeLabel: '7:42 PM' },
+              ],
+            },
+          ],
+        });
+      }
+      if (q.includes('BACKFILL EARLIER HISTORY MODE')) {
+        return JSON.stringify({
+          messages: [
+            { sender: 'Zara', text: 'Kaklin, mesin label rosak lagi pagi ni 😭', dayLabel: 'LAST WEEK', timeLabel: '9:15 AM' },
+            { sender: 'Maklang', isChar: true, text: 'Tarik plug tunggu 10 saat Zara, biasa okay balik tu', dayLabel: 'LAST WEEK', timeLabel: '9:17 AM' },
+          ],
+        });
+      }
+      if (q.includes('CONTINUE LIVE CHAT MODE')) {
+        return JSON.stringify({
+          messages: [
+            { sender: 'Farah', text: 'Eh Maklang, dengar cerita Syaheem datang bawak teh tarik malam ni 👀', dayLabel: 'TODAY', timeLabel: '8:30 PM', reactions: ['👀'] },
+            { sender: 'Maklang', isChar: true, text: 'Sibuk je kau Farah haha', dayLabel: 'TODAY', timeLabel: '8:31 PM', replyToSender: 'Farah', replyToText: 'bawak teh tarik' },
+          ],
+        });
+      }
+      if (q.includes('inventing ONE new curated member')) {
+        return JSON.stringify({
+          name: 'Dr. Amir',
+          role: 'Clinic Doctor',
+          personality: 'Deadpan one-word replies and random dad jokes',
+          isAdmin: false,
+        });
+      }
+      if (q.includes('private 1-on-1 WhatsApp DM')) {
+        return JSON.stringify({
+          name: 'Aina',
+          emoji: '🌸',
+          contactRole: 'Best Friend',
+          contactPersonality: 'Sharp, unfiltered, always asks for updates',
+          messages: [
+            { sender: 'Aina', text: 'Weiii update aku pasal malam tadi sekarang', dayLabel: 'TODAY', timeLabel: '9:00 AM' },
+            { sender: 'Maklang', isChar: true, text: 'Sabar lah baru bangun ni 😂', dayLabel: 'TODAY', timeLabel: '9:04 AM' },
+          ],
+        });
+      }
+      return JSON.stringify({
+        name: 'Family Raya Chat',
+        emoji: '🌙',
+        description: 'Chaotic aunties',
+        members: [{ name: 'Pak Long', role: 'Uncle', personality: 'Forwards morning quotes', isAdmin: true }],
+        messages: [{ sender: 'Pak Long', text: 'Selamat pagi semua', dayLabel: '2 DAYS AGO', timeLabel: '7:00 AM' }],
+      });
+    },
+  };
+
+  const ext = loadPatchedExtensionFns(mockCtx, { useActivePreset: true });
+  const ig: any = { whatsapp: ext.defaultWaData(), plot: ext.defaultPlotData() };
+
+  // 1) Auto-populate her phone with Groups + Personal DMs
+  const worldRes = await ext.generateWhatsAppWorldWithLLM(ig, { groupCount: 2, dmCount: 2 });
+  ig.whatsapp = worldRes.wa;
+  assert.equal(worldRes.createdChats.length, 2);
+  const groupChat = ig.whatsapp.chats.find((c: any) => c.type === 'group');
+  const dmChat = ig.whatsapp.chats.find((c: any) => c.type === 'dm');
+  assert.ok(groupChat && dmChat, 'World generation must produce both Group and Personal DM chats');
+  assert.equal(dmChat.isUserDm, true);
+
+  // 2) Backfill earlier multi-day history (prepends before existing messages)
+  const bfRes = await ext.generateWhatsAppHistoryWithLLM(ig, groupChat, { mode: 'backfill', count: 15 });
+  assert.equal(bfRes.added.length, 2);
+  assert.equal(groupChat.messages.length, 4);
+  assert.equal(groupChat.messages[0].dayLabel, 'LAST WEEK', 'Backfilled history must appear at the top of the timeline');
+
+  // 3) Continue chat with blunt author direction
+  const contRes = await ext.generateWhatsAppHistoryWithLLM(ig, groupChat, { mode: 'continue', count: 8, direction: 'Farah teases Maklang about Syaheem bringing teh tarik' });
+  assert.equal(contRes.added.length, 2);
+  assert.equal(groupChat.messages.length, 6);
+  assert.ok(groupChat.messages[5].text.includes('Farah'));
+  assert.ok(quietCalls.some((c) => c.quietPrompt.includes('Farah teases Maklang about Syaheem bringing teh tarik')));
+
+  // 4) AI-curate a brand new member into the group
+  const memRes = await ext.generateWhatsAppMemberWithLLM(ig, groupChat, 'dry clinic doctor');
+  assert.equal(memRes.member.name, 'Dr. Amir');
+  assert.ok(groupChat.members.some((m: any) => m.name === 'Dr. Amir'));
+
+  // 5) Generate a dedicated Personal DM contact & history
+  const newDm = await ext.generateWhatsAppDmWithLLM(ig, { contactName: 'Aina', contactRole: 'Best Friend' });
+  assert.equal(newDm.chat.name, 'Aina');
+  assert.equal(newDm.chat.messages.length, 2);
+
+  // 6) Verify UI hooks & polished 5-tab navigation in index.js and style.css
+  const src = fs.readFileSync(path.resolve(process.cwd(), 'index.js'), 'utf8');
+  const css = fs.readFileSync(path.resolve(process.cwd(), 'style.css'), 'utf8');
+  assert.ok(src.includes("'crp-wand-wa-btn'"), 'Wand menu must expose Open WhatsApp (CharWA)');
+  assert.ok(src.includes('id="crp-drawer-open-wa"'), 'Extensions drawer must expose Open WhatsApp');
+  assert.ok(src.includes('id="crp-ig-top-settings"'), 'Top bar must expose Settings gear icon');
+  assert.ok(src.includes('data-tab="whatsapp"'), 'Bottom nav must include WhatsApp tab');
+  assert.ok(src.includes('id="crp-wa-backfill"') && src.includes('id="crp-wa-toggle-curate"'), 'WhatsApp view must include History Backfill & Member Curation');
+  assert.ok(css.includes('.crp-wa-chat-view') && css.includes('#crp-ig-app.is-wa-theme'), 'style.css must include WhatsApp theme & chat styles');
+});
+
+test('ACTUAL extension/index.js v3.15.1 Commenter Perspective Engine prevents prompt echoing with automatic retry, enriches unprompted threads, reads motive in replies, and auto-migrates legacy prompts', async () => {
+  const quietCalls: any[] = [];
+  let commentAttempts = 0;
+
+  const mockCtx: any = {
+    mainApi: 'openai',
+    name1: 'Syaheem',
+    name2: 'Alin',
+    characterId: 0,
+    characters: [{ name: 'Alin', data: { description: 'Alin is a sharp clinical pharmacist in KL.', personality: 'Witty, composed, slightly teasing.' } }],
+    chat: [],
+    extensionSettings: {},
+    saveSettingsDebounced: () => {},
+    chatCompletionSettings: {
+      prompt_order: [{ character_id: 100001, order: [{ identifier: 'main', enabled: true }] }],
+      prompts: [{ identifier: 'main', name: 'Main', role: 'system', content: 'Uncensored master preset.' }],
+    },
+    generateQuietPrompt: async (opts: any) => {
+      quietCalls.push(opts);
+      const q = String(opts.quietPrompt || '');
+      if (q.includes('"angle"') && q.includes('"reply"')) {
+        return JSON.stringify({
+          angle: 'Shameless anonymous burner creeping on her figure -> dry amused shutdown',
+          reply: '@throwaway_99x simpan sikit mata tu bang, public account ni 😂',
+        });
+      }
+      if (q.includes('"replies"')) {
+        return JSON.stringify({
+          replies: [
+            { to: 'throwaway_99x', angle: 'Shameless lurker -> unbothered teasing roast', text: '@throwaway_99x berani komen pakai akaun kosong je ke?' },
+          ],
+        });
+      }
+      if (q.includes('MANDATORY USER COMMENT PROMPT')) {
+        commentAttempts += 1;
+        // First attempt parrots the user's prompt literally -> anti-echo guard must automatically retry!
+        if (commentAttempts === 1) {
+          return JSON.stringify({
+            comments: [
+              { author: 'bot1', who: 'pervert', text: 'I am a shameless pervert staring at her tight blouse curves' },
+              { author: 'bot2', who: 'pervert', text: 'Shameless pervert staring at her tight blouse curves right now' },
+            ],
+          });
+        }
+        // Retry produces authentic embodied speech without echoing the prompt wording
+        return JSON.stringify({
+          comments: [
+            { author: 'throwaway_99x', who: 'anonymous late-night burner fixated on how tight her top sits', text: 'butang baju tu macam nak tercabut dah kak, zoom 10x ni' },
+            { author: 'dark_lurker88', who: 'shameless lurker bold behind fake handle', text: 'kalau jumpa depan2 mau tak tidur malam tengok cutting macam ni' },
+          ],
+        });
+      }
+      // Unprompted generation returns rich contrasting perspectives
+      return JSON.stringify({
+        comments: [
+          { author: 'burner_kl09', who: 'shameless thirsty burner staring at her silhouette', text: 'makin lama makin bahaya post kaklin ni, berpeluh tengok' },
+          { author: 'farah_rx', who: 'clinic coworker teasing her after shift', text: 'eh tadi kat kaunter muka penat, kat ig terus model ye' },
+        ],
+      });
+    },
+  };
+
+  const ext = loadPatchedExtensionFns(mockCtx, { useActivePreset: true, useNaturalProse: true });
+
+  // 1) Pure anti-echo detector catches literal prompt parroting without false positives on embodied speech
+  const dir = 'Shameless pervert staring at her tight blouse curves';
+  assert.equal(ext.isCommentEchoingDirection('I am a shameless pervert staring at her tight blouse curves', dir), true);
+  assert.equal(ext.isCommentEchoingDirection('shameless pervert staring at tight blouse curves omg', dir), true);
+  assert.equal(ext.isCommentEchoingDirection('butang baju tu macam nak tercabut dah kak, zoom 10x ni', dir), false);
+  assert.equal(ext.isCommentEchoingDirection('Serius lah Kaklin, makin lawa lepas kerja ni', 'Everyone is brutally honest and boldly flirting about her fitted kebaya'), false);
+
+  // 2) Prompted generation detects parroted first draft, retries automatically, strips `who` from `text`, and preserves `persona`
+  const post: any = {
+    id: 'p_persp',
+    caption: 'Balik lambat harini',
+    prompt: 'Mirror selfie in fitted silk blouse after clinic shift.',
+    comments: [],
+  };
+  const directedComments = await ext.generateAiCommentsForPost(post, '', dir);
+  assert.equal(commentAttempts, 2, 'Anti-echo guard must automatically retry once when first draft parrots user direction');
+  assert.equal(directedComments.length, 2);
+  assert.ok(directedComments[0].text.includes('butang baju'), 'Retry output must replace parroted draft');
+  assert.equal(directedComments[0].who, undefined, 'Private `who` field must not leak onto comment object directly');
+  assert.ok(directedComments[0].persona.includes('anonymous late-night burner'), 'Normalized private `persona` should be retained for motive-aware replies');
+  assert.ok(quietCalls[0].quietPrompt.includes('ZERO PROMPT-PARROTING'), 'System prompt must explicitly forbid echoing prompt wording');
+  assert.ok(quietCalls[1].quietPrompt.includes('CRITICAL CORRECTION — DO NOT ECHO THE PROMPT'), 'Retry call must explicitly correct the echoed draft');
+
+  // 3) Unprompted generation uses rewarding perspective-first cast ("who am I, why am I commenting")
+  const unprompted = await ext.generateAiCommentsForPost(post, '', '');
+  assert.equal(unprompted.length, 2);
+  const unpromptedCall = quietCalls[2].quietPrompt;
+  assert.ok(unpromptedCall.includes('WHO AM I?'), 'Default IG Voice must embed 3-step Commenter Perspective Engine');
+  assert.ok(unpromptedCall.includes('who am I, why am I commenting on her'), 'Unprompted cast must ground each commenter perspective before typing');
+
+  // 4) Single & batch character replies read commenter motive (`angle` + `persona`) before crafting comeback
+  post.comments = directedComments.map((c: any, idx: number) => ({ id: `c_${idx}`, author: c.author, text: c.text, persona: c.persona, isChar: false }));
+  const singleReply = await ext.generateCharReplyToComment(post, post.comments[0], { handle: 'alin', displayName: 'Alin' });
+  assert.ok(singleReply.startsWith('@throwaway_99x '), 'Single reply must start with @handle and extract `reply` cleanly from angle+reply JSON');
+  const singlePrompt = quietCalls[3].quietPrompt;
+  assert.ok(singlePrompt.includes('"angle"') && singlePrompt.includes('anonymous late-night burner'), 'Single reply must pass stored commenter persona vibe and use private angle field');
+
+  const batchReplies = await ext.generateCharRepliesBatch(post, { handle: 'alin', displayName: 'Alin' }, 2, dir);
+  assert.equal(batchReplies.length, 1);
+  const batchPrompt = quietCalls[4].quietPrompt;
+  assert.ok(batchPrompt.includes('"angle"') && batchPrompt.includes('anonymous late-night burner'), 'Batch replies must inspect commenter motive before replying');
+
+  // 5) Legacy prompt auto-migration upgrades v3.14 defaults automatically while leaving custom prompts untouched
+  mockCtx.extensionSettings.comfy_ref_picker.prosePrompt = ext.LEGACY_NATURAL_PROSE_PROMPTS[1];
+  mockCtx.extensionSettings.comfy_ref_picker.igCommentStylePrompt = ext.LEGACY_IG_COMMENT_STYLE_PROMPTS[1];
+  const migrated = ext.getSettings();
+  assert.equal(migrated.prosePrompt, ext.DEFAULT_NATURAL_PROSE_PROMPT, 'v3.14 default prose prompt must auto-migrate to v3.15.1');
+  assert.equal(migrated.igCommentStylePrompt, ext.DEFAULT_IG_COMMENT_STYLE_PROMPT, 'v3.14 default IG voice prompt must auto-migrate to v3.15.1');
+
+  mockCtx.extensionSettings.comfy_ref_picker.igCommentStylePrompt = 'My custom hand-written IG style';
+  assert.equal(ext.getSettings().igCommentStylePrompt, 'My custom hand-written IG style', 'Custom user prompts must never be overwritten by migration');
+});
+
+
 
 
 
