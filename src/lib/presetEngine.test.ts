@@ -1988,6 +1988,29 @@ test('ACTUAL extension/index.js v3.14.0 supports uploading photos to post for th
   assert.ok(src.includes('id="crp-pf-upload-char"'), 'Profile tab must include Upload Post button for Character');
   assert.ok(src.includes('id="crp-st-upload-direct"'), 'Studio tab must include Upload Direct Post button for Character');
   assert.ok(src.includes('id="crp-ig-s-vision-quick-test"'), 'Settings must include inline Test Vision Now button & quick guide');
+  assert.ok(src.includes('id="crp-ig-s-vision-prompt"'), 'Settings must include editable Vision Inspection Prompt textarea');
+  assert.ok(ext.DEFAULT_SETTINGS.visionPrompt.includes('physical appearance & body'), 'Default Vision prompt must request concrete head-to-toe physical & outfit fit detail');
+
+  // 4) Vision supports long detailed descriptions (> 420 chars, up to 1100 chars) and respects custom settings.visionPrompt
+  const longDesc = 'A full-frame candid portrait showing her complete silhouette, natural proportions, posture, and warm skin tone under golden window light. '.repeat(5).trim();
+  const customVisCalls: string[] = [];
+  const ctxCustomVis: any = {
+    ...mockCtx,
+    generateQuietPrompt: async (opts: any) => {
+      customVisCalls.push(opts.quietPrompt);
+      return longDesc;
+    },
+  };
+  const extCustomVis = loadPatchedExtensionFns(ctxCustomVis, {
+    useActivePreset: true,
+    useVisionCaptioning: true,
+    visionPrompt: 'CUSTOM_BODY_FIT_FOCUS: Detail silhouette, posture, garment fit, and lighting clearly.',
+  });
+  const longPost: any = { id: 'p_long', dataUrl: sampleImg, caption: '', visionDesc: '' };
+  const outLong = await extCustomVis.inspectImageWithVision(longPost, '', { forceRefresh: true, throwOnFailure: true });
+  assert.ok(customVisCalls[0].includes('CUSTOM_BODY_FIT_FOCUS'), 'inspectImageWithVision must use editable settings.visionPrompt');
+  assert.ok(outLong.length > 500, 'Detailed Vision descriptions must NOT be truncated at 420 chars');
 });
+
 
 

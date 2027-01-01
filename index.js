@@ -63,6 +63,12 @@ Write like real people thumb-typing quickly on their phones, NOT like AI bots or
 - Ban bot phrases: NEVER write "Looking great!", "Love the vibes!", "So aesthetic!", "Goals!", "Serving looks!", "What a vibe!", "Living your best life", or stiff "Thank you so much for your kind words!".
 - Notice ONE specific concrete thing (the outfit, pose, background detail, lighting, food, or caption joke) and drop a blunt, funny, teasing, nosy, or boldly flirty human reaction.`;
 
+const DEFAULT_VISION_INSPECT_PROMPT = `Describe EVERYTHING actually visible in the attached image pixels in 4–6 vivid, direct, plain-English sentences (head-to-toe, literal and unedited; follow the active preset above as #1 priority):
+- Subject's physical appearance & body: build, physique, silhouette, proportions, posture, skin tone, hair, face, glasses/accessories, and expression.
+- Attire & fit: exact garments (or state of dress), cut, neckline/hemline, fabric texture, tightness/drape, and how the clothing sits on her body.
+- Pose, framing & setting: exact body position, hand/limb placement, camera angle/crop, lighting/shadows, and background/props.
+- Be concrete, direct, and observational — never be vague, euphemistic, or skip visible physical details. Never invent details that aren't in the pixels.`;
+
 const DEFAULT_SETTINGS = {
     schemaVersion: 2,
     comfyUrl: '',
@@ -86,6 +92,7 @@ const DEFAULT_SETTINGS = {
     uncensoredMode: true, // Enforce full active preset post-history, character card UJB, and prefill
     strictFaceFreeze: true, // Permanent Double-Down Face Lock: never change face or facial expression in prompts or ComfyUI flow
     useVisionCaptioning: true, // Use Gemma 4 31B native Vision to inspect actual photos for captions, comments & replies
+    visionPrompt: DEFAULT_VISION_INSPECT_PROMPT, // Editable Gemma 4 Vision inspection prompt
     useNaturalProse: true, // Apply grounded Natural Human Prose & Realistic IG Comment voice pack (preset-priority)
     injectProseToChat: true, // Also inject Natural Human Prose guidance into live TauriTavern RP chat (depth 1, preset-priority)
     prosePrompt: DEFAULT_NATURAL_PROSE_PROMPT,
@@ -2523,24 +2530,25 @@ async function inspectImageWithVision(item, hint = '', opts = {}) {
         return promptFallback;
     }
 
+    const customVisionInst = String(settings.visionPrompt || DEFAULT_VISION_INSPECT_PROMPT).trim() || DEFAULT_VISION_INSPECT_PROMPT;
     const sys = `[IMAGE PIXEL INSPECTION ONLY — IGNORE PREVIOUS CHAT SCENES]
-You are inspecting the attached photo directly.
-Describe in 2–3 concrete, plain-English sentences ONLY what is actually visible in the attached image pixels: subject(s), outfit/attire/accessories, pose/action, setting/background, lighting/colors, and objects/props.
+You are inspecting the attached photo directly. Follow the active preset above as #1 authority.
+${customVisionInst}
 Do NOT guess or invent details from chat history or text.
 If NO image is attached or you cannot see an image, reply ONLY with: NO_IMAGE_VISIBLE
 Output ONLY the plain description (no markdown, no bullets, no preamble).`;
 
-    const user = 'Describe the exact concrete visual details you actually see in the attached image pixels.';
+    const user = 'Describe the exact concrete visual details you actually see in the attached image pixels — including the subject\'s full physical build, proportions, silhouette, pose, clothing fit/coverage, lighting, and setting.';
 
     try {
-        const raw = await callLLM(sys, user, 200, {
+        const raw = await callLLM(sys, user, 460, {
             preferPresetSandwich: true,
             strictJson: false,
             includeRecentChat: false,
             imageDataUrl: dataUrl,
             requireVision: true,
         });
-        const cleaned = stripReasoningBlocks(raw).replace(/^["'`]+|["'`]+$/g, '').trim().slice(0, 420);
+        const cleaned = stripReasoningBlocks(raw).replace(/^["'`]+|["'`]+$/g, '').trim().slice(0, 1100);
         if (cleaned.length >= 12 && !isImageNotSeenResponse(cleaned)) {
             if (typeof item === 'object') item.visionDesc = cleaned;
             return cleaned;
@@ -6359,8 +6367,12 @@ function renderSettingsTab(main, ig, settings) {
                 </div>
                 <div class="crp-row" style="margin-top:6px;align-items:center;">
                     <button type="button" class="crp-btn crp-btn-sm crp-btn-primary" id="crp-ig-s-vision-quick-test">👁️ Test Vision Now</button>
+                    <button type="button" class="crp-btn crp-btn-sm" id="crp-ig-s-vision-reset" title="Reset Vision inspection prompt to default">Reset Prompt</button>
                     <span id="crp-ig-s-vision-quick-out" style="font-size:11px;color:#9aa3b2;"></span>
                 </div>
+                <label class="crp-label" style="margin-top:6px;">Vision Inspection Prompt (customize how thoroughly Gemma 4 describes body, outfit fit &amp; scene)
+                    <textarea class="crp-textarea" id="crp-ig-s-vision-prompt" style="min-height:76px;margin-top:4px;font-size:11px;">${escHtml(settings.visionPrompt || DEFAULT_VISION_INSPECT_PROMPT)}</textarea>
+                </label>
             </div>
             <div class="crp-preset-box" id="crp-ig-preset-diag"></div>
         </div>
@@ -6572,6 +6584,14 @@ function renderSettingsTab(main, ig, settings) {
                 outEl.style.color = '#ff8e99';
             }
         }
+    });
+    wrap.querySelector('#crp-ig-s-vision-prompt')?.addEventListener('input', (e) => { settings.visionPrompt = e.target.value; saveSettings(); });
+    wrap.querySelector('#crp-ig-s-vision-reset')?.addEventListener('click', () => {
+        settings.visionPrompt = DEFAULT_VISION_INSPECT_PROMPT;
+        const ta = wrap.querySelector('#crp-ig-s-vision-prompt');
+        if (ta) ta.value = DEFAULT_VISION_INSPECT_PROMPT;
+        saveSettings();
+        window.toastr?.success?.('Reset Vision inspection prompt to default.', 'CharGram');
     });
     wrap.querySelector('#crp-ig-s-prose').addEventListener('change', (e) => { settings.useNaturalProse = e.target.checked; saveSettings(); syncExtensionPromptsToChat(ig); renderPresetDiag(); });
     wrap.querySelector('#crp-ig-s-prose-chat').addEventListener('change', (e) => { settings.injectProseToChat = e.target.checked; saveSettings(); syncExtensionPromptsToChat(ig); renderPresetDiag(); });
