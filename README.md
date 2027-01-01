@@ -2,6 +2,12 @@
 
 Turn your character into a living **Instagram-style feed (`CharGram`)** powered by **Gemma 4** (or any active TauriTavern LLM) + **ComfyUI Qwen-Image-2.1**, with a persistent reference photo library and Lasso/Crop/Resize editor.
 
+## What's New in v3.11.0
+- **Full Uncensored Preset Enforcement across the entire extension:**
+  - **Complete preset & jailbreak extraction:** Reads live preset prompts from `chatCompletionSettings` / `oai_settings` / `PresetManager`, falls back to `jailbreak_prompt` / `nsfw_prompt` / `main_prompt` when enabled built-in entries have empty content, includes Character Card `post_history_instructions` (UJB) & `system_prompt`, and detects all assistant prefill fields (`assistant_prefill`, `prefill`, `start_reply_with`).
+  - **Universal string + prefill Main API sandwich & JSON prefill preservation:** Works on every TauriTavern / SillyTavern build (both structured-array and string+`prefill` `generateRaw`), preserves your uncensoring assistant prefill even on JSON calls (posts, comments, replies, story replies), routes Bios & Status Notes through the full preset sandwich, and automatically preserves jailbreak entries whose `injection_trigger` excludes `quiet`.
+  - **Stronger refusal detection & continuation-prefill recovery:** Catches subtle, Malay, JSON-embedded, and reference-image-mentioning refusals, automatically retries with a continuation prefill if an upstream model refuses, and removes safety-trigger words and forced-clothing phrasing from image prompts.
+
 ## What's New in v3.10.2
 - **Warm public follower replies using "saya", "Kaklin", or "Alin" (never DM refusals):** Fixed follower & story reply prompts so she always replies warmly and naturally to public followers/mutuals using **"saya"**, **"Kaklin"**, or **"Alin"** instead of **"Maklang"** (which stays reserved exclusively for talking directly to you), without triggering "don't open DMs from strangers" refusals.
 
