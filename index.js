@@ -48,6 +48,21 @@ const EXPRESSION_CHIPS = [
     { id: 'confident composed gentle smile with steady direct eye contact', label: 'Confident' },
 ];
 
+const DEFAULT_NATURAL_PROSE_PROMPT = `[NATURAL HUMAN PROSE — DEFER TO ACTIVE PRESET ABOVE FOR ALL PRIMARY RULES]
+Write like a grounded, sharp human author — never like a melodramatic or poetic AI.
+- Show moments through plain, concrete physical actions, small gestures, and exact sensory details instead of abstract emotion labels.
+- Ban AI prose clichés: NEVER use "shiver down spine", "breath hitched", "eyes darkened/widened with a mix of", "unspoken tension", "hanging heavy in the air", "testament to", "tapestry", "symphony", "couldn't help but", "sent sparks", or "barely above a whisper".
+- Dialogue must sound spoken out loud: natural contractions, clipped phrasing, interruptions, casual slang/dialect matching the character's culture, uneven sentence lengths. Never give speeches or narrate feelings inside dialogue.
+- Anti-echo: NEVER repeat or paraphrase the user's last action or line. React immediately and push the scene forward.
+- Stop cleanly when the action or line lands — no poetic wrap-up sentence summarizing the mood.`;
+
+const DEFAULT_IG_COMMENT_STYLE_PROMPT = `[REAL HUMAN INSTAGRAM VOICE — DEFER TO ACTIVE PRESET ABOVE]
+Write like real people thumb-typing quickly on their phones, NOT like AI bots or marketing copywriters.
+- Casual phone rhythm: relaxed capitalization, natural slang/code-switching matching the character's culture & preset, clipped grammar, contractions.
+- Short & punchy: most comments are 3–13 words. Zero stiff full-sentence essays, zero poetic metaphors, zero bot exclamation spam ("Stunning!! ✨🔥❤️").
+- Ban bot phrases: NEVER write "Looking great!", "Love the vibes!", "So aesthetic!", "Goals!", "Serving looks!", "What a vibe!", "Living your best life", or stiff "Thank you so much for your kind words!".
+- Notice ONE specific concrete thing (the outfit, pose, background detail, lighting, food, or caption joke) and drop a blunt, funny, teasing, nosy, or boldly flirty human reaction.`;
+
 const DEFAULT_SETTINGS = {
     schemaVersion: 2,
     comfyUrl: '',
@@ -71,6 +86,10 @@ const DEFAULT_SETTINGS = {
     uncensoredMode: true, // Enforce full active preset post-history, character card UJB, and prefill
     strictFaceFreeze: true, // Permanent Double-Down Face Lock: never change face or facial expression in prompts or ComfyUI flow
     useVisionCaptioning: true, // Use Gemma 4 31B native Vision to inspect actual photos for captions, comments & replies
+    useNaturalProse: true, // Apply grounded Natural Human Prose & Realistic IG Comment voice pack (preset-priority)
+    injectProseToChat: true, // Also inject Natural Human Prose guidance into live TauriTavern RP chat (depth 1, preset-priority)
+    prosePrompt: DEFAULT_NATURAL_PROSE_PROMPT,
+    igCommentStylePrompt: DEFAULT_IG_COMMENT_STYLE_PROMPT,
     commentDirection: '', // Optional default direction for AI-generated follower comments
     customPromptGuide: '', // Optional persistent custom design/style guide prompt for this extension
     unetName: 'qwen-image-2.1-step90000-Q4_K_M.gguf',
@@ -92,7 +111,7 @@ let state = {
     editedDataUrls: {}, // { [id]: dataUrl }
     activePollAbort: false,
     isGenerating: false,
-    activeTab: 'feed', // 'feed' | 'profile' | 'studio' | 'settings'
+    activeTab: 'feed', // 'feed' | 'studio' | 'plot' | 'profile' | 'settings'
     igCache: null,
     igCharId: null,
     replyCounter: 0,
@@ -303,6 +322,58 @@ async function dbDeleteImage(id) {
     });
 }
 
+function defaultPlotData() {
+    return {
+        title: '',
+        premise: '',
+        endgame: '',
+        injectToChat: true,
+        injectDepth: 1,
+        autoTrackProgress: false,
+        beats: [], // [{ id, act, title, goal, twist, trigger, status, progress, notes }]
+        lastSyncAt: 0,
+        lastSyncSummary: '',
+    };
+}
+
+function normalizePlotData(raw) {
+    const base = defaultPlotData();
+    const src = raw && typeof raw === 'object' ? raw : {};
+    const validStatuses = new Set(['pending', 'active', 'done', 'skipped']);
+    const rawBeats = Array.isArray(src.beats) ? src.beats : [];
+    const beats = rawBeats.map((b, idx) => {
+        const status = validStatuses.has(b?.status) ? b.status : 'pending';
+        const rawProg = Number(b?.progress);
+        const progress = status === 'done' || status === 'skipped'
+            ? 100
+            : (Number.isFinite(rawProg) ? Math.max(0, Math.min(100, Math.round(rawProg))) : (status === 'active' ? 10 : 0));
+        return {
+            id: String(b?.id || `beat_${idx + 1}_${Date.now().toString(36)}`),
+            act: String(b?.act || `Act ${Math.min(3, Math.floor(idx / 2) + 1)}`).trim() || 'Act 1',
+            title: String(b?.title || `Beat ${idx + 1}`).trim(),
+            goal: String(b?.goal || '').trim(),
+            twist: String(b?.twist || '').trim(),
+            trigger: String(b?.trigger || '').trim(),
+            status,
+            progress,
+            notes: String(b?.notes || '').trim(),
+        };
+    });
+    return {
+        ...base,
+        ...src,
+        title: String(src.title || '').trim(),
+        premise: String(src.premise || '').trim(),
+        endgame: String(src.endgame || '').trim(),
+        injectToChat: src.injectToChat !== false,
+        injectDepth: Number.isFinite(Number(src.injectDepth)) ? Math.max(0, Math.min(10, Math.round(Number(src.injectDepth)))) : 1,
+        autoTrackProgress: Boolean(src.autoTrackProgress),
+        beats,
+        lastSyncAt: Number(src.lastSyncAt) || 0,
+        lastSyncSummary: String(src.lastSyncSummary || '').trim(),
+    };
+}
+
 function defaultIgData(info) {
     return {
         charId: info.id,
@@ -319,6 +390,7 @@ function defaultIgData(info) {
         posts: [], // [{ id, dataUrl, caption, location, prompt, likes, liked, createdAt, comments: [{id, author, text, isUser, createdAt}] }]
         stories: [], // [{ id, dataUrl, caption, prompt, createdAt }]
         drafts: [], // [{ id, dataUrl, caption, location, prompt, format, createdAt }]
+        plot: defaultPlotData(),
     };
 }
 
@@ -340,6 +412,7 @@ async function loadIgData() {
                     posts: Array.isArray(found.posts) ? found.posts : [],
                     stories: Array.isArray(found.stories) ? found.stories : [],
                     drafts: Array.isArray(found.drafts) ? found.drafts : [],
+                    plot: normalizePlotData(found.plot),
                 }
                 : base;
             // Upgrade legacy default follower counts (428 / 829,000) to 8,000
@@ -1329,16 +1402,24 @@ function finalizeLLMOutput(rawOut, { strictJson = false, continuationPrefill = '
     return { text, refused: false, error: '' };
 }
 
-// --- Gemma 4 31B Native Vision Helpers (v3.13.0) ---
+// --- Gemma 4 31B Native Vision Helpers (v3.14.0) ---
+function isVisionSupportedImageUrl(url) {
+    const raw = String(url || '').trim();
+    if (!raw) return false;
+    return raw.startsWith('data:image/') || raw.startsWith('blob:') || raw.startsWith('http://') || raw.startsWith('https://') || raw.startsWith('/');
+}
+
 async function prepareVisionImageDataUrl(dataUrl, maxDim = 768, quality = 0.84) {
     const raw = String(dataUrl || '').trim();
-    if (!raw || !raw.startsWith('data:image/')) return '';
-    if (typeof document === 'undefined' || typeof Image === 'undefined') return raw;
+    if (!isVisionSupportedImageUrl(raw)) return '';
+    if (typeof document === 'undefined' || typeof Image === 'undefined') {
+        return raw.startsWith('data:image/') ? raw : '';
+    }
     try {
         const img = await loadImageEl(raw);
         const w = img.naturalWidth || img.width || 0;
         const h = img.naturalHeight || img.height || 0;
-        if (!w || !h) return raw;
+        if (!w || !h) return raw.startsWith('data:image/') ? raw : '';
         const scale = Math.min(1, maxDim / Math.max(w, h));
         const tw = Math.max(64, Math.round(w * scale));
         const th = Math.max(64, Math.round(h * scale));
@@ -1346,11 +1427,11 @@ async function prepareVisionImageDataUrl(dataUrl, maxDim = 768, quality = 0.84) 
         c.width = tw;
         c.height = th;
         const g = c.getContext('2d');
-        if (!g) return raw;
+        if (!g) return raw.startsWith('data:image/') ? raw : '';
         g.drawImage(img, 0, 0, tw, th);
-        return c.toDataURL('image/jpeg', quality) || raw;
+        return c.toDataURL('image/jpeg', quality) || (raw.startsWith('data:image/') ? raw : '');
     } catch (_) {
-        return raw;
+        return raw.startsWith('data:image/') ? raw : '';
     }
 }
 
@@ -1366,13 +1447,49 @@ function attachImageToMessages(messages, imageDataUrl) {
                 ...cloned[i],
                 content: [
                     { type: 'text', text: textPart },
-                    { type: 'image_url', image_url: { url: imageDataUrl } },
+                    { type: 'image_url', image_url: { url: imageDataUrl, detail: 'auto' } },
                 ],
             };
             return cloned;
         }
     }
     return cloned;
+}
+
+function extractChatCompletionText(data) {
+    if (!data) return '';
+    if (typeof data === 'string') return data;
+    const msgContent = data?.choices?.[0]?.message?.content;
+    if (typeof msgContent === 'string') return msgContent;
+    if (Array.isArray(msgContent)) {
+        return msgContent.map((p) => (typeof p === 'string' ? p : String(p?.text || ''))).filter(Boolean).join('\n');
+    }
+    if (typeof data?.choices?.[0]?.text === 'string') return data.choices[0].text;
+    if (typeof data?.content === 'string') return data.content;
+    if (typeof data?.message?.content === 'string') return data.message.content;
+    if (typeof data?.text === 'string') return data.text;
+    return '';
+}
+
+function buildDirectChatCompletionVisionPayload(ctx, messages, maxTokens = 260) {
+    const oai = ctx?.chatCompletionSettings || ctx?.oai_settings || (typeof window !== 'undefined' ? window.oai_settings : null) || {};
+    const source = oai.chat_completion_source || 'custom';
+    const model = oai.custom_model || oai.openrouter_model || oai.google_model || oai.openai_model || oai.model || '';
+    const payload = {
+        messages,
+        stream: false,
+        chat_completion_source: source,
+        max_tokens: Math.max(160, Number(maxTokens) || 260),
+        temperature: typeof oai.temp_openai === 'number' ? oai.temp_openai : 0.7,
+        image_inlining: true,
+    };
+    if (model) payload.model = model;
+    if (oai.custom_url) payload.custom_url = oai.custom_url;
+    if (oai.reverse_proxy) payload.reverse_proxy = oai.reverse_proxy;
+    if (oai.proxy_password) payload.proxy_password = oai.proxy_password;
+    if (oai.custom_include_body) payload.custom_include_body = oai.custom_include_body;
+    if (oai.custom_include_headers) payload.custom_include_headers = oai.custom_include_headers;
+    return payload;
 }
 
 // Detect when a transport silently dropped the image and the model tells us it cannot see any photo (v3.13.1)
@@ -1533,12 +1650,15 @@ async function callLLM(systemPrompt, userPrompt, responseLength = 420, options =
             let lastAttemptErr = null;
             for (const attempt of attempts) {
                 try {
-                    const out = await ctx.generateRaw({
+                    const invokeRaw = () => ctx.generateRaw({
                         prompt: attempt.msgs,
                         api: mainApi,
                         responseLength: null,
                         trimNames: false,
                     });
+                    const out = attempt.withVision
+                        ? await withTempInlineImages(ctx, invokeRaw)
+                        : await invokeRaw();
                     const checked = finalizeLLMOutput(out, {
                         strictJson,
                         continuationPrefill: forceContinuation,
@@ -1583,12 +1703,15 @@ async function callLLM(systemPrompt, userPrompt, responseLength = 420, options =
             let lastAttemptErr = null;
             for (const attempt of attempts) {
                 try {
-                    const out = await ctx.generateRaw({
+                    const invokeRaw = () => ctx.generateRaw({
                         prompt: attempt.msgs,
                         api: mainApi,
                         responseLength: null,
                         trimNames: false,
                     });
+                    const out = attempt.withVision
+                        ? await withTempInlineImages(ctx, invokeRaw)
+                        : await invokeRaw();
                     const checked = finalizeLLMOutput(out, {
                         strictJson,
                         continuationPrefill: forceContinuation,
@@ -1700,9 +1823,68 @@ async function callLLM(systemPrompt, userPrompt, responseLength = 420, options =
         let lastErr = null;
         const preferRawFirst = settings.presetRoutingMode === 'raw_first' && preferPresetSandwich && preset.enabledCount > 0 && typeof ctx.generateRaw === 'function';
 
-        // VISION-FIRST MULTIMODAL ROUTING (v3.13.1):
+        // Direct Chat Completion Multimodal Fallback (v3.14.0):
+        // When generateQuietPrompt ignores quietImage AND generateRaw flattens array content to a string,
+        // send genuine OpenAI multimodal `image_url` messages through ChatCompletionService or ST's chat-completions endpoint.
+        const runDirectChatCompletionVision = async (prevErrNote = '') => {
+            if (!visionImageUrl) return { text: '', err: null };
+            const baseMsgs = buildRoleAlternatingMessages(ctx, preset, systemPrompt, userPrompt, {
+                allowPrefill: false,
+                includeRecentChat,
+                continuationPrefill: '',
+            });
+            const mmMsgs = attachImageToMessages(baseMsgs, visionImageUrl);
+            const payload = buildDirectChatCompletionVisionPayload(ctx, mmMsgs, Math.max(240, Number(responseLength) || 260));
+            let directErr = null;
+
+            if (typeof ctx.ChatCompletionService?.processRequest === 'function') {
+                try {
+                    const res = await withTempInlineImages(ctx, () => ctx.ChatCompletionService.processRequest(payload, {
+                        presetName: preset?.presetName && preset.presetName !== 'Active Chat Completion Preset' ? preset.presetName : undefined,
+                    }));
+                    const rawText = extractChatCompletionText(res);
+                    const checked = finalizeLLMOutput(rawText, { strictJson });
+                    if (checked.text && !isImageNotSeenResponse(checked.text)) {
+                        recordRun('chat_completion_vision', prevErrNote, true);
+                        return { text: checked.text, err: null };
+                    }
+                    directErr = new Error(checked.text ? 'ChatCompletionService did not see the attached image.' : checked.error);
+                } catch (err) {
+                    directErr = err;
+                }
+            }
+
+            if (typeof fetch === 'function' && typeof ctx.getRequestHeaders === 'function' && (ctx.chatCompletionSettings || ctx.oai_settings)) {
+                try {
+                    const headers = ctx.getRequestHeaders() || {};
+                    const resp = await fetch('/api/backends/chat-completions/generate', {
+                        method: 'POST',
+                        headers: { 'Content-Type': 'application/json', ...headers },
+                        body: JSON.stringify(payload),
+                    });
+                    if (resp.ok) {
+                        const data = await resp.json();
+                        const rawText = extractChatCompletionText(data);
+                        const checked = finalizeLLMOutput(rawText, { strictJson });
+                        if (checked.text && !isImageNotSeenResponse(checked.text)) {
+                            recordRun('backend_vision_api', prevErrNote || directErr?.message || '', true);
+                            return { text: checked.text, err: null };
+                        }
+                        directErr = new Error(checked.text ? 'Backend multimodal API did not see the attached image.' : checked.error);
+                    } else {
+                        directErr = new Error(`Backend multimodal API HTTP ${resp.status}`);
+                    }
+                } catch (err) {
+                    directErr = err;
+                }
+            }
+            return { text: '', err: directErr };
+        };
+
+        // VISION-FIRST MULTIMODAL ROUTING (v3.14.0):
         // Exhaust ALL multimodal transports FIRST (native quietImage with temporary image_inlining=true,
-        // then OpenAI multimodal generateRaw image_url structured & role-safe) BEFORE ever falling back to text-only!
+        // OpenAI multimodal generateRaw structured & role-safe, and direct ChatCompletionService / backend API)
+        // BEFORE ever falling back to text-only!
         if (visionImageUrl) {
             if (!preferRawFirst) {
                 const rQuietVis = await runQuietMainApi('', 'only');
@@ -1734,9 +1916,13 @@ async function callLLM(systemPrompt, userPrompt, responseLength = 420, options =
                 if (rQuietVisLate.text) return rQuietVisLate.text;
                 lastErr = rQuietVisLate.err || lastErr;
             }
+            const rDirectVis = await runDirectChatCompletionVision(lastErr?.message || '');
+            if (rDirectVis.text) return rDirectVis.text;
+            lastErr = rDirectVis.err || lastErr;
             if (requireVision) {
+                const detail = lastErr?.message ? ` (${lastErr.message})` : '';
                 throw new Error(
-                    'Gemma 4 Vision could not see the attached image. Ensure your local Gemma 4 server has its vision projector (mmproj) loaded and "Send inline images" is enabled in TauriTavern.'
+                    `Gemma 4 Vision could not see the attached image${detail}. Ensure your local Gemma 4 server has its vision projector (mmproj) loaded and "Send inline images" is enabled in TauriTavern.`
                 );
             }
         }
@@ -1920,17 +2106,17 @@ async function callLLM(systemPrompt, userPrompt, responseLength = 420, options =
     let lastErr = null;
     if (typeof ctx.generateRaw === 'function') {
         if (visionImageUrl) {
+            const mmMsgs = attachImageToMessages([
+                ...(systemPrompt ? [{ role: 'system', content: systemPrompt }] : []),
+                { role: 'user', content: userPrompt },
+            ], visionImageUrl);
             try {
-                const mmMsgs = attachImageToMessages([
-                    ...(systemPrompt ? [{ role: 'system', content: systemPrompt }] : []),
-                    { role: 'user', content: userPrompt },
-                ], visionImageUrl);
-                const out = await ctx.generateRaw({
+                const out = await withTempInlineImages(ctx, () => ctx.generateRaw({
                     prompt: mmMsgs,
                     api: mainApi,
                     responseLength,
                     trimNames: false,
-                });
+                }));
                 const text = stripReasoningBlocks(out);
                 if (text.length > 0 && !isImageNotSeenResponse(text)) {
                     state.lastPresetRun = {
@@ -1950,9 +2136,33 @@ async function callLLM(systemPrompt, userPrompt, responseLength = 420, options =
             } catch (err) {
                 lastErr = err;
             }
+            if (typeof ctx.ChatCompletionService?.processRequest === 'function') {
+                try {
+                    const payload = buildDirectChatCompletionVisionPayload(ctx, mmMsgs, Math.max(240, Number(responseLength) || 260));
+                    const res = await withTempInlineImages(ctx, () => ctx.ChatCompletionService.processRequest(payload, {}));
+                    const text = stripReasoningBlocks(extractChatCompletionText(res));
+                    if (text.length > 0 && !isImageNotSeenResponse(text)) {
+                        state.lastPresetRun = {
+                            path: 'chat_completion_vision',
+                            apiMode: String(mainApi || 'unknown'),
+                            presetName: 'Preset bypassed (Setting off)',
+                            enabledCount: 0,
+                            totalChars: 0,
+                            orderSourceId: null,
+                            usedVision: true,
+                            timestamp: Date.now(),
+                            errorNote: '',
+                        };
+                        return text;
+                    }
+                } catch (err) {
+                    lastErr = err;
+                }
+            }
             if (requireVision) {
+                const detail = lastErr?.message ? ` (${lastErr.message})` : '';
                 throw new Error(
-                    'Gemma 4 Vision could not see the attached image. Ensure your local Gemma 4 server has its vision projector (mmproj) loaded and "Send inline images" is enabled in TauriTavern.'
+                    `Gemma 4 Vision could not see the attached image${detail}. Ensure your local Gemma 4 server has its vision projector (mmproj) loaded and "Send inline images" is enabled in TauriTavern.`
                 );
             }
         }
@@ -2304,7 +2514,7 @@ async function inspectImageWithVision(item, hint = '', opts = {}) {
     const promptFallback = typeof item === 'object' ? extractPhotoVisualSummary(item, 360) : '';
     const dataUrl = typeof item === 'string' ? item : String(item?.dataUrl || '');
     const settings = getSettings();
-    if (settings.useVisionCaptioning === false || !dataUrl || !dataUrl.startsWith('data:image/')) {
+    if (settings.useVisionCaptioning === false || !isVisionSupportedImageUrl(dataUrl)) {
         if (throwOnFailure) {
             throw new Error(settings.useVisionCaptioning === false
                 ? 'Gemma 4 Vision Captioning is turned off in Settings.'
@@ -2400,6 +2610,313 @@ async function generatePostBundleWithGemma(customDirection = '') {
     };
 }
 
+// --- Natural Human Prose & Plot Director Engine (v3.14.0 — Always Preset Priority) ---
+function getNaturalProseGuide(settings = getSettings()) {
+    if (settings.useNaturalProse === false) return '';
+    return String(settings.prosePrompt || DEFAULT_NATURAL_PROSE_PROMPT).trim();
+}
+
+function getIgCommentStyleGuide(settings = getSettings()) {
+    if (settings.useNaturalProse === false) return '';
+    return String(settings.igCommentStylePrompt || DEFAULT_IG_COMMENT_STYLE_PROMPT).trim();
+}
+
+function computePlotStats(plotRaw) {
+    const plot = normalizePlotData(plotRaw);
+    const beats = plot.beats;
+    const total = beats.length;
+    if (!total) {
+        return {
+            total: 0,
+            doneCount: 0,
+            activeIndex: -1,
+            activeBeat: null,
+            nextBeat: null,
+            overallPercent: 0,
+            completedBeats: [],
+            upcomingBeats: [],
+        };
+    }
+    let activeIndex = beats.findIndex((b) => b.status === 'active');
+    if (activeIndex === -1) {
+        activeIndex = beats.findIndex((b) => b.status === 'pending');
+    }
+    const doneCount = beats.filter((b) => b.status === 'done' || b.status === 'skipped').length;
+    const sumProgress = beats.reduce((acc, b) => {
+        if (b.status === 'done' || b.status === 'skipped') return acc + 100;
+        if (b.status === 'active') return acc + Math.max(0, Math.min(100, Number(b.progress) || 0));
+        return acc;
+    }, 0);
+    const overallPercent = Math.round(sumProgress / total);
+    const activeBeat = activeIndex >= 0 ? beats[activeIndex] : null;
+    const completedBeats = beats.filter((b) => b.status === 'done');
+    const upcomingBeats = beats.filter((b, idx) => idx > activeIndex && b.status === 'pending');
+    const nextBeat = upcomingBeats[0] || null;
+
+    return {
+        total,
+        doneCount,
+        activeIndex,
+        activeBeat,
+        nextBeat,
+        overallPercent,
+        completedBeats,
+        upcomingBeats,
+    };
+}
+
+function setPlotBeatActive(plot, beatId) {
+    if (!plot || !Array.isArray(plot.beats)) return plot;
+    for (const b of plot.beats) {
+        if (b.id === beatId) {
+            b.status = 'active';
+            if (b.progress >= 100) b.progress = 50;
+            else if (b.progress <= 0) b.progress = 10;
+        } else if (b.status === 'active') {
+            b.status = b.progress >= 100 ? 'done' : 'pending';
+        }
+    }
+    return plot;
+}
+
+function markPlotBeatDone(plot, beatId) {
+    if (!plot || !Array.isArray(plot.beats)) return plot;
+    const idx = plot.beats.findIndex((b) => b.id === beatId);
+    if (idx === -1) return plot;
+    plot.beats[idx].status = 'done';
+    plot.beats[idx].progress = 100;
+    // Automatically advance to next pending beat if no other beat is active
+    const hasActive = plot.beats.some((b) => b.status === 'active');
+    if (!hasActive) {
+        const nextPending = plot.beats.find((b, i) => i > idx && b.status === 'pending')
+            || plot.beats.find((b) => b.status === 'pending');
+        if (nextPending) {
+            nextPending.status = 'active';
+            if (nextPending.progress <= 0) nextPending.progress = 5;
+        }
+    }
+    return plot;
+}
+
+function buildPlotInjectionPrompt(plotRaw, charName = '') {
+    const plot = normalizePlotData(plotRaw);
+    const stats = computePlotStats(plot);
+    if (!stats.total && !plot.premise && !plot.endgame) return '';
+
+    const lines = [
+        '[PLOT DIRECTOR — AUTHOR STORY ARC & PROGRESS TRACKER]',
+        '[PRESET PRIORITY: ALWAYS follow the active Chat Completion Preset above as #1 authority for all tone, rules, style, and permissions. Use this author-written plot outline strictly to guide scene direction, pacing, and continuity.]',
+    ];
+    if (plot.title) lines.push(`Story Arc: ${plot.title}${charName ? ` (Character: ${charName})` : ''}`);
+    if (plot.premise) lines.push(`Premise: ${plot.premise}`);
+    if (plot.endgame) lines.push(`Planned Endgame (Author Spoiler): ${plot.endgame}`);
+    if (stats.total) {
+        lines.push(`Overall Arc Progress: ${stats.overallPercent}% (${stats.doneCount}/${stats.total} beats completed)`);
+    }
+
+    if (stats.completedBeats.length) {
+        lines.push('');
+        lines.push('COMPLETED BEATS (Canonical Past — maintain continuity):');
+        for (const b of stats.completedBeats.slice(-5)) {
+            lines.push(`- [${b.act}] ${b.title}: ${b.notes || b.goal}`);
+        }
+    }
+
+    if (stats.activeBeat) {
+        const ab = stats.activeBeat;
+        lines.push('');
+        lines.push(`>>> CURRENT ACTIVE BEAT (${ab.progress}% complete) <<<`);
+        lines.push(`Act: ${ab.act} | Beat: ${ab.title}`);
+        if (ab.goal) lines.push(`Scene Goal: ${ab.goal}`);
+        if (ab.twist) lines.push(`Secret / Twist to weave in: ${ab.twist}`);
+        if (ab.trigger) lines.push(`Completion Trigger: ${ab.trigger}`);
+        if (ab.notes) lines.push(`Progress So Far: ${ab.notes}`);
+        lines.push('Pacing Rule: Steer the scene naturally toward this active beat without rushing, summarizing, or jumping prematurely to later beats.');
+    } else if (stats.total > 0 && stats.doneCount === stats.total) {
+        lines.push('');
+        lines.push('All planned beats are COMPLETE — play out natural aftermath / epilogue.');
+    }
+
+    if (stats.upcomingBeats.length) {
+        lines.push('');
+        lines.push('UPCOMING PLANNED BEATS (Author Spoilers — subtle foreshadowing ONLY, do NOT trigger early):');
+        for (const b of stats.upcomingBeats.slice(0, 4)) {
+            lines.push(`- [${b.act}] ${b.title}: ${b.goal}${b.twist ? ` (Twist: ${b.twist})` : ''}`);
+        }
+    }
+
+    return lines.join('\n');
+}
+
+function buildPlotContextSnippet(ig = state.igCache) {
+    const plot = ig?.plot ? normalizePlotData(ig.plot) : null;
+    if (!plot || !plot.beats.length) return '';
+    const stats = computePlotStats(plot);
+    if (!stats.activeBeat) return '';
+    return `Current Story Arc "${plot.title || 'Active Plot'}" (${stats.overallPercent}% overall) — Active Beat [${stats.activeBeat.act} · ${stats.activeBeat.progress}%]: ${stats.activeBeat.title}${stats.activeBeat.goal ? ` — ${stats.activeBeat.goal}` : ''}`;
+}
+
+function syncExtensionPromptsToChat(ig = state.igCache) {
+    const ctx = getCtx();
+    if (!ctx || typeof ctx.setExtensionPrompt !== 'function') return { plotInjected: false, proseInjected: false };
+    const settings = getSettings();
+    const info = getCharInfo();
+    const IN_CHAT = ctx.extension_prompt_types?.IN_CHAT ?? 1;
+    const SYSTEM_ROLE = ctx.extension_prompt_roles?.SYSTEM ?? 0;
+
+    let plotInjected = false;
+    let proseInjected = false;
+
+    const plot = ig?.plot ? normalizePlotData(ig.plot) : null;
+    const plotBlock = (plot && plot.injectToChat !== false)
+        ? buildPlotInjectionPrompt(plot, info.name)
+        : '';
+    try {
+        ctx.setExtensionPrompt(
+            'crp_plot_director',
+            plotBlock,
+            IN_CHAT,
+            plot ? plot.injectDepth : 1,
+            false,
+            SYSTEM_ROLE,
+        );
+        plotInjected = Boolean(plotBlock);
+    } catch (_) {}
+
+    const proseBlock = (settings.useNaturalProse !== false && settings.injectProseToChat !== false)
+        ? getNaturalProseGuide(settings)
+        : '';
+    try {
+        ctx.setExtensionPrompt(
+            'crp_prose_style',
+            proseBlock,
+            IN_CHAT,
+            1,
+            false,
+            SYSTEM_ROLE,
+        );
+        proseInjected = Boolean(proseBlock);
+    } catch (_) {}
+
+    return { plotInjected, proseInjected };
+}
+
+async function generatePlotOutlineWithLLM(premise, endgame = '', beatCount = 6, existingTitle = '') {
+    const info = getCharInfo();
+    const userInfo = getUserInfo();
+    const loreCtx = getCharacterLoreContext(2000);
+    const count = Math.max(3, Math.min(12, Math.round(Number(beatCount) || 6)));
+    const cleanPremise = String(premise || '').trim();
+    const cleanEndgame = String(endgame || '').trim();
+    if (!cleanPremise) throw new Error('Describe your plot idea or premise first.');
+
+    const sys = `You are a master story-arc architect structuring a roleplay plot for the author (spoilers are WANTED and expected — be concrete, specific, and direct, never vague).
+Follow the active Chat Completion Preset above as #1 authority for tone, genre, world rules, and boundaries.
+Return ONLY valid JSON:
+{"title": "Short Arc Title", "beats": [{"act": "Act 1", "title": "Short Beat Title", "goal": "Concrete scene/event that happens", "twist": "Optional secret/turning point or empty string", "trigger": "Clear cue that finishes this beat"}]}
+Rules:
+- Create EXACTLY ${count} tightly structured sequential beats spanning Act 1, Act 2, Act 3, Climax, and Epilogue (proportional to ${count}).
+- Every beat MUST have a specific, playable scene goal, clear progression from the previous beat, and a concrete completion trigger so progress can be tracked from 0% to 100%.
+- Include the author's planned twists and endgame explicitly (zero mystery-box vagueness).`;
+
+    const user = [
+        loreCtx ? `Character & World Context (${info.name} & ${userInfo.name}):\n${loreCtx}` : `Characters: ${info.name} and ${userInfo.name}`,
+        existingTitle ? `Working Arc Title: ${existingTitle}` : '',
+        `Author's Plot Premise / Setup:\n${cleanPremise}`,
+        cleanEndgame ? `Author's Planned Endgame / Twists (include explicitly):\n${cleanEndgame}` : '',
+        `Structure this into ${count} perfectly paced sequential beats now.`,
+    ].filter(Boolean).join('\n\n');
+
+    const raw = await callLLM(sys, user, 900, {
+        preferPresetSandwich: true,
+        strictJson: true,
+        includeRecentChat: true,
+        continuationPrefill: '{"title": "',
+    });
+    const obj = cleanJsonBlock(raw);
+    const rawBeats = Array.isArray(obj.beats) ? obj.beats : [];
+    if (!rawBeats.length) throw new Error('LLM did not return any plot beats.');
+
+    const beats = rawBeats.slice(0, 12).map((b, idx) => ({
+        id: uid('beat'),
+        act: String(b?.act || `Act ${Math.min(3, Math.floor(idx / 2) + 1)}`).trim(),
+        title: String(b?.title || `Beat ${idx + 1}`).trim(),
+        goal: String(b?.goal || '').trim(),
+        twist: String(b?.twist || '').trim(),
+        trigger: String(b?.trigger || '').trim(),
+        status: idx === 0 ? 'active' : 'pending',
+        progress: idx === 0 ? 10 : 0,
+        notes: '',
+    }));
+
+    return {
+        title: String(obj.title || existingTitle || 'Story Arc').trim(),
+        beats,
+    };
+}
+
+async function evaluatePlotProgressFromChat(plotRaw) {
+    const plot = normalizePlotData(plotRaw);
+    const stats = computePlotStats(plot);
+    if (!stats.activeBeat) {
+        return { plot, updated: false, message: 'No active beat to track.' };
+    }
+    const snippet = getLastChatSnippet(6, 1400);
+    if (!snippet) {
+        return { plot, updated: false, message: 'No recent chat messages to scan yet.' };
+    }
+
+    const ab = stats.activeBeat;
+    const sys = `You are tracking roleplay plot progress against the author's active story beat. Follow the active preset above as #1 authority.
+Return ONLY valid JSON:
+{"progress": 0, "completed": false, "summary": "1 concise sentence of what happened in chat toward this beat"}
+Rules:
+- "progress" is an integer from 0 to 100 reflecting how much of the active beat's Goal & Completion Trigger has occurred in the recent chat (never decrease below ${ab.progress} unless the scene clearly reset).
+- Set "completed": true ONLY when the beat's Goal / Completion Trigger has genuinely happened in chat (or progress >= 95).
+- Keep "summary" factual, direct, and max 160 chars.`;
+
+    const user = [
+        `Active Beat [${ab.act}]: ${ab.title}`,
+        `Goal: ${ab.goal}`,
+        ab.twist ? `Twist: ${ab.twist}` : '',
+        ab.trigger ? `Completion Trigger: ${ab.trigger}` : '',
+        `Previous Progress: ${ab.progress}%${ab.notes ? ` (${ab.notes})` : ''}`,
+        stats.nextBeat ? `Next Beat Waiting: [${stats.nextBeat.act}] ${stats.nextBeat.title} — ${stats.nextBeat.goal}` : '',
+        `Recent RP Chat Messages:\n${snippet}`,
+        'Evaluate the current progress of the Active Beat now.',
+    ].filter(Boolean).join('\n\n');
+
+    const raw = await callLLM(sys, user, 220, {
+        preferPresetSandwich: true,
+        strictJson: true,
+        includeRecentChat: false,
+        continuationPrefill: '{"progress": ',
+    });
+    const obj = cleanJsonBlock(raw);
+    const nextProg = Math.max(0, Math.min(100, Math.round(Number(obj.progress) || ab.progress)));
+    const isDone = Boolean(obj.completed) || nextProg >= 100;
+    const summary = String(obj.summary || '').trim().slice(0, 200);
+
+    const targetBeat = plot.beats[stats.activeIndex];
+    targetBeat.status = 'active';
+    targetBeat.progress = isDone ? 100 : nextProg;
+    if (summary) targetBeat.notes = summary;
+
+    let advancedTo = null;
+    if (isDone) {
+        markPlotBeatDone(plot, targetBeat.id);
+        const afterStats = computePlotStats(plot);
+        advancedTo = afterStats.activeBeat;
+    }
+
+    plot.lastSyncAt = Date.now();
+    plot.lastSyncSummary = isDone
+        ? `Completed "${targetBeat.title}"${advancedTo ? ` → Now active: "${advancedTo.title}"` : ' (Arc finished!)'}`
+        : `"${targetBeat.title}" at ${targetBeat.progress}%${summary ? ` — ${summary}` : ''}`;
+
+    return { plot, updated: true, completedBeat: isDone ? targetBeat : null, advancedTo, message: plot.lastSyncSummary };
+}
+
 async function generateCaptionForScene(sceneIdea = '', format = 'post', imageDataUrl = '') {
     const info = getCharInfo();
     const userInfo = getUserInfo();
@@ -2407,25 +2924,28 @@ async function generateCaptionForScene(sceneIdea = '', format = 'post', imageDat
     const captionStyle = settings.captionStyle === 'prose' ? 'prose' : 'story';
     const loreCtx = getCharacterLoreContext(2400);
     const customGuide = String(settings.customPromptGuide || '').trim();
+    const igVoiceGuide = getIgCommentStyleGuide(settings);
+    const plotSnippet = buildPlotContextSnippet();
     const trimmedIdea = String(sceneIdea || '').trim();
     const hasImage = Boolean(imageDataUrl && String(imageDataUrl).startsWith('data:image/') && settings.useVisionCaptioning !== false);
     const snippet = (trimmedIdea || hasImage) ? '' : getLastChatSnippet(3, 1200);
 
     const captionLengthHint = captionStyle === 'prose'
-        ? `3–5 evocative natural sentences in ${info.name}'s authentic voice`
-        : `1–2 sharp, candid Instagram sentences in ${info.name}'s authentic voice (0–2 natural hashtags max)`;
+        ? `3–5 grounded, natural sentences in ${info.name}'s authentic voice (no purple prose or AI clichés)`
+        : `1–2 sharp, casual real-human Instagram sentences in ${info.name}'s authentic voice (0–2 natural hashtags max)`;
 
     const sys = `Write ONE authentic Instagram ${format === 'story' ? 'story' : 'post'} caption for ${info.name}.
 - Length: ${captionLengthHint}.
 - MUST genuinely reflect ${info.name}'s actual job/occupation, work life, personality traits, and persona from her Character Card & Lorebooks.${hasImage ? '\n- LOOK DIRECTLY AT THE ATTACHED PHOTO and anchor the caption to real concrete details visible in the image (outfit, setting, lighting, props, mood).' : ''}
-- Zero generic influencer clichés ("Living my best life", "Good vibes only", "Blessed") — make it sound like a real human posting on her own phone.
+- Zero generic influencer clichés ("Living my best life", "Good vibes only", "Blessed") and zero stiff AI prose — make it sound like a real human posting on her own phone.
 - Match the exact mood of the photo (from tired work humor to confident, playful, flirty, or bold when the photo calls for it).
 - ${buildAudienceAddressingRule({ audience: 'public', charName: info.name, userName: userInfo.name })}
-- Follow the active preset's language, dialect, tone, and writing style completely.
+- Follow the active preset's language, dialect, tone, and writing style as #1 priority.${igVoiceGuide ? `\n${igVoiceGuide}` : ''}
 - Output ONLY the caption text (no quotes, no JSON, no preamble).`;
 
     const user = [
         loreCtx ? `Character Card — Job, Occupation, Persona & Lorebooks:\n${loreCtx}` : '',
+        plotSnippet ? `Active Story Arc Context:\n${plotSnippet}` : '',
         customGuide ? `Custom Extension Design & Style Guide:\n${customGuide}` : '',
         trimmedIdea ? `Photo / Scene being posted:\n${trimmedIdea}` : (snippet ? `Current Moment:\n${snippet}` : ''),
         hasImage ? 'Inspect the attached photo directly and write a realistic Instagram caption reacting to what is actually in the photo.' : '',
@@ -2448,10 +2968,12 @@ async function generateStatusNoteWithGemma() {
     const settings = getSettings();
     const loreCtx = getCharacterLoreContext(1800);
     const customGuide = String(settings.customPromptGuide || '').trim();
+    const plotSnippet = buildPlotContextSnippet();
     const snippet = getLastChatSnippet(3);
-    const sys = `Write a short, candid Instagram Note status bubble for ${info.name} (max 55 characters, 0-1 emoji) reflecting her real job/shift, current mood, and persona — sound like a real person tossing a quick thought onto IG Notes (never generic clichés). Follow the active preset's voice, language, and style. ${buildAudienceAddressingRule({ audience: 'public', charName: info.name, userName: userInfo.name })} Output ONLY the note text, no quotes.`;
+    const sys = `Write a short, candid Instagram Note status bubble for ${info.name} (max 55 characters, 0-1 emoji) reflecting her real job/shift, current mood, and persona — sound like a real person tossing a quick casual thought onto IG Notes (never generic clichés or stiff AI prose). Follow the active preset's voice, language, and style as #1 priority. ${buildAudienceAddressingRule({ audience: 'public', charName: info.name, userName: userInfo.name })} Output ONLY the note text, no quotes.`;
     const user = [
         loreCtx ? `Character Job, Persona & Lore:\n${loreCtx}` : '',
+        plotSnippet ? `Active Story Arc Context:\n${plotSnippet}` : '',
         customGuide ? `Style & Vibe Direction:\n${customGuide}` : '',
         `Current moment:\n${snippet || '(everyday work/life mood)'}`,
     ].filter(Boolean).join('\n\n');
@@ -2466,7 +2988,7 @@ async function generateBioWithGemma() {
     const settings = getSettings();
     const loreCtx = getCharacterLoreContext(2000);
     const customGuide = String(settings.customPromptGuide || '').trim();
-    const sys = `Write an authentic Instagram bio for ${info.name} (1-2 short lines, max 120 chars) reflecting her real job/occupation, personality, and vibe — realistic human IG bio, zero generic filler. Follow the active preset's voice, language, and style. ${buildAudienceAddressingRule({ audience: 'public', charName: info.name, userName: userInfo.name })} Output ONLY the bio text.`;
+    const sys = `Write an authentic Instagram bio for ${info.name} (1-2 short lines, max 120 chars) reflecting her real job/occupation, personality, and vibe — realistic human IG bio, zero generic filler. Follow the active preset's voice, language, and style as #1 priority. ${buildAudienceAddressingRule({ audience: 'public', charName: info.name, userName: userInfo.name })} Output ONLY the bio text.`;
     const user = [
         `Character: ${info.name}`,
         loreCtx,
@@ -2497,6 +3019,7 @@ async function generateAiCommentsForPost(post, userComment = '', commentDirectio
     const settings = getSettings();
     const loreCtx = getCharacterLoreContext(1800);
     const customGuide = String(settings.customPromptGuide || '').trim();
+    const igVoiceGuide = getIgCommentStyleGuide(settings);
     const photoVisual = (await inspectImageWithVision(post, post?.caption || '')) || extractPhotoVisualSummary(post, 360);
     const isUserPost = post?.authorType === 'user';
     const isReplyingToUser = Boolean(userComment);
@@ -2516,7 +3039,7 @@ async function generateAiCommentsForPost(post, userComment = '', commentDirectio
 
     const sys = `Write hyper-realistic, lively Instagram comments strictly as valid JSON: {"comments": [{"author": "handle", "text": "comment"}]}.
 COMMENT REALISM & ANTI-SLOP CRAFT:${dir && !isReplyingToUser ? `\n- TOP-PRIORITY USER COMMENT DIRECTION (MANDATORY): "${dir}" — Every generated comment MUST follow this direction bluntly, directly, and unmistakably. Do NOT dilute, soften, deflect, or replace it with generic workplace small talk or unrelated safe compliments.` : ''}
-- Match the active preset's language, dialect, slang, cultural rhythm (e.g. natural Malaysian Manglish/Malay/English if that fits her world), and tone completely.
+- Prioritize the active preset's language, dialect, slang, cultural rhythm (e.g. natural Malaysian Manglish/Malay/English if that fits her world), and tone above everything else.${igVoiceGuide ? `\n${igVoiceGuide}` : ''}
 - REACT TO SPECIFIC DETAILS visible in the photo, outfit, pose, lighting, location, or caption — NEVER write generic AI-slop like "Nice pic!", "Love the vibes!", "Looking great!", or "So pretty!" without referencing something specific.
 - Vary length, punctuation, and personality across commenters: real IG comments range from 3-word blunt reactions to playful banter, teasing questions, workplace inside jokes, or bold/flirty/thirsty admiration when the photo, direction, or preset calls for it.
 - NEVER repeat handles, jokes, or opening words already present in existing comments.
@@ -2580,6 +3103,7 @@ async function generateCharReplyToComment(post, targetComment, igProfile = null)
     const charHandle = igProfile?.handle || info.handle;
     const loreCtx = getCharacterLoreContext(2000);
     const customGuide = String(settings.customPromptGuide || '').trim();
+    const igVoiceGuide = getIgCommentStyleGuide(settings);
     const photoVisual = (await inspectImageWithVision(post, post?.caption || '')) || extractPhotoVisualSummary(post, 360);
     const isUserPost = post?.authorType === 'user';
     const commenterHandle = String(targetComment?.author || 'follower').replace(/^@/, '');
@@ -2603,9 +3127,9 @@ REPLY CRAFT & PERSONALITY RULES:
 - Stay 100% in character reflecting ${info.name}'s real job/occupation, personality, wit, and persona from her Character Card & Lorebooks.
 - DIRECTLY engage with the specific joke, tease, compliment, question, or bold/flirty remark in @${commenterHandle}'s comment — NEVER give lazy generic "Haha thank you!" filler or deflect.
 - Match the commenter's energy authentically (playful banter for teasing, confident/coy/witty comeback for bold or flirty remarks, warm work camaraderie for coworkers, personal chemistry for ${userInfo.name}).
-- Keep it snappy like a real Instagram reply (5–18 words, natural punctuation, 0–1 emoji, no stiff essay sentences, no repeating earlier replies in the thread).
+- Keep it snappy like a real Instagram reply (5–15 words, casual phone punctuation, 0–1 emoji, no stiff essay sentences, no repeating earlier replies in the thread).
 - ${addressingRule}
-- Follow the active preset's language, dialect, slang, and tone completely.
+- Prioritize the active preset's language, dialect, slang, and tone above everything else.${igVoiceGuide ? `\n${igVoiceGuide}` : ''}
 - Start the reply with "@${commenterHandle} ".`;
 
     const user = [
@@ -2679,6 +3203,7 @@ async function generateCharRepliesBatch(post, igProfile = null, maxReplies = 2, 
     const hasUserTarget = targets.some((t) => Boolean(t.isUser) || String(t.author || '').replace(/^@/, '').toLowerCase() === userInfo.handle.toLowerCase());
     const loreCtx = getCharacterLoreContext(2000);
     const customGuide = String(settings.customPromptGuide || '').trim();
+    const igVoiceGuide = getIgCommentStyleGuide(settings);
     const dir = String(commentDirection || '').trim();
     const photoVisual = (await inspectImageWithVision(post, post?.caption || '')) || extractPhotoVisualSummary(post, 360);
     const chatHist = hasUserTarget ? getLastChatSnippet(4) : '';
@@ -2694,9 +3219,9 @@ Return ONLY valid JSON: {"replies": [{"to": "commenter_handle", "text": "@commen
 REPLY CRAFT & PERSONALITY RULES:
 - Reflect ${info.name}'s real job/occupation, personality, wit, and persona from her Character Card & Lorebooks.
 - Engage DIRECTLY and bluntly with what each commenter actually said (banter, teasing comeback, confident/flirty wit, or warm work humor — ZERO repetitive "Haha terima kasih!" filler or deflection!).${dir ? `\n- Match the thread's requested vibe ("${dir}") authentically in character.` : ''}
-- Make every reply sound distinct in opening word, rhythm, and tone (snappy 5–16 word real IG replies, 0–1 emoji).
+- Make every reply sound distinct in opening word, rhythm, and tone (snappy 5–15 word real IG replies, 0–1 emoji).
 - ${addressingRule}
-- Follow the active preset's language, dialect, slang, and tone completely.`;
+- Prioritize the active preset's language, dialect, slang, and tone above everything else.${igVoiceGuide ? `\n${igVoiceGuide}` : ''}`;
 
     const targetLines = targets.map((c) => {
         const h = String(c.author || 'follower').replace(/^@/, '');
@@ -2758,6 +3283,7 @@ async function generateReactionsToUserPost(post, igProfile = null, opts = {}) {
     const publicName = resolvePublicCharName(igProfile, info);
     const loreCtx = getCharacterLoreContext(2000);
     const customGuide = String(settings.customPromptGuide || '').trim();
+    const igVoiceGuide = getIgCommentStyleGuide(settings);
     const photoVisual = (await inspectImageWithVision(post, post?.caption || '')) || extractPhotoVisualSummary(post, 360);
     const chatHist = getLastChatSnippet(5);
     const addressingRule = buildAudienceAddressingRule({
@@ -2768,7 +3294,7 @@ async function generateReactionsToUserPost(post, igProfile = null, opts = {}) {
 
     const sys = `Generate lively, realistic Instagram comments reacting to a post made by ${userInfo.name} (@${post?.authorHandle || userInfo.handle}).
 Return ONLY valid JSON: {"comments": [{"author": "handle", "text": "comment", "isChar": true|false}]}.
-- Follow the active preset's language, dialect, slang, tone, and world rules completely.
+- Prioritize the active preset's language, dialect, slang, tone, and world rules above everything else.${igVoiceGuide ? `\n${igVoiceGuide}` : ''}
 - React specifically to the caption, what is visible in the photo, and mood — zero generic filler like "Nice post!".
 - ${addressingRule}
 - The FIRST comment MUST be from ${info.name} (author: "${charHandle}", isChar: true), reacting personally to ${userInfo.name}'s post with real chemistry, teasing, or warmth reflecting her job/occupation, persona, and relationship with ${userInfo.name}.${includeFollowers ? '\n- Also include 2 distinct, realistic comments from everyday followers/mutuals (isChar: false) with realistic lowercase handles.' : '\n- Return ONLY that 1 comment from ' + info.name + '.'}`;
@@ -2816,6 +3342,7 @@ async function generateStoryReplies(story, igProfile = null, userReplyText = '',
     const publicName = resolvePublicCharName(igProfile, info);
     const loreCtx = getCharacterLoreContext(2000);
     const customGuide = String(settings.customPromptGuide || '').trim();
+    const igVoiceGuide = getIgCommentStyleGuide(settings);
     const photoVisual = (await inspectImageWithVision(story, story?.caption || '')) || extractPhotoVisualSummary(story, 360);
     const isUserStory = story?.authorType === 'user';
     const targetHandle = targetReply ? String(targetReply.author || 'follower').replace(/^@/, '') : '';
@@ -2833,8 +3360,8 @@ async function generateStoryReplies(story, igProfile = null, userReplyText = '',
 - Reflect ${info.name}'s real job/occupation, personality, wit, and persona from her Character Card & Lorebooks.
 - React directly to the specific photo/visual details, mood, or caption of the story — zero generic "Nice story!" filler.
 - ${addressingRule}
-- Follow the active preset's language, dialect, slang, boldness, and tone completely.
-- Keep each story reply punchy, natural, and real (4–16 words, like lively public Instagram Story reactions/banter — NEVER refuse or mention not opening DMs!).`;
+- Prioritize the active preset's language, dialect, slang, boldness, and tone above everything else.${igVoiceGuide ? `\n${igVoiceGuide}` : ''}
+- Keep each story reply punchy, natural, and real (4–15 words, like lively public Instagram Story reactions/banter — NEVER refuse or mention not opening DMs!).`;
 
     let promptBody = '';
     if (targetReply) {
@@ -2981,13 +3508,25 @@ async function handleChatReplyHook() {
 
     state.replyCounter += 1;
 
-    // 0) Organically grow follower count while chatting (even if auto-post is off)
+    // 0) Organically grow follower count while chatting (even if auto-post is off) & auto-track Plot Director if enabled
     try {
         const igGrow = await loadIgData();
         const delta = 2 + Math.floor(Math.random() * 14); // +2 to +15 followers per chat turn
         igGrow.profile.followers = (Number(igGrow.profile.followers) || 8000) + delta;
+        if (igGrow.plot?.autoTrackProgress && igGrow.plot.beats?.length && state.replyCounter % 2 === 0) {
+            try {
+                const res = await evaluatePlotProgressFromChat(igGrow.plot);
+                if (res.updated) {
+                    igGrow.plot = res.plot;
+                    syncExtensionPromptsToChat(igGrow);
+                    if (res.completedBeat) {
+                        window.toastr?.success?.(`Plot Beat Done: ${res.completedBeat.title}`, 'Plot Director');
+                    }
+                }
+            } catch (_) {}
+        }
         await saveIgData(igGrow);
-        if (document.getElementById('crp-ig-backdrop') && state.activeTab === 'profile') {
+        if (document.getElementById('crp-ig-backdrop') && (state.activeTab === 'profile' || state.activeTab === 'plot')) {
             renderIgApp();
         }
     } catch (_) {}
@@ -3836,12 +4375,42 @@ function openStoryViewer(ig, startIdx = 0, storyFilter = 'all') {
     render();
 }
 
-// --- User ("Me") Create Post / Story Modal ---
-function openUserPostModal(ig, defaultFormat = 'post') {
+// --- Pure helper to build a Post or Story record for either Character (e.g. Maklang) or User ("You") ---
+function buildUploadedMediaRecord({ ig, info, userInfo, authorType = 'user', format = 'post', mediaUrl, caption = '', location = '', visionDesc = '' }) {
+    const isCharAuthor = authorType === 'char';
+    const authorName = isCharAuthor ? (ig?.profile?.displayName || info?.name || 'Character') : (userInfo?.name || 'User');
+    const authorHandle = isCharAuthor ? (ig?.profile?.handle || info?.handle || 'character') : (userInfo?.handle || 'user');
+    const base = {
+        id: uid(format === 'story' ? 'story' : 'post'),
+        authorType: isCharAuthor ? 'char' : 'user',
+        authorName,
+        authorHandle,
+        dataUrl: mediaUrl,
+        caption: String(caption || '').trim(),
+        location: String(location || '').trim(),
+        prompt: '',
+        visionDesc: String(visionDesc || '').trim(),
+        createdAt: Date.now(),
+    };
+    if (format === 'story') {
+        return { ...base, replies: [] };
+    }
+    return {
+        ...base,
+        likes: isCharAuthor ? Math.floor(32 + Math.random() * 140) : Math.floor(8 + Math.random() * 45),
+        liked: false,
+        comments: [],
+    };
+}
+
+// --- Upload Photo & Create Post / Story Modal (Supports Posting as Character e.g. Maklang OR as You!) ---
+function openUserPostModal(ig, defaultFormat = 'post', defaultAuthorType = 'user') {
     document.getElementById('crp-modal-backdrop')?.remove();
     const info = getCharInfo();
     const userInfo = getUserInfo();
+    const settings = getSettings();
     let chosenFormat = defaultFormat === 'story' ? 'story' : 'post';
+    let chosenAuthor = defaultAuthorType === 'char' ? 'char' : 'user';
     let uploadedDataUrl = '';
     let uploadedVisionDesc = '';
     let themeIdx = 0;
@@ -3851,24 +4420,37 @@ function openUserPostModal(ig, defaultFormat = 'post') {
     backdrop.innerHTML = `
         <div id="crp-modal">
             <div class="crp-header">
-                <h3>Post as @${escHtml(userInfo.handle)} (You)</h3>
+                <h3 id="crp-up-title"></h3>
                 <button class="crp-close" id="crp-up-close">&times;</button>
             </div>
             <div class="crp-body">
-                <div class="crp-seg-2">
-                    <button type="button" class="crp-seg-btn ${chosenFormat === 'post' ? 'active' : ''}" id="crp-up-fmt-post">My Feed Post</button>
-                    <button type="button" class="crp-seg-btn ${chosenFormat === 'story' ? 'active' : ''}" id="crp-up-fmt-story">My Story</button>
+                <div>
+                    <span class="crp-label">Who is posting?</span>
+                    <div class="crp-seg-2">
+                        <button type="button" class="crp-seg-btn ${chosenAuthor === 'char' ? 'active' : ''}" id="crp-up-auth-char">👩 @${escHtml(ig.profile.handle)} (${escHtml(info.name)})</button>
+                        <button type="button" class="crp-seg-btn ${chosenAuthor === 'user' ? 'active' : ''}" id="crp-up-auth-user">🧑 @${escHtml(userInfo.handle)} (You)</button>
+                    </div>
                 </div>
-                <div class="crp-row-between">
-                    <span class="crp-label" style="margin:0;">Photo (optional — or auto-create a text card)</span>
-                    <div class="crp-row">
+                <div class="crp-seg-2">
+                    <button type="button" class="crp-seg-btn ${chosenFormat === 'post' ? 'active' : ''}" id="crp-up-fmt-post">Feed Post</button>
+                    <button type="button" class="crp-seg-btn ${chosenFormat === 'story' ? 'active' : ''}" id="crp-up-fmt-story">Story</button>
+                </div>
+                <div class="crp-row-between" style="flex-wrap:wrap;gap:6px;">
+                    <span class="crp-label" style="margin:0;">Photo (upload from device — or create a text card)</span>
+                    <div class="crp-row" style="flex-wrap:wrap;">
                         <input type="file" id="crp-up-file" accept="image/*" style="display:none;" />
-                        <button type="button" class="crp-btn crp-btn-sm" id="crp-up-pick">Upload Photo</button>
-                        <button type="button" class="crp-btn crp-btn-sm" id="crp-up-vision-cap" style="display:none;" title="Use Gemma 4 Vision to inspect your photo and suggest a caption">👁️ Vision Caption</button>
+                        <button type="button" class="crp-btn crp-btn-sm crp-btn-primary" id="crp-up-pick">📤 Upload Photo</button>
+                        <button type="button" class="crp-btn crp-btn-sm" id="crp-up-vision-scan" style="display:none;" title="Scan this photo with Gemma 4 Vision so comments & captions see the real pixels">👁️ Inspect Photo</button>
+                        <button type="button" class="crp-btn crp-btn-sm" id="crp-up-vision-cap" style="display:none;" title="Inspect photo with Gemma 4 Vision and write a natural caption">✨ Vision Caption</button>
                         <button type="button" class="crp-btn crp-btn-sm" id="crp-up-clear" style="display:none;">Clear</button>
                     </div>
                 </div>
+                <label style="display:flex;align-items:center;gap:8px;font-size:11px;color:#9ee8be;cursor:pointer;">
+                    <input type="checkbox" id="crp-up-auto-vision" ${settings.useVisionCaptioning !== false ? 'checked' : ''} />
+                    👁️ Auto-inspect uploaded photo with Gemma 4 Vision right after selecting it
+                </label>
                 <div id="crp-up-preview" class="crp-preview" style="display:none;"></div>
+                <div id="crp-up-vision-box" class="crp-vision-box" style="display:none;"></div>
                 <div id="crp-up-themes-wrap">
                     <span class="crp-label">Text Card Theme (used when no photo is uploaded)</span>
                     <div class="crp-row" id="crp-up-themes">
@@ -3880,42 +4462,117 @@ function openUserPostModal(ig, defaultFormat = 'post') {
                     </div>
                 </div>
                 <label class="crp-label">Caption / Story Text
-                    <textarea class="crp-textarea" id="crp-up-caption" placeholder="What are you posting? ${escHtml(info.name)} and followers will react to this..."></textarea>
+                    <textarea class="crp-textarea" id="crp-up-caption" placeholder=""></textarea>
                 </label>
                 <label class="crp-label">Location (optional)
                     <input class="crp-input" id="crp-up-loc" placeholder="e.g. Kuala Lumpur, Office, Home..." />
                 </label>
                 <label style="display:flex;align-items:center;gap:8px;font-size:12px;color:#e0e0e0;cursor:pointer;">
                     <input type="checkbox" id="crp-up-auto" checked />
-                    Auto-get reply from <b>${escHtml(info.name)}</b> &amp; random followers right away
+                    <span id="crp-up-auto-label"></span>
                 </label>
                 <div class="crp-status" id="crp-up-status"></div>
-                <button type="button" class="crp-btn crp-btn-ig" id="crp-up-pub" style="width:100%;">
-                    Publish ${chosenFormat === 'story' ? 'My Story' : 'My Post'}
-                </button>
+                <button type="button" class="crp-btn crp-btn-ig" id="crp-up-pub" style="width:100%;"></button>
             </div>
         </div>
     `;
     document.body.appendChild(backdrop);
 
+    const titleEl = backdrop.querySelector('#crp-up-title');
+    const authCharBtn = backdrop.querySelector('#crp-up-auth-char');
+    const authUserBtn = backdrop.querySelector('#crp-up-auth-user');
     const fmtPostBtn = backdrop.querySelector('#crp-up-fmt-post');
     const fmtStoryBtn = backdrop.querySelector('#crp-up-fmt-story');
     const pubBtn = backdrop.querySelector('#crp-up-pub');
     const fileInp = backdrop.querySelector('#crp-up-file');
     const previewEl = backdrop.querySelector('#crp-up-preview');
+    const visionBox = backdrop.querySelector('#crp-up-vision-box');
+    const visionScanBtn = backdrop.querySelector('#crp-up-vision-scan');
     const visionCapBtn = backdrop.querySelector('#crp-up-vision-cap');
+    const autoVisionChk = backdrop.querySelector('#crp-up-auto-vision');
     const clearBtn = backdrop.querySelector('#crp-up-clear');
     const themesWrap = backdrop.querySelector('#crp-up-themes-wrap');
+    const captionEl = backdrop.querySelector('#crp-up-caption');
+    const autoLabelEl = backdrop.querySelector('#crp-up-auto-label');
     const statusEl = backdrop.querySelector('#crp-up-status');
 
-    const syncFmt = (nextFmt) => {
-        chosenFormat = nextFmt;
+    const syncComposerLabels = () => {
+        const isChar = chosenAuthor === 'char';
+        authCharBtn.classList.toggle('active', isChar);
+        authUserBtn.classList.toggle('active', !isChar);
         fmtPostBtn.classList.toggle('active', chosenFormat === 'post');
         fmtStoryBtn.classList.toggle('active', chosenFormat === 'story');
-        pubBtn.textContent = chosenFormat === 'story' ? 'Publish My Story' : 'Publish My Post';
+        titleEl.textContent = isChar
+            ? `Post as @${ig.profile.handle} (${info.name})`
+            : `Post as @${userInfo.handle} (You)`;
+        captionEl.placeholder = isChar
+            ? `Write ${info.name}'s caption (or tap ✨ Vision Caption after uploading a photo)...`
+            : `What are you posting? ${info.name} and followers will react to this...`;
+        autoLabelEl.innerHTML = isChar
+            ? `Auto-generate follower comments &amp; <b>${escHtml(info.name)}</b>'s replies right away`
+            : `Auto-get reply from <b>${escHtml(info.name)}</b> &amp; random followers right away`;
+        pubBtn.textContent = isChar
+            ? (chosenFormat === 'story' ? `Publish ${info.name}'s Story` : `Publish ${info.name}'s Post`)
+            : (chosenFormat === 'story' ? 'Publish My Story' : 'Publish My Post');
     };
-    fmtPostBtn.addEventListener('click', () => syncFmt('post'));
-    fmtStoryBtn.addEventListener('click', () => syncFmt('story'));
+    syncComposerLabels();
+
+    authCharBtn.addEventListener('click', () => { chosenAuthor = 'char'; syncComposerLabels(); });
+    authUserBtn.addEventListener('click', () => { chosenAuthor = 'user'; syncComposerLabels(); });
+    fmtPostBtn.addEventListener('click', () => { chosenFormat = 'post'; syncComposerLabels(); });
+    fmtStoryBtn.addEventListener('click', () => { chosenFormat = 'story'; syncComposerLabels(); });
+
+    const renderVisionBox = (stateMode, text = '') => {
+        if (!stateMode) {
+            visionBox.style.display = 'none';
+            visionBox.innerHTML = '';
+            return;
+        }
+        visionBox.style.display = '';
+        visionBox.className = `crp-vision-box ${stateMode}`;
+        if (stateMode === 'loading') {
+            visionBox.innerHTML = `<div class="crp-vision-head">👁️ Gemma 4 Vision is looking at this photo...</div>`;
+        } else if (stateMode === 'ok') {
+            visionBox.innerHTML = `
+                <div class="crp-vision-head">👁️ Gemma 4 Vision sees (active for comments &amp; caption):</div>
+                <div class="crp-vision-text">${escHtml(text)}</div>
+            `;
+        } else {
+            visionBox.innerHTML = `
+                <div class="crp-vision-head">⚠️ Vision could not see the photo</div>
+                <div class="crp-vision-text">${escHtml(text)}</div>
+            `;
+        }
+    };
+
+    const runVisionInspect = async ({ silentToast = false } = {}) => {
+        if (!uploadedDataUrl) return '';
+        visionScanBtn.disabled = true;
+        visionScanBtn.textContent = '👁️ Scanning...';
+        renderVisionBox('loading');
+        statusEl.textContent = 'Gemma 4 Vision is inspecting the photo pixels...';
+        statusEl.className = 'crp-status';
+        try {
+            const tempItem = { dataUrl: uploadedDataUrl, visionDesc: '' };
+            const desc = await inspectImageWithVision(tempItem, '', { forceRefresh: true, throwOnFailure: true });
+            uploadedVisionDesc = tempItem.visionDesc || desc || '';
+            renderVisionBox('ok', uploadedVisionDesc);
+            statusEl.textContent = `👁️ Vision scanned via ${state.lastPresetRun?.path || 'active API'}!`;
+            statusEl.className = 'crp-status ok';
+            return uploadedVisionDesc;
+        } catch (err) {
+            uploadedVisionDesc = '';
+            const msg = err?.message || String(err);
+            renderVisionBox('err', msg);
+            statusEl.textContent = `Vision failed: ${msg}`;
+            statusEl.className = 'crp-status err';
+            if (!silentToast) window.toastr?.warning?.(msg, 'Gemma 4 Vision');
+            throw err;
+        } finally {
+            visionScanBtn.disabled = false;
+            visionScanBtn.textContent = '👁️ Inspect Photo';
+        }
+    };
 
     backdrop.querySelector('#crp-up-close').addEventListener('click', () => backdrop.remove());
     backdrop.addEventListener('click', (e) => { if (e.target === backdrop) backdrop.remove(); });
@@ -3926,9 +4583,11 @@ function openUserPostModal(ig, defaultFormat = 'post') {
         fileInp.value = '';
         previewEl.style.display = 'none';
         previewEl.innerHTML = '';
+        visionScanBtn.style.display = 'none';
         visionCapBtn.style.display = 'none';
         clearBtn.style.display = 'none';
         themesWrap.style.display = '';
+        renderVisionBox('');
     });
     fileInp.addEventListener('change', async () => {
         const f = fileInp.files?.[0];
@@ -3937,36 +4596,52 @@ function openUserPostModal(ig, defaultFormat = 'post') {
         uploadedVisionDesc = '';
         previewEl.innerHTML = `<img src="${uploadedDataUrl}" alt="preview" />`;
         previewEl.style.display = '';
+        visionScanBtn.style.display = '';
         visionCapBtn.style.display = '';
         clearBtn.style.display = '';
         themesWrap.style.display = 'none';
+        renderVisionBox('');
+        if (autoVisionChk?.checked && getSettings().useVisionCaptioning !== false) {
+            runVisionInspect({ silentToast: true }).catch(() => {});
+        }
+    });
+    visionScanBtn.addEventListener('click', () => {
+        runVisionInspect({ silentToast: false }).catch(() => {});
     });
     visionCapBtn.addEventListener('click', async () => {
         if (!uploadedDataUrl) return;
         visionCapBtn.disabled = true;
-        visionCapBtn.textContent = '👁️ Seeing...';
-        statusEl.textContent = 'Gemma 4 Vision is inspecting your photo...';
-        statusEl.className = 'crp-status';
+        visionCapBtn.textContent = '✨ Writing...';
         try {
-            const tempItem = { dataUrl: uploadedDataUrl, visionDesc: '' };
-            const desc = await inspectImageWithVision(tempItem, '', { forceRefresh: true, throwOnFailure: true });
-            uploadedVisionDesc = tempItem.visionDesc || desc || '';
-            const cap = await callLLM(
-                `Write ONE casual, realistic Instagram ${chosenFormat === 'story' ? 'story' : 'post'} caption (1-2 short natural sentences) from ${userInfo.name}'s POV reacting to the attached photo. Output ONLY the caption text.`,
-                uploadedVisionDesc ? `What is in the photo:\n${uploadedVisionDesc}\n\nWrite ${userInfo.name}'s casual IG caption.` : `Inspect the photo and write ${userInfo.name}'s casual IG caption.`,
-                140,
-                { preferPresetSandwich: true, strictJson: false, includeRecentChat: false, imageDataUrl: uploadedDataUrl },
-            );
-            const cleanCap = stripReasoningBlocks(cap).replace(/^["'`]+|["'`]+$/g, '').trim();
-            if (cleanCap) backdrop.querySelector('#crp-up-caption').value = cleanCap;
-            statusEl.textContent = uploadedVisionDesc ? `👁️ Vision saw: ${uploadedVisionDesc.slice(0, 140)}` : 'Caption generated from your photo!';
+            if (!uploadedVisionDesc) {
+                await runVisionInspect({ silentToast: true });
+            }
+            statusEl.textContent = chosenAuthor === 'char'
+                ? `Writing ${info.name}'s caption from what Vision saw...`
+                : `Writing your caption from what Vision saw...`;
+            statusEl.className = 'crp-status';
+            let cleanCap = '';
+            if (chosenAuthor === 'char') {
+                cleanCap = await generateCaptionForScene(uploadedVisionDesc || '', chosenFormat, uploadedDataUrl);
+            } else {
+                const igVoiceGuide = getIgCommentStyleGuide(getSettings());
+                const cap = await callLLM(
+                    `Write ONE casual, realistic Instagram ${chosenFormat === 'story' ? 'story' : 'post'} caption (1-2 short natural sentences) from ${userInfo.name}'s POV reacting to the attached photo. Follow the active preset as #1 priority.${igVoiceGuide ? `\n${igVoiceGuide}` : ''} Output ONLY the caption text.`,
+                    uploadedVisionDesc ? `What is in the photo:\n${uploadedVisionDesc}\n\nWrite ${userInfo.name}'s casual IG caption.` : `Inspect the photo and write ${userInfo.name}'s casual IG caption.`,
+                    140,
+                    { preferPresetSandwich: true, strictJson: false, includeRecentChat: false, imageDataUrl: uploadedDataUrl },
+                );
+                cleanCap = stripReasoningBlocks(cap).replace(/^["'`]+|["'`]+$/g, '').trim();
+            }
+            if (cleanCap) captionEl.value = cleanCap;
+            statusEl.textContent = uploadedVisionDesc ? '✨ Caption written from Gemma 4 Vision!' : 'Caption generated from your photo!';
             statusEl.className = 'crp-status ok';
         } catch (err) {
             statusEl.textContent = `Vision caption failed: ${err?.message || err}`;
             statusEl.className = 'crp-status err';
         } finally {
             visionCapBtn.disabled = false;
-            visionCapBtn.textContent = '👁️ Vision Caption';
+            visionCapBtn.textContent = '✨ Vision Caption';
         }
     });
     backdrop.querySelectorAll('#crp-up-themes .crp-swatch').forEach((s) => {
@@ -3977,9 +4652,10 @@ function openUserPostModal(ig, defaultFormat = 'post') {
     });
 
     pubBtn.addEventListener('click', async () => {
-        const caption = backdrop.querySelector('#crp-up-caption').value.trim();
+        const caption = captionEl.value.trim();
         const location = backdrop.querySelector('#crp-up-loc').value.trim();
         const autoReact = backdrop.querySelector('#crp-up-auto').checked;
+        const isChar = chosenAuthor === 'char';
         if (!uploadedDataUrl && !caption) {
             statusEl.textContent = 'Upload a photo or write a caption/text first.';
             statusEl.className = 'crp-status err';
@@ -3989,23 +4665,21 @@ function openUserPostModal(ig, defaultFormat = 'post') {
         const mediaUrl = uploadedDataUrl || createTextCardDataUrl(caption, themeIdx, chosenFormat);
         try {
             if (chosenFormat === 'story') {
-                const newStory = {
-                    id: uid('story'),
-                    authorType: 'user',
-                    authorName: userInfo.name,
-                    authorHandle: userInfo.handle,
-                    dataUrl: mediaUrl,
+                const newStory = buildUploadedMediaRecord({
+                    ig, info, userInfo,
+                    authorType: chosenAuthor,
+                    format: 'story',
+                    mediaUrl,
                     caption,
                     location,
-                    prompt: '',
-                    visionDesc: uploadedVisionDesc || '',
-                    replies: [],
-                    createdAt: Date.now(),
-                };
+                    visionDesc: uploadedVisionDesc,
+                });
                 ig.stories.unshift(newStory);
                 await saveIgData(ig);
                 if (autoReact) {
-                    statusEl.textContent = `Posted! Waiting for ${info.name} & followers to reply...`;
+                    statusEl.textContent = isChar
+                        ? `Posted ${info.name}'s story! Generating follower replies...`
+                        : `Posted! Waiting for ${info.name} & followers to reply...`;
                     statusEl.className = 'crp-status';
                     try {
                         const replies = await generateStoryReplies(newStory, ig.profile);
@@ -4020,32 +4694,62 @@ function openUserPostModal(ig, defaultFormat = 'post') {
                 backdrop.remove();
                 state.activeTab = 'feed';
                 renderIgApp();
-                openStoryViewer(ig, 0, 'user');
+                openStoryViewer(ig, 0, isChar ? 'char' : 'user');
             } else {
-                const newPost = {
-                    id: uid('post'),
-                    authorType: 'user',
-                    authorName: userInfo.name,
-                    authorHandle: userInfo.handle,
-                    dataUrl: mediaUrl,
+                const newPost = buildUploadedMediaRecord({
+                    ig, info, userInfo,
+                    authorType: chosenAuthor,
+                    format: 'post',
+                    mediaUrl,
                     caption,
                     location,
-                    prompt: '',
-                    visionDesc: uploadedVisionDesc || '',
-                    likes: Math.floor(8 + Math.random() * 45),
-                    liked: false,
-                    createdAt: Date.now(),
-                    comments: [],
-                };
+                    visionDesc: uploadedVisionDesc,
+                });
                 ig.posts.unshift(newPost);
                 await saveIgData(ig);
                 if (autoReact) {
-                    statusEl.textContent = `Posted! Getting ${info.name}'s comment & follower reactions...`;
+                    statusEl.textContent = isChar
+                        ? `Posted for ${info.name}! Generating follower comments & ${info.name}'s replies...`
+                        : `Posted! Getting ${info.name}'s comment & follower reactions...`;
                     statusEl.className = 'crp-status';
                     try {
-                        const reactions = await generateReactionsToUserPost(newPost, ig.profile, { includeFollowers: true });
-                        for (const c of reactions) {
-                            newPost.comments.push({ id: uid('c'), author: c.author, text: c.text, isChar: c.isChar, isUser: false, createdAt: Date.now() });
+                        if (isChar) {
+                            const followerComments = await generateAiCommentsForPost(newPost);
+                            for (const c of followerComments) {
+                                newPost.comments.push({
+                                    id: uid('c'),
+                                    author: String(c.author || 'friend').replace(/^@/, ''),
+                                    text: c.text,
+                                    isChar: isCommentByChar(c, ig.profile, info),
+                                    isUser: false,
+                                    createdAt: Date.now(),
+                                });
+                            }
+                            if (getSettings().autoReplyComments && newPost.comments.some((c) => !c.isChar)) {
+                                try {
+                                    const replies = await generateCharRepliesBatch(newPost, ig.profile, 2);
+                                    for (const r of replies) {
+                                        newPost.comments.push({
+                                            id: uid('c'),
+                                            author: ig.profile.handle,
+                                            text: r.text,
+                                            isChar: true,
+                                            isUser: false,
+                                            replyToId: r.replyToId,
+                                            createdAt: Date.now(),
+                                        });
+                                        if (r.replyToId) {
+                                            const orig = newPost.comments.find((x) => x.id === r.replyToId);
+                                            if (orig) orig.repliedByChar = true;
+                                        }
+                                    }
+                                } catch (_) {}
+                            }
+                        } else {
+                            const reactions = await generateReactionsToUserPost(newPost, ig.profile, { includeFollowers: true });
+                            for (const c of reactions) {
+                                newPost.comments.push({ id: uid('c'), author: c.author, text: c.text, isChar: c.isChar, isUser: false, createdAt: Date.now() });
+                            }
                         }
                         await saveIgData(ig);
                     } catch (err) {
@@ -4055,7 +4759,10 @@ function openUserPostModal(ig, defaultFormat = 'post') {
                 backdrop.remove();
                 state.activeTab = 'feed';
                 renderIgApp();
-                window.toastr?.success?.('Published your post to CharGram!', 'CharGram');
+                window.toastr?.success?.(
+                    isChar ? `Published photo post for ${info.name} (@${ig.profile.handle})!` : 'Published your post to CharGram!',
+                    'CharGram',
+                );
             }
         } finally {
             pubBtn.disabled = false;
@@ -4214,6 +4921,9 @@ function buildPostCardElement(ig, post, onUpdate) {
                 <button class="crp-ig-icon-btn" data-act="share-chat" title="Share to Chat">
                     <i class="fa-regular fa-paper-plane"></i>
                 </button>
+                <button type="button" class="crp-btn crp-btn-sm" data-act="vision-scan" title="Inspect this photo directly with Gemma 4 Vision so comments & replies see what's in it" style="font-size:11px;padding:3px 8px;">
+                    👁️ ${post.visionDesc ? 'Re-scan' : 'Vision Scan'}
+                </button>
             </div>
             <a class="crp-ig-icon-btn" href="${post.dataUrl}" download="chargram_${post.id}.png" title="Download">
                 <i class="fa-solid fa-download" style="font-size:15px;"></i>
@@ -4237,7 +4947,9 @@ function buildPostCardElement(ig, post, onUpdate) {
                 }).join('')}
             </div>
             <div class="crp-ig-time">${timeAgo(post.createdAt)}</div>
-            ${post.visionDesc ? `<details style="margin-top:4px;"><summary style="font-size:10px;color:#7ee2a8;cursor:pointer;">👁️ Gemma 4 Vision sees...</summary><div style="font-size:11px;color:#cfcfcf;background:#0d1410;padding:6px 8px;border-radius:6px;margin-top:3px;white-space:pre-wrap;word-break:break-word;">${escHtml(post.visionDesc)}</div></details>` : ''}
+            <div data-act="vision-slot" class="crp-vision-box ${post.visionDesc ? 'ok' : ''}" style="${post.visionDesc ? '' : 'display:none;'}">
+                ${post.visionDesc ? `<div class="crp-vision-head">👁️ Gemma 4 Vision sees:</div><div class="crp-vision-text">${escHtml(post.visionDesc)}</div>` : ''}
+            </div>
             ${post.prompt ? `<details style="margin-top:4px;"><summary style="font-size:10px;color:#777;cursor:pointer;">Show prompt used</summary><div style="font-size:11px;color:#cfcfcf;background:#0d0d0d;padding:6px 8px;border-radius:6px;margin-top:3px;white-space:pre-wrap;word-break:break-word;">${escHtml(post.prompt)}</div></details>` : ''}
             <div class="crp-ig-comment-form" style="margin-top:6px;">
                 <input type="text" data-act="ai-comment-dir" placeholder="Direct comment prompt (followed bluntly, e.g. teasing / jealous / hype / bold)..." style="font-size:11px; color:#bdbdbd;" />
@@ -4286,6 +4998,40 @@ function buildPostCardElement(ig, post, onUpdate) {
     el.querySelector('[data-act="share-chat"]')?.addEventListener('click', async () => {
         await insertImageIntoChat(post.dataUrl, `[Shared IG Post — ${postHandle}: ${post.caption || ''}]`);
         window.toastr?.success?.('Shared post to chat!', 'CharGram');
+    });
+    el.querySelector('[data-act="vision-scan"]')?.addEventListener('click', async (e) => {
+        const btn = e.currentTarget;
+        const slot = el.querySelector('[data-act="vision-slot"]');
+        btn.disabled = true;
+        btn.textContent = '👁️ Scanning...';
+        if (slot) {
+            slot.style.display = '';
+            slot.className = 'crp-vision-box loading';
+            slot.innerHTML = `<div class="crp-vision-head">👁️ Gemma 4 Vision is inspecting this photo...</div>`;
+        }
+        try {
+            const desc = await inspectImageWithVision(post, post.caption || '', { forceRefresh: true, throwOnFailure: true });
+            post.visionDesc = desc;
+            await saveIgData(ig);
+            if (slot) {
+                slot.style.display = '';
+                slot.className = 'crp-vision-box ok';
+                slot.innerHTML = `<div class="crp-vision-head">👁️ Gemma 4 Vision sees (${escHtml(state.lastPresetRun?.path || 'active')}):</div><div class="crp-vision-text">${escHtml(desc)}</div>`;
+            }
+            window.toastr?.success?.('Gemma 4 Vision scanned this photo!', 'CharGram');
+            btn.textContent = '👁️ Re-scan';
+        } catch (err) {
+            const msg = err?.message || String(err);
+            if (slot) {
+                slot.style.display = '';
+                slot.className = 'crp-vision-box err';
+                slot.innerHTML = `<div class="crp-vision-head">⚠️ Vision could not see this photo</div><div class="crp-vision-text">${escHtml(msg)}</div>`;
+            }
+            window.toastr?.error?.(msg, 'Gemma 4 Vision');
+            btn.textContent = '👁️ Vision Scan';
+        } finally {
+            btn.disabled = false;
+        }
     });
     const runAiComments = async (btn) => {
         const dirInp = el.querySelector('[data-act="ai-comment-dir"]');
@@ -4489,6 +5235,7 @@ async function renderIgApp() {
     const ig = await loadIgData();
     const avatarSrc = resolveProfileAvatar(ig);
     const draftsCount = ig.drafts.length;
+    const plotStats = computePlotStats(ig.plot);
 
     app.innerHTML = `
         <div class="crp-ig-topbar">
@@ -4506,6 +5253,10 @@ async function renderIgApp() {
             <button class="crp-ig-nav-btn ${state.activeTab === 'studio' ? 'active' : ''}" data-tab="studio">
                 <i class="fa-solid fa-wand-magic-sparkles"></i><span>Studio</span>
                 ${draftsCount ? `<span class="crp-ig-dot">${draftsCount}</span>` : ''}
+            </button>
+            <button class="crp-ig-nav-btn ${state.activeTab === 'plot' ? 'active' : ''}" data-tab="plot">
+                <i class="fa-solid fa-route"></i><span>Plot</span>
+                ${plotStats.total ? `<span class="crp-ig-dot">${plotStats.overallPercent}%</span>` : ''}
             </button>
             <button class="crp-ig-nav-btn ${state.activeTab === 'profile' ? 'active' : ''}" data-tab="profile">
                 <i class="fa-solid fa-user"></i><span>Profile</span>
@@ -4526,6 +5277,7 @@ async function renderIgApp() {
     if (state.activeTab === 'feed') renderFeedTab(main, ig, avatarSrc);
     else if (state.activeTab === 'profile') renderProfileTab(main, ig, avatarSrc);
     else if (state.activeTab === 'studio') renderStudioTab(main, ig, settings);
+    else if (state.activeTab === 'plot') renderPlotTab(main, ig, settings);
     else renderSettingsTab(main, ig, settings);
 }
 
@@ -4568,6 +5320,17 @@ function renderFeedTab(main, ig, avatarSrc) {
     });
     tray.appendChild(userStoryChip);
 
+    const uploadCharChip = document.createElement('div');
+    uploadCharChip.className = 'crp-ig-story-chip';
+    uploadCharChip.innerHTML = `
+        <div class="crp-ig-avatar-ring" style="background:#1c1c1c;border:1px dashed #22c55e;">
+            <i class="fa-solid fa-upload" style="font-size:18px;color:#4ade80;"></i>
+        </div>
+        <div class="crp-ig-story-name">Upload (${escHtml(ig.profile.displayName)})</div>
+    `;
+    uploadCharChip.addEventListener('click', () => openUserPostModal(ig, 'post', 'char'));
+    tray.appendChild(uploadCharChip);
+
     const myPostChip = document.createElement('div');
     myPostChip.className = 'crp-ig-story-chip';
     myPostChip.innerHTML = `
@@ -4576,16 +5339,16 @@ function renderFeedTab(main, ig, avatarSrc) {
         </div>
         <div class="crp-ig-story-name">My Post</div>
     `;
-    myPostChip.addEventListener('click', () => openUserPostModal(ig, 'post'));
+    myPostChip.addEventListener('click', () => openUserPostModal(ig, 'post', 'user'));
     tray.appendChild(myPostChip);
 
     const newStoryChip = document.createElement('div');
     newStoryChip.className = 'crp-ig-story-chip';
     newStoryChip.innerHTML = `
         <div class="crp-ig-avatar-ring" style="background:#1c1c1c;border:1px dashed #444;">
-            <i class="fa-solid fa-plus" style="font-size:20px;color:#0095f6;"></i>
+            <i class="fa-solid fa-wand-magic-sparkles" style="font-size:18px;color:#0095f6;"></i>
         </div>
-        <div class="crp-ig-story-name">Char Post</div>
+        <div class="crp-ig-story-name">AI Studio</div>
     `;
     newStoryChip.addEventListener('click', () => { state.activeTab = 'studio'; renderIgApp(); });
     tray.appendChild(newStoryChip);
@@ -4598,13 +5361,15 @@ function renderFeedTab(main, ig, avatarSrc) {
         empty.innerHTML = `
             <i class="fa-brands fa-instagram" style="font-size:44px; opacity:0.4;"></i>
             <div style="font-size:14px;">No posts yet for <b>@${escHtml(ig.profile.handle)}</b>.</div>
-            <div class="crp-row" style="justify-content:center;">
-                <button class="crp-btn crp-btn-ig" id="crp-empty-create">Create Character Post</button>
+            <div class="crp-row" style="justify-content:center;flex-wrap:wrap;">
+                <button class="crp-btn crp-btn-ig" id="crp-empty-upload-char">📤 Upload Photo for ${escHtml(ig.profile.displayName)}</button>
+                <button class="crp-btn" id="crp-empty-create">🎨 AI Studio Post</button>
                 <button class="crp-btn" id="crp-empty-my-post">+ Post as Me</button>
             </div>
         `;
+        empty.querySelector('#crp-empty-upload-char').addEventListener('click', () => openUserPostModal(ig, 'post', 'char'));
         empty.querySelector('#crp-empty-create').addEventListener('click', () => { state.activeTab = 'studio'; renderIgApp(); });
-        empty.querySelector('#crp-empty-my-post').addEventListener('click', () => openUserPostModal(ig, 'post'));
+        empty.querySelector('#crp-empty-my-post').addEventListener('click', () => openUserPostModal(ig, 'post', 'user'));
         main.appendChild(empty);
         return;
     }
@@ -4644,10 +5409,11 @@ function renderProfileTab(main, ig, avatarSrc) {
             </div>
             <button class="crp-btn crp-btn-sm" id="crp-pf-refresh-note" title="Generate status note with Gemma 4">✨</button>
         </div>
-        <div class="crp-row">
-            <button class="crp-btn" style="flex:1;" id="crp-pf-edit">Edit Profile</button>
-            <button class="crp-btn crp-btn-ig" style="flex:1;" id="crp-pf-new">Char Post</button>
+        <div class="crp-row" style="flex-wrap:wrap;">
+            <button class="crp-btn crp-btn-ig" style="flex:1;" id="crp-pf-upload-char">📤 Upload Post</button>
+            <button class="crp-btn" style="flex:1;" id="crp-pf-new">🎨 AI Studio</button>
             <button class="crp-btn" style="flex:1;" id="crp-pf-my-post">+ My Post</button>
+            <button class="crp-btn" style="flex:1;" id="crp-pf-edit">Edit Profile</button>
         </div>
         <div style="font-size:11px;color:#8e8e8e;border-top:1px solid #222;padding-top:10px;text-transform:uppercase;letter-spacing:0.6px;">
             Posts Grid (${ig.posts.length}) · Stories (${ig.stories.length})
@@ -4661,8 +5427,9 @@ function renderProfileTab(main, ig, avatarSrc) {
         else openEditProfileModal(ig);
     });
     wrap.querySelector('#crp-pf-edit').addEventListener('click', () => openEditProfileModal(ig));
+    wrap.querySelector('#crp-pf-upload-char').addEventListener('click', () => openUserPostModal(ig, 'post', 'char'));
     wrap.querySelector('#crp-pf-new').addEventListener('click', () => { state.activeTab = 'studio'; renderIgApp(); });
-    wrap.querySelector('#crp-pf-my-post').addEventListener('click', () => openUserPostModal(ig, 'post'));
+    wrap.querySelector('#crp-pf-my-post').addEventListener('click', () => openUserPostModal(ig, 'post', 'user'));
     wrap.querySelector('#crp-pf-refresh-note').addEventListener('click', async (e) => {
         const b = e.currentTarget;
         b.disabled = true; b.textContent = '...';
@@ -4709,8 +5476,9 @@ function renderStudioTab(main, ig, settings) {
             <div class="crp-ig-card-title">
                 <span>1. Reference Photos (pick 1–3)</span>
                 <div class="crp-row">
+                    <button type="button" class="crp-btn crp-btn-sm crp-btn-ig" id="crp-st-upload-direct" title="Upload an existing photo directly as a post or story for ${escHtml(ig.profile.displayName)} (no ComfyUI needed)">📤 Upload Direct Post</button>
                     <input type="file" id="crp-st-file" accept="image/*" multiple style="display:none;" />
-                    <button type="button" class="crp-btn crp-btn-sm" id="crp-st-add">+ Add</button>
+                    <button type="button" class="crp-btn crp-btn-sm" id="crp-st-add">+ Add Ref</button>
                 </div>
             </div>
             <div class="crp-gallery" id="crp-st-gallery" style="max-height:170px;"></div>
@@ -4846,7 +5614,8 @@ function renderStudioTab(main, ig, settings) {
     };
     drawGal();
 
-    // Add images
+    // Add images & direct upload shortcut
+    wrap.querySelector('#crp-st-upload-direct')?.addEventListener('click', () => openUserPostModal(ig, 'post', 'char'));
     const fileInp = wrap.querySelector('#crp-st-file');
     wrap.querySelector('#crp-st-add').addEventListener('click', () => fileInp.click());
     fileInp.addEventListener('change', async () => {
@@ -5203,6 +5972,308 @@ function buildDraftCardElement(ig, draft, isLatest) {
     return card;
 }
 
+function renderPlotTab(main, ig, settings) {
+    ig.plot = normalizePlotData(ig.plot);
+    const plot = ig.plot;
+    const stats = computePlotStats(plot);
+    const info = getCharInfo();
+    const syncState = syncExtensionPromptsToChat(ig);
+    const injectedPreview = buildPlotInjectionPrompt(plot, info.name);
+
+    const wrap = document.createElement('div');
+    wrap.className = 'crp-ig-studio';
+    wrap.innerHTML = `
+        <div class="crp-ig-card">
+            <div class="crp-ig-card-title">
+                <span>🗺️ Plot Director · ${escHtml(plot.title || 'Untitled Arc')}</span>
+                <span class="crp-plot-pct-pill">${stats.overallPercent}% · ${stats.doneCount}/${stats.total} beats</span>
+            </div>
+            <div class="crp-plot-bar-track" aria-label="Overall plot progress">
+                <div class="crp-plot-bar-fill" style="width:${stats.overallPercent}%;"></div>
+            </div>
+            ${stats.activeBeat ? `
+                <div class="crp-plot-spotlight">
+                    <div class="crp-row" style="justify-content:space-between;align-items:center;">
+                        <span class="crp-plot-act-badge">${escHtml(stats.activeBeat.act)} · ACTIVE</span>
+                        <span style="font-size:11px;font-weight:700;color:#8bf0b3;">${stats.activeBeat.progress}%</span>
+                    </div>
+                    <div style="font-size:13px;font-weight:700;color:#f5f5f5;margin-top:4px;">${escHtml(stats.activeBeat.title)}</div>
+                    ${stats.activeBeat.goal ? `<div style="font-size:12px;color:#d4d4d4;margin-top:2px;"><b>Goal:</b> ${escHtml(stats.activeBeat.goal)}</div>` : ''}
+                    ${stats.activeBeat.twist ? `<div style="font-size:11px;color:#f5b971;margin-top:2px;"><b>Spoiler / Twist:</b> ${escHtml(stats.activeBeat.twist)}</div>` : ''}
+                    ${stats.activeBeat.trigger ? `<div style="font-size:11px;color:#93c5fd;margin-top:2px;"><b>Finishes when:</b> ${escHtml(stats.activeBeat.trigger)}</div>` : ''}
+                    ${stats.nextBeat ? `<div style="font-size:11px;color:#8e8e8e;margin-top:4px;border-top:1px solid #262626;padding-top:4px;"><b>Next up:</b> [${escHtml(stats.nextBeat.act)}] ${escHtml(stats.nextBeat.title)}</div>` : ''}
+                </div>
+            ` : `<div style="font-size:12px;color:#a8a8a8;">No plot beats yet — describe your story premise below and click <b>✨ AI Structure Plot</b> or add beats manually.</div>`}
+
+            <div class="crp-row" style="flex-wrap:wrap;gap:6px;margin-top:4px;">
+                <button type="button" class="crp-btn crp-btn-primary crp-btn-sm" id="crp-plot-scan" ${stats.activeBeat ? '' : 'disabled'}>📡 Scan Chat &amp; Update Progress</button>
+                <button type="button" class="crp-btn crp-btn-sm" id="crp-plot-add-beat">+ Add Beat</button>
+                <button type="button" class="crp-btn crp-btn-danger crp-btn-sm" id="crp-plot-clear" ${stats.total ? '' : 'disabled'}>Clear Arc</button>
+            </div>
+            <div class="crp-status" id="crp-plot-status">${escHtml(plot.lastSyncSummary || (syncState.plotInjected ? `Live-injected into RP chat @ Depth ${plot.injectDepth} (Active Preset Priority)` : 'Ready to structure your plot (Active Preset stays #1 priority).'))}</div>
+
+            <div class="crp-row" style="flex-wrap:wrap;gap:8px;align-items:center;border-top:1px solid #222;padding-top:8px;">
+                <label class="crp-row" style="font-size:12px;cursor:pointer;">
+                    <input type="checkbox" id="crp-plot-inject" ${plot.injectToChat !== false ? 'checked' : ''} />
+                    Inject Plot into RP Chat (Preset Priority)
+                </label>
+                <label class="crp-row" style="font-size:12px;gap:4px;">
+                    Depth
+                    <select class="crp-select" id="crp-plot-depth" style="width:auto;padding:3px 6px;font-size:11px;">
+                        <option value="0" ${plot.injectDepth === 0 ? 'selected' : ''}>0 (Bottom)</option>
+                        <option value="1" ${plot.injectDepth === 1 ? 'selected' : ''}>1 (Recommended)</option>
+                        <option value="2" ${plot.injectDepth === 2 ? 'selected' : ''}>2</option>
+                        <option value="4" ${plot.injectDepth === 4 ? 'selected' : ''}>4</option>
+                    </select>
+                </label>
+                <label class="crp-row" style="font-size:12px;cursor:pointer;">
+                    <input type="checkbox" id="crp-plot-autotrack" ${plot.autoTrackProgress ? 'checked' : ''} />
+                    Auto-track every 2 replies
+                </label>
+            </div>
+
+            ${injectedPreview ? `
+                <details style="margin-top:2px;">
+                    <summary style="cursor:pointer;font-size:11px;color:#93c5fd;">Inspect exact Plot Director prompt injected into RP chat (Full Spoilers)</summary>
+                    <pre class="crp-plot-preview">${escHtml(injectedPreview)}</pre>
+                </details>
+            ` : ''}
+        </div>
+
+        <div class="crp-ig-card">
+            <div class="crp-ig-card-title"><span>✍️ Plot Architect (Full Author Spoilers Welcome)</span></div>
+            <label class="crp-label">Arc Title
+                <input class="crp-input" id="crp-plot-title" placeholder="e.g. Late-Night Clinic Secret" value="${escHtml(plot.title)}" />
+            </label>
+            <label class="crp-label">Premise / Setup / Key Scenes
+                <textarea class="crp-textarea" id="crp-plot-premise" placeholder="Write everything you want to happen in this arc — character dynamics, conflicts, locations, turning points..." style="min-height:68px;">${escHtml(plot.premise)}</textarea>
+            </label>
+            <label class="crp-label">Planned Twists &amp; Endgame (Spoilers Encouraged)
+                <textarea class="crp-textarea" id="crp-plot-endgame" placeholder="Exact twists, secrets, climax, and ending you want the story to build toward..." style="min-height:54px;">${escHtml(plot.endgame)}</textarea>
+            </label>
+            <div class="crp-row" style="gap:8px;align-items:center;">
+                <label class="crp-row" style="font-size:12px;gap:6px;">
+                    Beats
+                    <select class="crp-select" id="crp-plot-count" style="width:auto;padding:4px 8px;font-size:12px;">
+                        <option value="4">4 beats</option>
+                        <option value="6" selected>6 beats</option>
+                        <option value="8">8 beats</option>
+                        <option value="10">10 beats</option>
+                    </select>
+                </label>
+                <button type="button" class="crp-btn crp-btn-ig" id="crp-plot-generate" style="flex:1;">✨ AI Structure Plot (Active Preset)</button>
+            </div>
+        </div>
+
+        <div class="crp-ig-card">
+            <div class="crp-ig-card-title">
+                <span>📋 Story Beats Timeline (All Spoilers Visible)</span>
+                <span style="font-size:11px;color:#8e8e8e;">${stats.total} total</span>
+            </div>
+            <div id="crp-plot-beats-list" class="crp-plot-list"></div>
+        </div>
+    `;
+    main.appendChild(wrap);
+
+    const statusEl = wrap.querySelector('#crp-plot-status');
+    const persistPlot = async (rerender = false) => {
+        ig.plot = normalizePlotData(plot);
+        await saveIgData(ig);
+        syncExtensionPromptsToChat(ig);
+        if (rerender) renderIgApp();
+    };
+
+    wrap.querySelector('#crp-plot-title').addEventListener('change', (e) => { plot.title = e.target.value.trim(); persistPlot(false); });
+    wrap.querySelector('#crp-plot-premise').addEventListener('change', (e) => { plot.premise = e.target.value.trim(); persistPlot(false); });
+    wrap.querySelector('#crp-plot-endgame').addEventListener('change', (e) => { plot.endgame = e.target.value.trim(); persistPlot(false); });
+    wrap.querySelector('#crp-plot-inject').addEventListener('change', (e) => { plot.injectToChat = e.target.checked; persistPlot(true); });
+    wrap.querySelector('#crp-plot-depth').addEventListener('change', (e) => { plot.injectDepth = Number(e.target.value) || 0; persistPlot(true); });
+    wrap.querySelector('#crp-plot-autotrack').addEventListener('change', (e) => { plot.autoTrackProgress = e.target.checked; persistPlot(false); });
+
+    wrap.querySelector('#crp-plot-generate').addEventListener('click', async (e) => {
+        const btn = e.currentTarget;
+        plot.title = wrap.querySelector('#crp-plot-title').value.trim();
+        plot.premise = wrap.querySelector('#crp-plot-premise').value.trim();
+        plot.endgame = wrap.querySelector('#crp-plot-endgame').value.trim();
+        const beatCount = Number(wrap.querySelector('#crp-plot-count').value) || 6;
+        if (!plot.premise) {
+            statusEl.textContent = 'Write a plot premise or setup first.';
+            statusEl.className = 'crp-status err';
+            return;
+        }
+        btn.disabled = true;
+        btn.textContent = 'Structuring plot...';
+        statusEl.textContent = 'Structuring your story arc through your active TauriTavern preset...';
+        statusEl.className = 'crp-status';
+        try {
+            const generated = await generatePlotOutlineWithLLM(plot.premise, plot.endgame, beatCount, plot.title);
+            plot.title = generated.title || plot.title;
+            plot.beats = generated.beats;
+            plot.lastSyncSummary = `Structured ${generated.beats.length} beats — Beat 1 active & synced to RP chat.`;
+            await persistPlot(true);
+            window.toastr?.success?.(`Plot structured (${generated.beats.length} beats)!`, 'Plot Director');
+        } catch (err) {
+            statusEl.textContent = `Plot generation failed: ${err?.message || err}`;
+            statusEl.className = 'crp-status err';
+        } finally {
+            btn.disabled = false;
+            btn.textContent = '✨ AI Structure Plot (Active Preset)';
+        }
+    });
+
+    wrap.querySelector('#crp-plot-scan').addEventListener('click', async (e) => {
+        const btn = e.currentTarget;
+        btn.disabled = true;
+        btn.textContent = '📡 Scanning...';
+        statusEl.textContent = 'Evaluating recent RP chat against your active plot beat...';
+        statusEl.className = 'crp-status';
+        try {
+            const res = await evaluatePlotProgressFromChat(plot);
+            ig.plot = res.plot;
+            await saveIgData(ig);
+            syncExtensionPromptsToChat(ig);
+            renderIgApp();
+            window.toastr?.success?.(res.message, 'Plot Director');
+        } catch (err) {
+            statusEl.textContent = `Progress scan failed: ${err?.message || err}`;
+            statusEl.className = 'crp-status err';
+        } finally {
+            btn.disabled = false;
+            btn.textContent = '📡 Scan Chat & Update Progress';
+        }
+    });
+
+    wrap.querySelector('#crp-plot-add-beat').addEventListener('click', async () => {
+        const nextIdx = plot.beats.length + 1;
+        const hasActive = plot.beats.some((b) => b.status === 'active');
+        plot.beats.push({
+            id: uid('beat'),
+            act: nextIdx <= 2 ? 'Act 1' : nextIdx <= 4 ? 'Act 2' : 'Act 3',
+            title: `Beat ${nextIdx}`,
+            goal: '',
+            twist: '',
+            trigger: '',
+            status: hasActive ? 'pending' : 'active',
+            progress: hasActive ? 0 : 10,
+            notes: '',
+        });
+        await persistPlot(true);
+    });
+
+    wrap.querySelector('#crp-plot-clear').addEventListener('click', async () => {
+        ig.plot = defaultPlotData();
+        await saveIgData(ig);
+        syncExtensionPromptsToChat(ig);
+        renderIgApp();
+        window.toastr?.info?.('Cleared plot arc and removed RP chat plot injection.', 'Plot Director');
+    });
+
+    const listEl = wrap.querySelector('#crp-plot-beats-list');
+    if (!plot.beats.length) {
+        listEl.innerHTML = `<div style="font-size:12px;color:#8e8e8e;padding:6px 0;">Your structured beats will appear here with per-beat progress bars, twists, triggers, and 1-click active switching.</div>`;
+    } else {
+        plot.beats.forEach((beat, idx) => {
+            const card = document.createElement('div');
+            card.className = `crp-plot-beat is-${beat.status}`;
+            card.innerHTML = `
+                <div class="crp-plot-beat-head">
+                    <div class="crp-row" style="gap:6px;align-items:center;flex:1;min-width:0;">
+                        <span class="crp-plot-num">#${idx + 1}</span>
+                        <input class="crp-input crp-plot-act-in" data-field="act" value="${escHtml(beat.act)}" placeholder="Act 1" />
+                        <input class="crp-input crp-plot-title-in" data-field="title" value="${escHtml(beat.title)}" placeholder="Beat title" />
+                    </div>
+                    <span class="crp-plot-status-tag is-${beat.status}">${beat.status.toUpperCase()} · ${beat.progress}%</span>
+                </div>
+                <div class="crp-plot-bar-track sm">
+                    <div class="crp-plot-bar-fill" style="width:${beat.progress}%;"></div>
+                </div>
+                <div class="crp-row" style="gap:8px;align-items:center;">
+                    <input type="range" min="0" max="100" step="5" value="${beat.progress}" class="crp-plot-slider" data-field="progress" style="flex:1;" />
+                    <span class="crp-plot-prog-val" style="font-size:11px;min-width:32px;text-align:right;color:#d4d4d4;">${beat.progress}%</span>
+                </div>
+                <label class="crp-label" style="font-size:11px;">Scene Goal
+                    <textarea class="crp-textarea" data-field="goal" style="min-height:42px;font-size:12px;" placeholder="What needs to happen in this beat...">${escHtml(beat.goal)}</textarea>
+                </label>
+                <div class="crp-row" style="gap:6px;">
+                    <label class="crp-label" style="flex:1;font-size:11px;">Spoiler / Twist
+                        <input class="crp-input" data-field="twist" style="font-size:11px;" value="${escHtml(beat.twist)}" placeholder="Hidden twist / secret" />
+                    </label>
+                    <label class="crp-label" style="flex:1;font-size:11px;">Completion Trigger
+                        <input class="crp-input" data-field="trigger" style="font-size:11px;" value="${escHtml(beat.trigger)}" placeholder="Cue that finishes beat" />
+                    </label>
+                </div>
+                <label class="crp-label" style="font-size:11px;">Progress Notes / What Happened
+                    <input class="crp-input" data-field="notes" style="font-size:11px;" value="${escHtml(beat.notes)}" placeholder="Auto-filled by chat scan or your own notes" />
+                </label>
+                <div class="crp-row" style="gap:5px;flex-wrap:wrap;justify-content:space-between;">
+                    <div class="crp-row" style="gap:5px;">
+                        ${beat.status !== 'active' ? `<button type="button" class="crp-btn crp-btn-sm" data-act="activate">▶ Set Active</button>` : ''}
+                        ${beat.status !== 'done' ? `<button type="button" class="crp-btn crp-btn-primary crp-btn-sm" data-act="done">✓ Mark Done</button>` : `<button type="button" class="crp-btn crp-btn-sm" data-act="reopen">↺ Reopen</button>`}
+                    </div>
+                    <div class="crp-row" style="gap:4px;">
+                        <button type="button" class="crp-btn crp-btn-sm" data-act="up" ${idx === 0 ? 'disabled' : ''} title="Move up">↑</button>
+                        <button type="button" class="crp-btn crp-btn-sm" data-act="down" ${idx === plot.beats.length - 1 ? 'disabled' : ''} title="Move down">↓</button>
+                        <button type="button" class="crp-btn crp-btn-danger crp-btn-sm" data-act="del" title="Delete beat">✕</button>
+                    </div>
+                </div>
+            `;
+
+            card.querySelectorAll('[data-field]').forEach((el) => {
+                const field = el.dataset.field;
+                if (field === 'progress') {
+                    el.addEventListener('input', (ev) => {
+                        const v = Math.max(0, Math.min(100, Number(ev.target.value) || 0));
+                        card.querySelector('.crp-plot-prog-val').textContent = `${v}%`;
+                        card.querySelector('.crp-plot-bar-fill').style.width = `${v}%`;
+                    });
+                    el.addEventListener('change', async (ev) => {
+                        const v = Math.max(0, Math.min(100, Number(ev.target.value) || 0));
+                        beat.progress = v;
+                        if (v >= 100) markPlotBeatDone(plot, beat.id);
+                        else if (v > 0 && beat.status === 'pending') setPlotBeatActive(plot, beat.id);
+                        await persistPlot(true);
+                    });
+                } else {
+                    el.addEventListener('change', async (ev) => {
+                        beat[field] = ev.target.value.trim();
+                        await persistPlot(false);
+                    });
+                }
+            });
+
+            card.querySelector('[data-act="activate"]')?.addEventListener('click', async () => {
+                setPlotBeatActive(plot, beat.id);
+                await persistPlot(true);
+            });
+            card.querySelector('[data-act="done"]')?.addEventListener('click', async () => {
+                markPlotBeatDone(plot, beat.id);
+                await persistPlot(true);
+            });
+            card.querySelector('[data-act="reopen"]')?.addEventListener('click', async () => {
+                beat.status = 'pending';
+                beat.progress = 0;
+                await persistPlot(true);
+            });
+            card.querySelector('[data-act="up"]')?.addEventListener('click', async () => {
+                if (idx <= 0) return;
+                [plot.beats[idx - 1], plot.beats[idx]] = [plot.beats[idx], plot.beats[idx - 1]];
+                await persistPlot(true);
+            });
+            card.querySelector('[data-act="down"]')?.addEventListener('click', async () => {
+                if (idx >= plot.beats.length - 1) return;
+                [plot.beats[idx + 1], plot.beats[idx]] = [plot.beats[idx], plot.beats[idx + 1]];
+                await persistPlot(true);
+            });
+            card.querySelector('[data-act="del"]')?.addEventListener('click', async () => {
+                plot.beats = plot.beats.filter((b) => b.id !== beat.id);
+                await persistPlot(true);
+            });
+
+            listEl.appendChild(card);
+        });
+    }
+}
+
 function renderSettingsTab(main, ig, settings) {
     const wrap = document.createElement('div');
     wrap.className = 'crp-ig-studio';
@@ -5279,7 +6350,44 @@ function renderSettingsTab(main, ig, settings) {
                 <input type="checkbox" id="crp-ig-s-vision" ${settings.useVisionCaptioning !== false ? 'checked' : ''} />
                 👁️ Gemma 4 Vision Image Captioning (inspect photos directly for realistic captions, comments &amp; replies)
             </label>
+            <div class="crp-vision-guide">
+                <div style="font-weight:700;color:#9ee8be;font-size:11px;margin-bottom:3px;">How to use Gemma 4 Vision (3 quick steps):</div>
+                <div style="font-size:11px;color:#cfcfcf;line-height:1.45;">
+                    1. In TauriTavern's Chat Completion settings, enable <b>"Send inline images"</b> (and if running Gemma 4 locally in llama.cpp/Ollama/LM Studio, make sure the vision projector <code>mmproj</code> is loaded).<br/>
+                    2. Upload a photo via <b>📤 Upload</b> (for ${escHtml(ig.profile.displayName)} or You) — Vision auto-scans the photo and shows a green <b>👁️ Gemma 4 Vision sees</b> box.<br/>
+                    3. On any Feed post, tap <b>👁️ Vision Scan</b> to inspect the pixels anytime — captions, comments &amp; replies automatically react to what Vision saw!
+                </div>
+                <div class="crp-row" style="margin-top:6px;align-items:center;">
+                    <button type="button" class="crp-btn crp-btn-sm crp-btn-primary" id="crp-ig-s-vision-quick-test">👁️ Test Vision Now</button>
+                    <span id="crp-ig-s-vision-quick-out" style="font-size:11px;color:#9aa3b2;"></span>
+                </div>
+            </div>
             <div class="crp-preset-box" id="crp-ig-preset-diag"></div>
+        </div>
+
+        <div class="crp-ig-card">
+            <div class="crp-ig-card-title">
+                <span>✍️ Natural Gemma 4 Prose &amp; IG Voice Pack</span>
+                <button type="button" class="crp-btn crp-btn-sm" id="crp-ig-s-copy-prose" title="Copy the Roleplay Prose Prompt to paste into your TauriTavern preset">📋 Copy RP Prompt</button>
+            </div>
+            <label class="crp-row" style="font-size:13px;cursor:pointer;">
+                <input type="checkbox" id="crp-ig-s-prose" ${settings.useNaturalProse !== false ? 'checked' : ''} />
+                Enable Natural Human Voice for IG comments, replies &amp; captions (Preset Priority)
+            </label>
+            <label class="crp-row" style="font-size:13px;cursor:pointer;">
+                <input type="checkbox" id="crp-ig-s-prose-chat" ${settings.injectProseToChat !== false ? 'checked' : ''} />
+                Also inject Natural RP Prose prompt into live TauriTavern RP chat (Depth 1, Preset Priority)
+            </label>
+            <label class="crp-label">Roleplay Prose Prompt (fixes robotic/melodramatic Gemma 4 RP prose)
+                <textarea class="crp-textarea" id="crp-ig-s-prose-text" style="min-height:92px;margin-top:4px;font-size:11px;">${escHtml(settings.prosePrompt || DEFAULT_NATURAL_PROSE_PROMPT)}</textarea>
+            </label>
+            <label class="crp-label">Realistic Instagram Comment &amp; Reply Voice Prompt
+                <textarea class="crp-textarea" id="crp-ig-s-igvoice-text" style="min-height:84px;margin-top:4px;font-size:11px;">${escHtml(settings.igCommentStylePrompt || DEFAULT_IG_COMMENT_STYLE_PROMPT)}</textarea>
+            </label>
+            <div class="crp-row" style="justify-content:space-between;align-items:center;">
+                <span style="font-size:11px;color:#8e8e8e;">Always defers to your active TauriTavern preset first.</span>
+                <button type="button" class="crp-btn crp-btn-sm" id="crp-ig-s-reset-prose">↺ Reset Defaults</button>
+            </div>
         </div>
 
         <div class="crp-ig-card">
@@ -5305,26 +6413,32 @@ function renderSettingsTab(main, ig, settings) {
     const renderPresetDiag = () => {
         const box = wrap.querySelector('#crp-ig-preset-diag');
         if (!box) return;
-        const p = resolveActivePreset(getCtx());
+        const ctx = getCtx();
+        const p = resolveActivePreset(ctx);
         const { effectivePrefill } = splitPresetPostChat(p);
         const run = state.lastPresetRun;
+        const plotStats = computePlotStats(ig?.plot);
         const pathLabel = !run
             ? 'Not run yet'
             : run.path === 'quiet'
                 ? 'Main API (Native Active Preset Pipeline)'
-                : run.path === 'main_api_preset_raw'
-                    ? 'Main API + Full Preset Sandwich'
-                    : run.path === 'main_api_role_safe'
-                        ? 'Main API + Role-Safe Alternating'
-                        : run.path === 'main_api_string_sandwich'
-                            ? 'Main API + String Sandwich & Prefill'
-                            : run.path === 'main_api_prefill_retry'
-                                ? 'Main API + Continuation Prefill Retry'
-                                : run.path === 'raw_preset'
-                                    ? 'Main API (Structured Preset)'
-                                    : run.path === 'raw_preset_flat'
-                                        ? 'Main API (Flat Preset)'
-                                        : 'Bypassed (Preset Off)';
+                : run.path === 'chat_completion_vision'
+                    ? 'Direct ChatCompletionService (Vision)'
+                    : run.path === 'backend_vision_api'
+                        ? 'Direct Backend Multimodal API (Vision)'
+                        : run.path === 'main_api_preset_raw'
+                            ? 'Main API + Full Preset Sandwich'
+                            : run.path === 'main_api_role_safe'
+                                ? 'Main API + Role-Safe Alternating'
+                                : run.path === 'main_api_string_sandwich'
+                                    ? 'Main API + String Sandwich & Prefill'
+                                    : run.path === 'main_api_prefill_retry'
+                                        ? 'Main API + Continuation Prefill Retry'
+                                        : run.path === 'raw_preset'
+                                            ? 'Main API (Structured Preset)'
+                                            : run.path === 'raw_preset_flat'
+                                                ? 'Main API (Flat Preset)'
+                                                : 'Bypassed (Preset Off)';
         const orderLabel = p.orderSourceId === 100001
             ? 'Global (100001)'
             : p.orderSourceId === 100000
@@ -5352,6 +6466,8 @@ function renderSettingsTab(main, ig, settings) {
                 <span>Reasoning: ${p.hasReasoningEnabled ? 'Detected (token cap lifted)' : 'Standard'}</span>
                 <span>Inline Images: ${isInlineImagesEnabled(ctx) ? 'On' : 'Off (auto-boosted on Vision)'}</span>
                 <span>Vision: ${settings.useVisionCaptioning !== false ? (run?.usedVision ? 'Active (Image Seen)' : 'Enabled') : 'Off'}</span>
+                <span>Prose Pack: ${settings.useNaturalProse !== false ? (settings.injectProseToChat !== false ? 'IG + RP Chat' : 'IG Only') : 'Off'}</span>
+                <span>Plot Arc: ${plotStats.total ? `${plotStats.overallPercent}% (${plotStats.doneCount}/${plotStats.total})` : 'None'}</span>
                 <span>Face Lock: ${settings.strictFaceFreeze !== false ? '🔒 Frozen' : 'Standard'}</span>
                 <span>Last Run: ${escHtml(pathLabel)}</span>
             </div>
@@ -5431,6 +6547,54 @@ function renderSettingsTab(main, ig, settings) {
     wrap.querySelector('#crp-ig-s-uncensored').addEventListener('change', (e) => { settings.uncensoredMode = e.target.checked; saveSettings(); renderPresetDiag(); });
     wrap.querySelector('#crp-ig-s-face-freeze').addEventListener('change', (e) => { settings.strictFaceFreeze = e.target.checked; saveSettings(); renderPresetDiag(); });
     wrap.querySelector('#crp-ig-s-vision').addEventListener('change', (e) => { settings.useVisionCaptioning = e.target.checked; saveSettings(); renderPresetDiag(); });
+    wrap.querySelector('#crp-ig-s-vision-quick-test')?.addEventListener('click', async () => {
+        const outEl = wrap.querySelector('#crp-ig-s-vision-quick-out');
+        if (outEl) { outEl.textContent = 'Testing Gemma 4 Vision (red square with "7")...'; outEl.style.color = '#a8a8a8'; }
+        try {
+            const testImg = createVisionDiagnosticImageDataUrl();
+            const reply = await callLLM(
+                '[VISION DIAGNOSTIC] Look ONLY at the attached image pixels and answer in ONE short sentence. If no image is attached or visible to you, reply ONLY with: NO_IMAGE_VISIBLE',
+                'What background color is the square in this image, and what single digit is drawn in the center?',
+                80,
+                { preferPresetSandwich: true, strictJson: false, includeRecentChat: false, imageDataUrl: testImg, requireVision: true },
+            );
+            renderPresetDiag();
+            const matched = /(red|crimson|merah)/i.test(reply) && /(7|seven|tujuh)/i.test(reply);
+            if (outEl) {
+                outEl.textContent = matched
+                    ? `👁️ WORKING (${state.lastPresetRun?.path || 'active'}): "${reply.slice(0, 95)}"`
+                    : `👁️ Replied via ${state.lastPresetRun?.path || 'active'}: "${reply.slice(0, 95)}"`;
+                outEl.style.color = matched ? '#7ee2a8' : '#f5b971';
+            }
+        } catch (err) {
+            if (outEl) {
+                outEl.textContent = `❌ ${err.message}`;
+                outEl.style.color = '#ff8e99';
+            }
+        }
+    });
+    wrap.querySelector('#crp-ig-s-prose').addEventListener('change', (e) => { settings.useNaturalProse = e.target.checked; saveSettings(); syncExtensionPromptsToChat(ig); renderPresetDiag(); });
+    wrap.querySelector('#crp-ig-s-prose-chat').addEventListener('change', (e) => { settings.injectProseToChat = e.target.checked; saveSettings(); syncExtensionPromptsToChat(ig); renderPresetDiag(); });
+    wrap.querySelector('#crp-ig-s-prose-text').addEventListener('input', (e) => { settings.prosePrompt = e.target.value; saveSettings(); syncExtensionPromptsToChat(ig); });
+    wrap.querySelector('#crp-ig-s-igvoice-text').addEventListener('input', (e) => { settings.igCommentStylePrompt = e.target.value; saveSettings(); });
+    wrap.querySelector('#crp-ig-s-copy-prose').addEventListener('click', async () => {
+        const text = String(settings.prosePrompt || DEFAULT_NATURAL_PROSE_PROMPT).trim();
+        try {
+            await navigator.clipboard?.writeText?.(text);
+            window.toastr?.success?.('Copied RP Prose Prompt! Paste it into your TauriTavern preset.', 'CharGram');
+        } catch (_) {
+            window.toastr?.info?.('Select and copy the prompt text from the box below.', 'CharGram');
+        }
+    });
+    wrap.querySelector('#crp-ig-s-reset-prose').addEventListener('click', () => {
+        settings.prosePrompt = DEFAULT_NATURAL_PROSE_PROMPT;
+        settings.igCommentStylePrompt = DEFAULT_IG_COMMENT_STYLE_PROMPT;
+        wrap.querySelector('#crp-ig-s-prose-text').value = DEFAULT_NATURAL_PROSE_PROMPT;
+        wrap.querySelector('#crp-ig-s-igvoice-text').value = DEFAULT_IG_COMMENT_STYLE_PROMPT;
+        saveSettings();
+        syncExtensionPromptsToChat(ig);
+        window.toastr?.success?.('Reset Natural Prose & IG Voice prompts to defaults.', 'CharGram');
+    });
     wrap.querySelector('#crp-ig-s-guide').addEventListener('input', (e) => { settings.customPromptGuide = e.target.value; saveSettings(); });
 
     wrap.querySelector('#crp-ig-s-test').addEventListener('click', async () => {
@@ -5482,6 +6646,9 @@ function addExtensionSettingsPanel() {
                 <button type="button" class="crp-btn crp-btn-ig" id="crp-drawer-open-ig" style="width:100%;">
                     <i class="fa-brands fa-instagram"></i> Open Instagram (Feed, Profile & Stories)
                 </button>
+                <button type="button" class="crp-btn" id="crp-drawer-open-plot" style="width:100%;">
+                    <i class="fa-solid fa-route"></i> Open Plot Director (Arc &amp; Progress)
+                </button>
                 <button type="button" class="crp-btn" id="crp-drawer-open-studio" style="width:100%;">
                     <i class="fa-solid fa-wand-magic-sparkles"></i> Open Post & Story Studio
                 </button>
@@ -5505,6 +6672,7 @@ function addExtensionSettingsPanel() {
 
     wrap.querySelector('#crp-drawer-quick-chat').addEventListener('click', () => openChatImageModal());
     wrap.querySelector('#crp-drawer-open-ig').addEventListener('click', () => openInstagramApp('feed'));
+    wrap.querySelector('#crp-drawer-open-plot').addEventListener('click', () => openInstagramApp('plot'));
     wrap.querySelector('#crp-drawer-open-studio').addEventListener('click', () => openInstagramApp('studio'));
     wrap.querySelector('#crp-drawer-autopost').addEventListener('change', (e) => { settings.autoPostEnabled = e.target.checked; saveSettings(); });
     wrap.querySelector('#crp-drawer-autochat').addEventListener('change', (e) => { settings.autoOnReply = e.target.checked; saveSettings(); });
@@ -5528,6 +6696,14 @@ function addWandMenuButtons() {
         b1.innerHTML = `<i class="fa-brands fa-instagram"></i><span>Open Instagram (CharGram)</span>`;
         b1.addEventListener('click', () => { menu.style.display = 'none'; openInstagramApp('feed'); });
         menu.appendChild(b1);
+    }
+    if (!document.getElementById('crp-wand-plot-btn')) {
+        const bp = document.createElement('div');
+        bp.id = 'crp-wand-plot-btn';
+        bp.className = 'list-group-item flex-container flexGap5';
+        bp.innerHTML = `<i class="fa-solid fa-route"></i><span>Plot Director (Story Arc)</span>`;
+        bp.addEventListener('click', () => { menu.style.display = 'none'; openInstagramApp('plot'); });
+        menu.appendChild(bp);
     }
     if (!document.getElementById('crp-wand-btn')) {
         const b2 = document.createElement('div');
@@ -5553,6 +6729,7 @@ function registerChatHook() {
             state.igCharId = null;
             state.chatLastPrompt = '';
             state.studioLastPrompt = '';
+            loadIgData().then((ig) => syncExtensionPromptsToChat(ig)).catch(() => syncExtensionPromptsToChat(null));
             if (document.getElementById('crp-ig-backdrop')) renderIgApp();
         });
     }
@@ -5562,13 +6739,14 @@ function init() {
     addExtensionSettingsPanel();
     addWandMenuButtons();
     registerChatHook();
+    loadIgData().then((ig) => syncExtensionPromptsToChat(ig)).catch(() => syncExtensionPromptsToChat(null));
     const obs = new MutationObserver(() => {
         addExtensionSettingsPanel();
         addWandMenuButtons();
         registerChatHook();
     });
     obs.observe(document.body, { childList: true, subtree: true });
-    console.log('[CharGram / ComfyUI Ref Picker] Loaded v3.13.1.');
+    console.log('[CharGram / ComfyUI Ref Picker] Loaded v3.14.0.');
 }
 
 if (document.readyState === 'loading') {

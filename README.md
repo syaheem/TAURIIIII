@@ -2,6 +2,20 @@
 
 Turn your character into a living **Instagram-style feed (`CharGram`)** powered by **Gemma 4** (or any active TauriTavern LLM) + **ComfyUI Qwen-Image-2.1**, with a persistent reference photo library and Lasso/Crop/Resize editor.
 
+## What's New in v3.14.0
+- **Upload Photos to Post Directly for Your Character (or You) + Auto-Vision:**
+  - **Post As switcher (`👩 Character` vs `🧑 You`):** Upload any photo from your device and publish it directly as a Feed Post or Story for your character (e.g. Maklang) OR for yourself — with quick **📤 Upload** buttons in the **Feed tray**, **Profile tab**, and **Studio tab** (no ComfyUI required!).
+  - **Automatic follower comments & character replies:** Publishing an uploaded photo for your character automatically generates follower comments + her replies reacting to the real uploaded picture.
+- **Visible, Easy-to-Use & Bulletproof Gemma 4 Vision:**
+  - **Instant visual feedback everywhere:** Uploading a photo auto-inspects it with Gemma 4 Vision and displays a clear green **👁️ Gemma 4 Vision sees:** card right inside the composer (plus dedicated **👁️ Inspect Photo** and **✨ Vision Caption** buttons). Every Feed post card now has a 1-tap **👁️ Vision Scan / Re-scan** button right on the action bar, and **Settings** includes a 3-step Vision Quick Guide + **👁️ Test Vision Now** button.
+  - **Direct Multimodal API Fallback:** If TauriTavern's `generateQuietPrompt` and `generateRaw` flatten/strip multimodal `image_url` blocks, CharGram now automatically escalates through `ChatCompletionService.processRequest` and `/api/backends/chat-completions/generate` with `image_inlining: true` and `detail: 'auto'`.
+- **Natural Gemma 4 Prose & Realistic Instagram Voice Pack (Active Preset Priority):**
+  - **Fixes stiff/melodramatic Gemma 4 prose in both IG & Main RP Chat:** Built-in editable **Natural Human Prose** prompt (cuts AI clichés like *"shiver down spine"*, *"breath hitched"*, *"eyes darkened with a mix of"*, and anti-echoes the user) plus a **Real Human Instagram Voice** prompt (casual thumb-typed 3–13 word phone comments, natural slang/code-switching, zero bot spam).
+  - **Live RP Chat Sync + 1-Click Copy:** Optionally injects the Natural Prose guide into your live TauriTavern RP chat at Depth 1 (always deferring to your active preset as #1 authority), plus a **📋 Copy RP Prompt** button in Settings if you want to paste it straight into your TauriTavern preset.
+- **Plot Director / Story Arc Architect (`🗺️ Plot` Tab — Full Author Spoilers & Live Progress):**
+  - **Structure your entire plot perfectly:** Write your premise, planned twists, and endgame (full author spoilers encouraged!), then click **✨ AI Structure Plot (Active Preset)** to generate sequential multi-act beats (`Act 1`, `Act 2`, `Act 3`, `Climax`, `Epilogue`) with concrete scene goals, twists, and completion triggers—or build/reorder/edit beats manually.
+  - **Live granular progress tracking & RP Chat Sync:** Track overall completion `%` and per-beat `0–100%` progress bars, click **📡 Scan Chat & Update Progress** (or enable auto-tracking every 2 replies) to automatically score progress and advance to the next beat, and live-inject the current active beat + subtle upcoming foreshadowing into your TauriTavern RP chat while keeping your active preset #1 priority.
+
 ## What's New in v3.13.1
 - **Fixed Gemma 4 Vision silently dropping images in TauriTavern / SillyTavern:**
   - **Automatic temporary `image_inlining` boost:** SillyTavern/TauriTavern's `generateQuietPrompt({ quietImage })` silently drops inline images unless Chat Completion's **"Send inline images"** (`image_inlining`) is enabled. CharGram now temporarily enables `image_inlining` during Vision calls (and restores your exact prior setting immediately afterward).

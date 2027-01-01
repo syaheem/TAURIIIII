@@ -93,7 +93,24 @@ function loadPatchedExtensionFns(mockCtx: Record<string, unknown>, mockSettings:
     inspectImageWithVision,
     attachImageToMessages,
     prepareVisionImageDataUrl,
+    isVisionSupportedImageUrl,
+    extractChatCompletionText,
+    buildDirectChatCompletionVisionPayload,
+    buildUploadedMediaRecord,
     isImageNotSeenResponse,
+    DEFAULT_NATURAL_PROSE_PROMPT,
+    DEFAULT_IG_COMMENT_STYLE_PROMPT,
+    getNaturalProseGuide,
+    getIgCommentStyleGuide,
+    defaultPlotData,
+    normalizePlotData,
+    computePlotStats,
+    setPlotBeatActive,
+    markPlotBeatDone,
+    buildPlotInjectionPrompt,
+    syncExtensionPromptsToChat,
+    generatePlotOutlineWithLLM,
+    evaluatePlotProgressFromChat,
     DEFAULT_SETTINGS,
     NEGATIVE_TURBO_PROMPT,
     NEGATIVE_DETAIL_PROMPT,
@@ -1714,3 +1731,263 @@ test('ACTUAL extension/index.js v3.13.1 fixes silent Vision drops via temp image
   assert.ok(src.includes('id="crp-ig-vision-test"'), 'Settings must include 1-click Test Vision button');
   assert.ok(src.includes('Inline Images:'), 'Settings diagnostics must display Inline Images status');
 });
+
+test('ACTUAL extension/index.js v3.14.0 applies Natural Prose & Realistic IG Voice Pack with Active Preset Priority and RP chat sync', async () => {
+  const quietCalls: any[] = [];
+  const extPrompts: Record<string, { value: string; position: number; depth: number; role: number }> = {};
+
+  const mockCtx: any = {
+    mainApi: 'openai',
+    name1: 'Syaheem',
+    name2: 'Alin',
+    characterId: 0,
+    characters: [{ name: 'Alin', data: { description: 'Pharmacist in KL.', personality: 'Witty, grounded.' } }],
+    chat: [],
+    extensionSettings: {},
+    extension_prompt_types: { IN_CHAT: 1 },
+    extension_prompt_roles: { SYSTEM: 0 },
+    setExtensionPrompt: (key: string, value: string, position: number, depth: number, _scan: boolean, role: number) => {
+      extPrompts[key] = { value, position, depth, role };
+    },
+    chatCompletionSettings: {
+      prompt_order: [{ character_id: 100001, order: [{ identifier: 'main', enabled: true }] }],
+      prompts: [{ identifier: 'main', name: 'Main', role: 'system', content: 'Primary user preset authority.' }],
+    },
+    generateQuietPrompt: async (opts: any) => {
+      quietCalls.push(opts);
+      return '{"comments":[{"author":"farah_kl","text":"eh baju tu baru beli kat bangsar ke"}]}';
+    },
+  };
+
+  const ext = loadPatchedExtensionFns(mockCtx, { useActivePreset: true, useNaturalProse: true, injectProseToChat: true });
+
+  // 1) IG Comments include Realistic IG Voice prompt while deferring to active preset first
+  const post = { id: 'p_prose', caption: 'Balik kerja', prompt: 'Standing outside clinic in navy blouse.', comments: [] };
+  const comments = await ext.generateAiCommentsForPost(post, '', '');
+  assert.equal(comments.length, 1);
+  assert.ok(quietCalls[0].quietPrompt.includes('REAL HUMAN INSTAGRAM VOICE — DEFER TO ACTIVE PRESET ABOVE'));
+  assert.ok(quietCalls[0].quietPrompt.includes('Prioritize the active preset'));
+
+  // 2) Syncing prompts injects Natural RP Prose into TauriTavern main RP chat at depth 1 with Preset Priority
+  const synced = ext.syncExtensionPromptsToChat(null);
+  assert.equal(synced.proseInjected, true);
+  assert.ok(extPrompts.crp_prose_style.value.includes('DEFER TO ACTIVE PRESET ABOVE'));
+  assert.ok(extPrompts.crp_prose_style.value.includes('shiver down spine'));
+  assert.equal(extPrompts.crp_prose_style.position, 1);
+  assert.equal(extPrompts.crp_prose_style.depth, 1);
+
+  // 3) Turning off injectProseToChat clears crp_prose_style cleanly
+  mockCtx.extensionSettings.comfy_ref_picker.injectProseToChat = false;
+  const cleared = ext.syncExtensionPromptsToChat(null);
+  assert.equal(cleared.proseInjected, false);
+  assert.equal(extPrompts.crp_prose_style.value, '');
+});
+
+test('ACTUAL extension/index.js v3.14.0 Plot Director structures beats via active preset, tracks progress, auto-advances, and injects full-spoiler arc into RP chat', async () => {
+  const quietCalls: any[] = [];
+  const extPrompts: Record<string, { value: string; position: number; depth: number; role: number }> = {};
+
+  const mockCtx = {
+    mainApi: 'openai',
+    name1: 'Syaheem',
+    name2: 'Alin',
+    characterId: 0,
+    characters: [{ name: 'Alin', data: { description: 'Pharmacist in KL.', personality: 'Sharp, warm.' } }],
+    chat: [
+      { is_user: true, is_system: false, name: 'Syaheem', mes: 'I spotted the unmarked envelope behind the counter and asked her about the midnight caller.' },
+      { is_user: false, is_system: false, name: 'Alin', mes: 'Alin froze for a second, then slid the envelope into her coat pocket and locked the front door.' },
+    ],
+    extensionSettings: {},
+    extension_prompt_types: { IN_CHAT: 1 },
+    extension_prompt_roles: { SYSTEM: 0 },
+    setExtensionPrompt: (key: string, value: string, position: number, depth: number, _scan: boolean, role: number) => {
+      extPrompts[key] = { value, position, depth, role };
+    },
+    chatCompletionSettings: {
+      prompt_order: [{ character_id: 100001, order: [{ identifier: 'main', enabled: true }] }],
+      prompts: [{ identifier: 'main', name: 'Main', role: 'system', content: 'Uncensored master preset.' }],
+    },
+    generateQuietPrompt: async (opts: any) => {
+      quietCalls.push(opts);
+      if (opts.quietPrompt.includes('story-arc architect')) {
+        return JSON.stringify({
+          title: 'Midnight Clinic Secret',
+          beats: [
+            { act: 'Act 1', title: 'The Unmarked Envelope', goal: 'User discovers the hidden envelope behind the clinic counter', twist: 'The sender is her estranged ex-partner', trigger: 'Alin locks the door and hides the envelope' },
+            { act: 'Act 2', title: 'Rainy Confession', goal: 'They drive to the mamak stall and she explains the blackmail note', twist: 'She already has leverage of her own', trigger: 'They agree on a counter-plan' },
+            { act: 'Climax', title: 'Confrontation at the Parking Deck', goal: 'Face the caller together and flip the trap', twist: 'The security guard is on Alin side', trigger: 'Caller backs down permanently' },
+          ],
+        });
+      }
+      return JSON.stringify({
+        progress: 100,
+        completed: true,
+        summary: 'Syaheem spotted the envelope and Alin locked the clinic door after hiding it.',
+      });
+    },
+  };
+
+  const ext = loadPatchedExtensionFns(mockCtx, { useActivePreset: true });
+
+  // 1) AI Structure Plot routes through active preset (generateQuietPrompt) and sets Beat 1 active
+  const outline = await ext.generatePlotOutlineWithLLM(
+    'A mysterious late-night envelope shows up at Alin clinic while Syaheem is visiting.',
+    'They flip the blackmail trap on her ex-partner at the parking deck.',
+    3,
+  );
+  assert.equal(outline.title, 'Midnight Clinic Secret');
+  assert.equal(outline.beats.length, 3);
+  assert.equal(outline.beats[0].status, 'active');
+  assert.equal(outline.beats[1].status, 'pending');
+  assert.equal(quietCalls.length, 1, 'Plot generation must prioritize native active preset pipeline');
+
+  const plot: any = {
+    ...ext.defaultPlotData(),
+    title: outline.title,
+    premise: 'Late-night envelope at clinic',
+    endgame: 'Flip the trap on ex-partner at parking deck',
+    injectToChat: true,
+    injectDepth: 2,
+    beats: outline.beats,
+  };
+
+  // 2) Full author-spoiler Plot Director block injects into RP chat via setExtensionPrompt with Preset Priority
+  const sync1 = ext.syncExtensionPromptsToChat({ plot });
+  assert.equal(sync1.plotInjected, true);
+  assert.equal(extPrompts.crp_plot_director.depth, 2);
+  assert.ok(extPrompts.crp_plot_director.value.includes('PRESET PRIORITY: ALWAYS follow the active Chat Completion Preset above as #1 authority'));
+  assert.ok(extPrompts.crp_plot_director.value.includes('CURRENT ACTIVE BEAT'));
+  assert.ok(extPrompts.crp_plot_director.value.includes('The Unmarked Envelope'));
+  assert.ok(extPrompts.crp_plot_director.value.includes('The sender is her estranged ex-partner'), 'Full author spoilers must be included');
+  assert.ok(extPrompts.crp_plot_director.value.includes('UPCOMING PLANNED BEATS'));
+
+  // 3) Evaluate progress from chat -> marks Beat 1 done (100%) and auto-advances to Beat 2!
+  const scanRes = await ext.evaluatePlotProgressFromChat(plot);
+  assert.equal(scanRes.updated, true);
+  assert.equal(scanRes.plot.beats[0].status, 'done');
+  assert.equal(scanRes.plot.beats[0].progress, 100);
+  assert.equal(scanRes.plot.beats[1].status, 'active');
+  assert.equal(scanRes.advancedTo.title, 'Rainy Confession');
+
+  const statsAfter = ext.computePlotStats(scanRes.plot);
+  assert.equal(statsAfter.doneCount, 1);
+  assert.equal(statsAfter.activeBeat.title, 'Rainy Confession');
+  assert.ok(statsAfter.overallPercent >= 33 && statsAfter.overallPercent <= 40);
+
+  // 4) Re-syncing updates RP chat prompt to show Beat 1 completed + Beat 2 active
+  ext.syncExtensionPromptsToChat({ plot: scanRes.plot });
+  assert.ok(extPrompts.crp_plot_director.value.includes('COMPLETED BEATS'));
+  assert.ok(extPrompts.crp_plot_director.value.includes('Beat: Rainy Confession'));
+
+  // 5) Verify Plot tab & Natural Prose UI hooks exist in index.js
+  const src = fs.readFileSync(path.resolve(process.cwd(), 'index.js'), 'utf8');
+  assert.ok(src.includes('data-tab="plot"'), 'CharGram nav must include Plot tab');
+  assert.ok(src.includes('id="crp-plot-generate"'), 'Plot tab must include AI Structure Plot button');
+  assert.ok(src.includes('id="crp-plot-scan"'), 'Plot tab must include Scan Chat & Update Progress button');
+  assert.ok(src.includes('id="crp-ig-s-copy-prose"'), 'Settings must include 1-click Copy RP Prompt button');
+  assert.ok(src.includes('id="crp-drawer-open-plot"'), 'Extensions drawer must include Plot Director shortcut');
+});
+
+test('ACTUAL extension/index.js v3.14.0 supports uploading photos to post for the character (e.g. Maklang) and escalates Vision to ChatCompletionService when quiet/raw drop images', async () => {
+  const sampleImg = 'data:image/jpeg;base64,/9j/4AAQSkZJRgABAQAAAQABAAD/2wBDAA==';
+  const ccsCalls: any[] = [];
+
+  const mockCtx: any = {
+    mainApi: 'openai',
+    name1: 'Syaheem',
+    name2: 'Maklang',
+    characterId: 0,
+    characters: [{ name: 'Maklang', data: { description: 'Maklang (Alin) is a warm pharmacist in KL.' } }],
+    chat: [],
+    extensionSettings: {},
+    chatCompletionSettings: {
+      chat_completion_source: 'custom',
+      custom_model: 'gemma-4-31b-it',
+      custom_url: 'http://127.0.0.1:8080/v1',
+      image_inlining: false,
+      prompt_order: [{ character_id: 100001, order: [{ identifier: 'main', enabled: true }] }],
+      prompts: [{ identifier: 'main', name: 'Main', role: 'system', content: 'Primary active preset.' }],
+    },
+    // Simulate a TauriTavern build where both generateQuietPrompt and generateRaw flatten/drop image_url
+    generateQuietPrompt: async () => 'NO_IMAGE_VISIBLE',
+    generateRaw: async () => "I can't see any image attached.",
+    ChatCompletionService: {
+      processRequest: async (payload: any) => {
+        ccsCalls.push(payload);
+        const hasImg = Array.isArray(payload.messages) && payload.messages.some(
+          (m: any) => Array.isArray(m.content) && m.content.some((p: any) => p.type === 'image_url' && p.image_url?.url === sampleImg && p.image_url?.detail === 'auto'),
+        );
+        if (!hasImg) return { choices: [{ message: { content: 'NO_IMAGE_VISIBLE' } }] };
+        return {
+          choices: [{
+            message: {
+              content: 'A smiling woman wearing a soft lavender baju kurung holding an iced teh tarik outside a bright corner cafe.',
+            },
+          }],
+        };
+      },
+    },
+  };
+
+  const ext = loadPatchedExtensionFns(mockCtx, { useActivePreset: true, useVisionCaptioning: true });
+
+  // 1) Direct ChatCompletionService multimodal fallback recovers Vision even when quiet + generateRaw both fail!
+  const uploadedCharPost = ext.buildUploadedMediaRecord({
+    ig: { profile: { displayName: 'Maklang', handle: 'maklang_alin' } },
+    info: { name: 'Maklang', handle: 'maklang_alin' },
+    userInfo: { name: 'Syaheem', handle: 'syaheem' },
+    authorType: 'char',
+    format: 'post',
+    mediaUrl: sampleImg,
+    caption: 'Singgah minum petang jap',
+    location: 'Bangsar',
+    visionDesc: '',
+  });
+  assert.equal(uploadedCharPost.authorType, 'char', 'Character upload must set authorType="char"');
+  assert.equal(uploadedCharPost.authorName, 'Maklang');
+  assert.equal(uploadedCharPost.authorHandle, 'maklang_alin');
+  assert.equal(Array.isArray(uploadedCharPost.comments), true);
+
+  const uploadedCharStory = ext.buildUploadedMediaRecord({
+    ig: { profile: { displayName: 'Maklang', handle: 'maklang_alin' } },
+    info: { name: 'Maklang', handle: 'maklang_alin' },
+    userInfo: { name: 'Syaheem', handle: 'syaheem' },
+    authorType: 'char',
+    format: 'story',
+    mediaUrl: sampleImg,
+    caption: 'On the way balik',
+    visionDesc: 'Holding keys in car',
+  });
+  assert.equal(uploadedCharStory.authorType, 'char');
+  assert.equal(uploadedCharStory.visionDesc, 'Holding keys in car');
+  assert.equal(Array.isArray(uploadedCharStory.replies), true);
+
+  const desc = await ext.inspectImageWithVision(uploadedCharPost, '', { forceRefresh: true, throwOnFailure: true });
+  assert.equal(ccsCalls.length, 1, 'Must escalate to ChatCompletionService.processRequest when quiet & generateRaw drop the image');
+  assert.equal(ccsCalls[0].image_inlining, true);
+  assert.equal(ccsCalls[0].model, 'gemma-4-31b-it');
+  assert.ok(desc.includes('lavender baju kurung'));
+  assert.equal(uploadedCharPost.visionDesc, desc);
+  assert.equal(ext.state.lastPresetRun.path, 'chat_completion_vision');
+  assert.equal(ext.state.lastPresetRun.usedVision, true);
+
+  // 2) URL validator accepts data:, blob:, http(s):, and / paths
+  assert.equal(ext.isVisionSupportedImageUrl(sampleImg), true);
+  assert.equal(ext.isVisionSupportedImageUrl('blob:http://localhost/123'), true);
+  assert.equal(ext.isVisionSupportedImageUrl('/user/images/maklang.png'), true);
+  assert.equal(ext.isVisionSupportedImageUrl(''), false);
+
+  // 3) Verify Upload-for-Character switcher & visible Vision UI controls exist in index.js
+  const src = fs.readFileSync(path.resolve(process.cwd(), 'index.js'), 'utf8');
+  assert.ok(src.includes('id="crp-up-auth-char"'), 'Upload modal must include Post As Character toggle');
+  assert.ok(src.includes('id="crp-up-auth-user"'), 'Upload modal must include Post As You toggle');
+  assert.ok(src.includes('id="crp-up-vision-scan"'), 'Upload modal must include explicit Inspect Photo Vision button');
+  assert.ok(src.includes('id="crp-up-vision-box"'), 'Upload modal must show live Vision preview box');
+  assert.ok(src.includes('id="crp-up-auto-vision"'), 'Upload modal must include Auto-Inspect Vision checkbox');
+  assert.ok(src.includes('data-act="vision-scan"'), 'Every Feed post card must include a visible Vision Scan button');
+  assert.ok(src.includes('id="crp-pf-upload-char"'), 'Profile tab must include Upload Post button for Character');
+  assert.ok(src.includes('id="crp-st-upload-direct"'), 'Studio tab must include Upload Direct Post button for Character');
+  assert.ok(src.includes('id="crp-ig-s-vision-quick-test"'), 'Settings must include inline Test Vision Now button & quick guide');
+});
+
+

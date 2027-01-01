@@ -1035,5 +1035,183 @@
     box-shadow: 0 0 0 2px #2563eb;
 }
 
+/* --- v3.14.0: Plot Director (Arc & Progress Tracker) --- */
+.crp-plot-pct-pill {
+    font-size: 11px;
+    font-weight: 700;
+    color: #8bf0b3;
+    background: rgba(46, 160, 67, 0.16);
+    border: 1px solid rgba(46, 160, 67, 0.45);
+    padding: 2px 8px;
+    border-radius: 6px;
+    font-variant-numeric: tabular-nums;
+}
+.crp-plot-bar-track {
+    width: 100%;
+    height: 8px;
+    background: #1c1c1c;
+    border-radius: 4px;
+    overflow: hidden;
+    border: 1px solid #2a2a2a;
+}
+.crp-plot-bar-track.sm {
+    height: 5px;
+}
+.crp-plot-bar-fill {
+    height: 100%;
+    background: linear-gradient(90deg, #2563eb 0%, #2ea043 100%);
+    transition: width 0.25s ease;
+}
+.crp-plot-spotlight {
+    background: linear-gradient(180deg, rgba(37, 99, 235, 0.14) 0%, rgba(16, 42, 29, 0.18) 100%);
+    border: 1px solid rgba(59, 130, 246, 0.42);
+    border-radius: 10px;
+    padding: 10px 12px;
+    display: flex;
+    flex-direction: column;
+    gap: 2px;
+}
+.crp-plot-act-badge {
+    font-size: 10px;
+    font-weight: 700;
+    letter-spacing: 0.04em;
+    color: #93c5fd;
+    background: rgba(37, 99, 235, 0.24);
+    border: 1px solid rgba(96, 165, 250, 0.4);
+    padding: 2px 6px;
+    border-radius: 4px;
+}
+.crp-plot-preview {
+    margin: 6px 0 0;
+    padding: 8px;
+    background: #0d0d0d;
+    border: 1px solid #242424;
+    border-radius: 8px;
+    font-size: 11px;
+    line-height: 1.4;
+    color: #d4d4d4;
+    white-space: pre-wrap;
+    word-break: break-word;
+    max-height: 220px;
+    overflow-y: auto;
+    font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+}
+.crp-plot-list {
+    display: flex;
+    flex-direction: column;
+    gap: 10px;
+}
+.crp-plot-beat {
+    background: #141414;
+    border: 1px solid #272727;
+    border-radius: 10px;
+    padding: 10px;
+    display: flex;
+    flex-direction: column;
+    gap: 7px;
+}
+.crp-plot-beat.is-active {
+    border-color: #3b82f6;
+    box-shadow: 0 0 0 1px rgba(59, 130, 246, 0.28);
+    background: #131926;
+}
+.crp-plot-beat.is-done {
+    border-color: rgba(46, 160, 67, 0.45);
+    opacity: 0.86;
+}
+.crp-plot-beat-head {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 6px;
+    flex-wrap: wrap;
+}
+.crp-plot-num {
+    font-size: 11px;
+    font-weight: 700;
+    color: #8e8e8e;
+    font-variant-numeric: tabular-nums;
+}
+.crp-plot-act-in {
+    width: 72px !important;
+    padding: 4px 6px !important;
+    font-size: 11px !important;
+    font-weight: 600;
+}
+.crp-plot-title-in {
+    flex: 1;
+    min-width: 110px;
+    padding: 4px 8px !important;
+    font-size: 12px !important;
+    font-weight: 600;
+}
+.crp-plot-status-tag {
+    font-size: 10px;
+    font-weight: 700;
+    padding: 2px 6px;
+    border-radius: 4px;
+    font-variant-numeric: tabular-nums;
+    background: #232323;
+    color: #a8a8a8;
+}
+.crp-plot-status-tag.is-active {
+    background: rgba(37, 99, 235, 0.28);
+    color: #93c5fd;
+}
+.crp-plot-status-tag.is-done {
+    background: rgba(46, 160, 67, 0.24);
+    color: #8bf0b3;
+}
+.crp-plot-slider {
+    accent-color: #3b82f6;
+    cursor: pointer;
+}
 
+/* --- v3.14.0: Visible Gemma 4 Vision Box & Settings Quick Guide --- */
+.crp-vision-box {
+    margin-top: 6px;
+    padding: 8px 10px;
+    border-radius: 8px;
+    background: #101b14;
+    border: 1px solid rgba(74, 222, 128, 0.35);
+    display: flex;
+    flex-direction: column;
+    gap: 4px;
+}
+.crp-vision-box.loading {
+    background: #131926;
+    border-color: rgba(96, 165, 250, 0.45);
+}
+.crp-vision-box.err {
+    background: #231216;
+    border-color: rgba(248, 113, 113, 0.45);
+}
+.crp-vision-head {
+    font-size: 11px;
+    font-weight: 700;
+    color: #8bf0b3;
+}
+.crp-vision-box.loading .crp-vision-head {
+    color: #93c5fd;
+}
+.crp-vision-box.err .crp-vision-head {
+    color: #fca5a5;
+}
+.crp-vision-text {
+    font-size: 11px;
+    color: #dcfce7;
+    line-height: 1.45;
+    white-space: pre-wrap;
+    word-break: break-word;
+}
+.crp-vision-box.err .crp-vision-text {
+    color: #fecaca;
+}
+.crp-vision-guide {
+    margin-top: 4px;
+    padding: 9px 11px;
+    border-radius: 8px;
+    background: #0f1914;
+    border: 1px solid rgba(74, 222, 128, 0.25);
+}
 
