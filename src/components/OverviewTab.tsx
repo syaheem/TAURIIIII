@@ -35,6 +35,18 @@ const ROOT_CAUSES = [
     before: 'Silent fallback to flat generateRaw dropped roles/depth ordering, and late prose/dialect instructions overrode the user preset via recency bias.',
     after: 'Falls back to a full multi-role message array reconstructed from 100001 + lorebooks, defers voice/style authority to the preset, and adds a Settings inspector.',
   },
+  {
+    index: '05',
+    title: 'Customizable ComfyUI steps (1–50) and editable image prompts',
+    before: 'Detail mode silently clamped steps to 16–20 and Post/Story Studio had no way to inspect or edit the ComfyUI image prompt before generating.',
+    after: 'Adds quick step chips (4/8/12/16/20/28) + exact 1–50 input and a Draft & Edit ComfyUI Prompt editor in both Studio and Chat Image generation.',
+  },
+  {
+    index: '06',
+    title: 'Main API uncensoring preset sandwich & unified Face+Glasses Lock',
+    before: 'Chat Image modal ran an Instagram post bundle first (discarding last chats), chopped messages at 350 chars, lacked the Face+Glasses Lock toggle, and silently fell back to a local template on LLM errors.',
+    after: 'Sends untruncated latest chat messages directly through the active Main API wrapped in your full uncensoring preset sandwich (pre-chat → chat → task → post-history/jailbreak → prefill), enforces Face+Glasses+Reference lock everywhere, and surfaces real API errors.',
+  },
 ];
 
 export function OverviewTab({
@@ -92,7 +104,7 @@ export function OverviewTab({
       <section aria-labelledby="root-causes-heading" className="space-y-4">
         <div className="flex items-baseline justify-between gap-4">
           <h2 id="root-causes-heading" className="text-base font-semibold text-[#f1f5f9]">
-            Root causes resolved in v{TARGET_VERSION}
+            Fixes &amp; upgrades included in v{TARGET_VERSION}
           </h2>
           <span className="text-xs text-[#94a3b8]">Verified against Darkatse/TauriTavern prompt manager</span>
         </div>

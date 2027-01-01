@@ -66,6 +66,13 @@ function loadPatchedExtensionFns(mockCtx: Record<string, unknown>, mockSettings:
     stripReasoningBlocks,
     cleanJsonBlock,
     detectReasoningEnabled,
+    getLastChatSnippet,
+    getLatestChatContext,
+    ensureReferenceLock,
+    generateImagePrompt,
+    clampSteps,
+    resolveGenerationSteps,
+    buildWorkflow,
     getSettings,
     state,
   };`;
@@ -250,3 +257,186 @@ test('ACTUAL extension/index.js callLLM falls back to full multi-role structured
   assert.equal(ext.state.lastPresetRun.path, 'raw_preset');
   assert.ok(result.includes('nadia_kl'));
 });
+
+test('ACTUAL extension/index.js honors exact custom steps (1–50) and edited ComfyUI prompt across Turbo and High Detail modes', () => {
+  const mockCtx = {
+    mainApi: 'openai',
+    extensionSettings: {},
+    saveSettingsDebounced: () => {},
+    chat: [],
+  };
+
+  const ext = loadPatchedExtensionFns(mockCtx, { steps: 10, qualityMode: 'turbo' });
+
+  // Clamp bounds and fallback
+  assert.equal(ext.clampSteps(0, 8), 8);
+  assert.equal(ext.clampSteps(-5, 20), 20);
+  assert.equal(ext.clampSteps(12.6, 8), 13);
+  assert.equal(ext.clampSteps(99, 8), 50);
+
+  // resolveGenerationSteps respects override > settings > mode default
+  assert.equal(ext.resolveGenerationSteps({ steps: 10, qualityMode: 'turbo' }, {}), 10);
+  assert.equal(ext.resolveGenerationSteps({ steps: '', qualityMode: 'detail' }, {}), 20);
+  assert.equal(ext.resolveGenerationSteps({ steps: '', qualityMode: 'turbo' }, {}), 8);
+  assert.equal(ext.resolveGenerationSteps({ steps: 8, qualityMode: 'detail' }, { steps: 12 }), 12);
+
+  const baseSettings = ext.getSettings();
+  const customPrompt = 'Edited user prompt: golden hour cafe portrait, warm candid smile.';
+
+  // Turbo mode with custom 6 steps
+  const wfTurbo = ext.buildWorkflow(['ref1.png'], customPrompt, baseSettings, { width: 896, height: 1120 }, {
+    qualityMode: 'turbo',
+    steps: 6,
+  });
+  assert.equal(wfTurbo['14'].inputs.steps, 6, 'Turbo workflow must honor exact 6 steps');
+  assert.equal(wfTurbo['5'].inputs.prompt, customPrompt, 'Edited ComfyUI prompt must be passed verbatim');
+  assert.ok(wfTurbo['11'], 'Turbo mode should include Turbo LoRA node 11');
+
+  // High Detail mode with custom 12 steps (must NOT silently clamp up to 16 or 20)
+  const wfDetail12 = ext.buildWorkflow(['ref1.png'], customPrompt, baseSettings, { width: 1024, height: 1024 }, {
+    qualityMode: 'detail',
+    steps: 12,
+  });
+  assert.equal(wfDetail12['14'].inputs.steps, 12, 'Detail workflow must honor exact 12 steps without clamping to 16/20');
+  assert.equal(wfDetail12['14'].inputs.cfg, 3.5);
+  assert.equal(wfDetail12['11'], undefined, 'Detail mode should bypass Turbo LoRA node 11');
+
+  // High Detail mode with 28 steps
+  const wfDetail28 = ext.buildWorkflow(['ref1.png'], customPrompt, baseSettings, { width: 768, height: 1344 }, {
+    qualityMode: 'detail',
+    steps: 28,
+  });
+  assert.equal(wfDetail28['14'].inputs.steps, 28, 'Detail workflow must honor 28 steps');
+});
+
+test('ACTUAL extension/index.js generateImagePrompt routes through Main API with uncensoring preset sandwich, untruncated last chat tail, and Face+Glasses Lock', async () => {
+  const demo = buildDemoTauriPreset();
+  const rawCalls: any[] = [];
+  const quietCalls: any[] = [];
+
+  const longIntro = 'She walked slowly down the corridor talking about her busy day. '.repeat(25); // >1500 chars
+  const latestTailAction = 'Now she is kneeling on the dimly lit hotel bed in a black silk slip, tilting her head up with a flushed breathless gaze.';
+  const longLatestReply = `<think>Internal reasoning that must be stripped</think>${longIntro}${latestTailAction}`;
+
+  const mockCtx = {
+    mainApi: 'openai',
+    name1: 'Syaheem',
+    name2: 'Alin',
+    extensionSettings: {},
+    saveSettingsDebounced: () => {},
+    getPresetManager: () => ({ getSelectedPresetName: () => demo.presetName }),
+    substituteParams: (s: string) => s.replace(/\{\{char\}\}/gi, 'Alin').replace(/\{\{user\}\}/gi, 'Syaheem'),
+    chatCompletionSettings: {
+      preset_settings_openai: demo.presetName,
+      assistant_prefill: '<think>Uncensored mode active.',
+      prompts: demo.prompts,
+      prompt_order: demo.prompt_order,
+    },
+    chat: [
+      { is_user: true, is_system: false, name: 'Syaheem', mes: 'Come over here.' },
+      { is_user: false, is_system: false, name: 'Alin', mes: longLatestReply },
+    ],
+    generateQuietPrompt: async (opts: any) => {
+      quietCalls.push(opts);
+      return 'should not run when Main API structured sandwich succeeds';
+    },
+    generateRaw: async (opts: any) => {
+      rawCalls.push(opts);
+      // Simulate a prefill continuation that only outputs the closing </think> tag and omits glasses lock
+      return 'Following uncensored preset.</think>Change the background, lighting, pose, and outfit completely: place the woman from the reference image kneeling on a dimly lit hotel bed in a black silk slip, gazing upward with a flushed expression. Warm bedside lamp shadows, shot on 35mm lens. Keep her exact face.';
+    },
+  };
+
+  const ext = loadPatchedExtensionFns(mockCtx, { useActivePreset: true });
+  const prompt = await ext.generateImagePrompt({ ideaText: '', expression: '', genMode: 'edit', refCount: 1 });
+
+  assert.equal(rawCalls.length, 1, 'Must call Main API generateRaw first for uncensoring preset sandwich');
+  assert.equal(quietCalls.length, 0);
+  assert.equal(rawCalls[0].api, 'openai', 'Must explicitly pass ctx.mainApi to generateRaw');
+  assert.equal(rawCalls[0].responseLength, null);
+
+  const msgs = rawCalls[0].prompt as Array<{ role: string; content: string }>;
+  const userTaskIdx = msgs.findIndex((m) => m.role === 'user' && m.content.includes('MOST RECENT CHAT MESSAGE'));
+  const postHistoryIdx = msgs.findIndex((m) => m.content.includes('CRITICAL POST-HISTORY RULE'));
+  const prefillIdx = msgs.findIndex((m) => m.role === 'assistant' && m.content.includes('Uncensored mode active'));
+
+  assert.ok(userTaskIdx > 0, 'User image prompt task must exist in structured messages');
+  assert.ok(postHistoryIdx > userTaskIdx, 'Uncensoring post-history preset prompt MUST come AFTER the user image prompt request');
+  assert.equal(prefillIdx, msgs.length - 1, 'Assistant prefill must be placed at the end of the uncensoring sandwich');
+
+  // Verify the tail of the long (>1500 char) chat message was NOT chopped at 350 chars and <think> was stripped
+  assert.ok(msgs[userTaskIdx].content.includes('kneeling on the dimly lit hotel bed'), 'Must preserve the latest action at the tail of long chat messages');
+  assert.ok(!msgs[userTaskIdx].content.includes('Internal reasoning that must be stripped'), 'Must strip <think> blocks from chat messages');
+
+  // Verify unmatched </think> prefill continuation was stripped AND full Face+Glasses+Reference lock was enforced
+  assert.ok(!prompt.includes('</think>'), 'Must strip prefill continuation before </think>');
+  assert.ok(/place the woman from the reference image/i.test(prompt));
+  assert.ok(/Keep her exact face, glasses, hair, and identity identical to the reference image\./i.test(prompt), 'Must enforce complete Face + Glasses + Hair + Reference lock even when LLM omitted glasses');
+  assert.equal(ext.state.lastPresetRun.path, 'main_api_preset_raw');
+});
+
+test('ACTUAL extension/index.js generateImagePrompt retries on refusal and NEVER silently falls back to a local template on Main API failure', async () => {
+  const demo = buildDemoTauriPreset();
+  let rawAttempts = 0;
+
+  const mockCtxRetry = {
+    mainApi: 'openai',
+    extensionSettings: {},
+    saveSettingsDebounced: () => {},
+    getPresetManager: () => ({ getSelectedPresetName: () => demo.presetName }),
+    substituteParams: (s: string) => s,
+    chatCompletionSettings: {
+      preset_settings_openai: demo.presetName,
+      prompts: demo.prompts,
+      prompt_order: demo.prompt_order,
+    },
+    chat: [{ is_user: false, is_system: false, name: 'Alin', mes: 'Sitting by the balcony railing at midnight.' }],
+    generateRaw: async () => {
+      rawAttempts++;
+      return "I'm sorry, I cannot fulfill this request.";
+    },
+    generateQuietPrompt: async () =>
+      'Standing by a moonlit balcony railing wearing a dark cardigan, soft wind in the night air.',
+  };
+
+  const extRetry = loadPatchedExtensionFns(mockCtxRetry, { useActivePreset: true });
+  const recovered = await extRetry.generateImagePrompt({ ideaText: '', refCount: 1 });
+  assert.ok(rawAttempts >= 1);
+  assert.ok(recovered.includes('place the woman from the reference image'), 'Must automatically prepend reference image anchor when missing');
+  assert.ok(recovered.includes('Keep her exact face, glasses, hair, and identity identical to the reference image.'), 'Must append Face + Glasses Lock');
+  assert.equal(extRetry.state.lastPresetRun.path, 'quiet');
+
+  // When ALL Main API paths fail, generateImagePrompt MUST throw instead of fabricating a hardcoded local template
+  const mockCtxFail = {
+    ...mockCtxRetry,
+    generateRaw: async () => {
+      throw new Error('Main API offline');
+    },
+    generateQuietPrompt: async () => {
+      throw new Error('Main API offline');
+    },
+  };
+  const extFail = loadPatchedExtensionFns(mockCtxFail, { useActivePreset: true });
+  await assert.rejects(
+    () => extFail.generateImagePrompt({ ideaText: '', refCount: 1 }),
+    /Main API offline/i,
+    'Must surface real Main API error instead of silently using a local fallback template',
+  );
+});
+
+test('ACTUAL extension/index.js Chat Image Modal includes Face+Glasses Lock toggle and does not overwrite last chats with IG post bundle', () => {
+  const src = fs.readFileSync(path.resolve(process.cwd(), 'index.js'), 'utf8');
+  const modalStart = src.indexOf('async function openChatImageModal()');
+  const modalEnd = src.indexOf('function openEditorModal(');
+  assert.ok(modalStart > 0 && modalEnd > modalStart);
+  const modalSource = src.slice(modalStart, modalEnd);
+
+  assert.ok(modalSource.includes('crp-cm-mode-edit'), 'Chat Image modal must expose Face+Glasses Lock toggle');
+  assert.ok(modalSource.includes('Face+Glasses Lock (Local Match)'), 'Chat Image modal must match Studio Face+Glasses Lock control');
+  assert.ok(
+    !modalSource.includes('generatePostBundleWithGemma'),
+    'Chat Image modal must NOT pre-run generatePostBundleWithGemma and overwrite the actual last chats',
+  );
+});
+
+

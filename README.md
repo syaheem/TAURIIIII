@@ -2,6 +2,15 @@
 
 Turn your character into a living **Instagram-style feed (`CharGram`)** powered by **Gemma 4** (or any active TauriTavern LLM) + **ComfyUI Qwen-Image-2.1**, with a persistent reference photo library and Lasso/Crop/Resize editor.
 
+## What's New in v3.8.0
+- **True Main API + Active Uncensoring Preset routing for image prompts:** Image prompt generation now always routes through TauriTavern's active Main API (`ctx.mainApi`) with the full active preset sandwich (`pre-chat` → character/lore → untruncated recent chat → user request → post-history/jailbreak/uncensoring prompts → assistant prefill), and no longer silently substitutes a hardcoded local template if the Main API fails or refuses.
+- **Actual latest chat messages (no IG bundle overwrite or 350-char cutoff):** **Generate Image (from Chat)** and **Draft / Regenerate Prompt** now read the actual latest chat messages directly (stripping `<think>` reasoning blocks and preserving up to 1,800 chars at the tail of long messages) instead of pre-running an Instagram post bundle that overwrote the chat scene.
+- **Consistent Face + Glasses Lock & Reference Image format everywhere:** Both **Generate Image (from Chat)** and **IG Studio** share the same `Face+Glasses Lock (Local Match)` / `Loose Reference` control and enforce the exact reference-image anchor (`place the woman from the reference image...`) plus full face, glasses, hair, and identity lock on every drafted prompt while still letting you freely edit anything in the Prompt Editor before clicking **Run This Prompt**.
+
+## What's New in v3.7.0
+- **Exact Steps Picker in every media generator:** Choose your exact sampling step count (`1–50` or quick chips `4 / 8 / 12 / 16 / 20 / 28`) directly inside **Post & Story Studio** and the **Generate Image (from Chat)** modal—`buildWorkflow` now honors your exact step count in both Turbo and High Detail modes without clamping.
+- **Draft & Edit ComfyUI Prompts before generating:** Both **Studio** and the **Chat Image Modal** include an always-available **Prompt Editor** with **Draft / Regenerate Prompt** (generate the English prompt first without starting ComfyUI) and **Run This Prompt** so you can tweak clothing, pose, lighting, or details before running ComfyUI.
+
 ## What's New in v3.6.0
 - **Fixed TauriTavern Active Preset adherence across all CharGram AI features:**
   - **Live `prompt_order` (`100001`) priority:** Prioritizes TauriTavern's active Chat Completion prompt order (`100001`) over legacy `100000`, strictly respects enabled/disabled toggles, never force-reinjects disabled `main`/`nsfw`/`jailbreak` prompts, and expands `{{char}}` / `{{user}}` / variable macros via `substituteParams()`.

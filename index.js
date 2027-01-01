@@ -382,6 +382,26 @@ function computeEditDims(imgW, imgH, res) {
  * - `edit`: connects `vae` to `TextEncodeQwenImage21` → attaches `ref_latents`.
  *   Result: pixel-aligned in-place edit preserving the reference composition.
  */
+const STEP_PRESETS = [4, 8, 12, 16, 20, 28];
+
+function clampSteps(val, fallback = 8) {
+    const n = Math.round(Number(val));
+    if (!Number.isFinite(n) || n < 1) return fallback;
+    return Math.min(50, Math.max(1, n));
+}
+
+function resolveGenerationSteps(settings, overrides = {}) {
+    const qualityMode = overrides.qualityMode || settings?.qualityMode || 'turbo';
+    const fallback = qualityMode === 'detail' ? 20 : 8;
+    if (overrides.steps !== undefined && overrides.steps !== null && overrides.steps !== '') {
+        return clampSteps(overrides.steps, fallback);
+    }
+    if (settings?.steps !== undefined && settings?.steps !== null && settings?.steps !== '') {
+        return clampSteps(settings.steps, fallback);
+    }
+    return fallback;
+}
+
 function buildWorkflow(uploadedNames, promptText, settings, dims, overrides = {}) {
     const seed = Math.floor(Math.random() * 2147483647);
     const res = Number(settings.resolution) || 1024;
@@ -390,7 +410,7 @@ function buildWorkflow(uploadedNames, promptText, settings, dims, overrides = {}
 
     const outW = dims?.width || res;
     const outH = dims?.height || res;
-    const steps = isDetail ? Math.max(16, Number(settings.steps) > 12 ? Number(settings.steps) : 20) : (Number(settings.steps) || 8);
+    const steps = resolveGenerationSteps(settings, overrides);
     const cfg = isDetail ? 3.5 : (Number(settings.cfg) || 1.0);
     const negPrompt = isDetail ? NEGATIVE_DETAIL_PROMPT : NEGATIVE_TURBO_PROMPT;
 
@@ -590,6 +610,8 @@ function stripAgeMentions(text) {
 function stripReasoningBlocks(raw) {
     let s = String(raw || '');
     s = s.replace(/<(think|thinking|thought|reasoning)\b[^>]*>[\s\S]*?<\/\1>/gi, '');
+    // Handle prefill continuations where an opening <think> tag was in the assistant prefill and only </think> appears in output
+    s = s.replace(/^[\s\S]*?<\/(think|thinking|thought|reasoning)>/i, '');
     s = s.replace(/^\s*<(think|thinking|thought|reasoning)\b[^>]*>[\s\S]*$/gi, '');
     return s.trim();
 }
@@ -642,6 +664,7 @@ function resolveActivePreset(ctx = getCtx()) {
         entries: [],
         preChatMessages: [],
         postChatMessages: [],
+        assistantPrefill: '',
         hasReasoningEnabled: false,
     };
     if (!ctx) return empty;
@@ -792,6 +815,7 @@ function resolveActivePreset(ctx = getCtx()) {
         ...postChatDepth.map((e) => ({ role: e.role, content: e.content })),
         ...postChatRelative,
     ];
+    const assistantPrefill = expandPresetMacros(ctx, cs?.assistant_prefill || '');
 
     return {
         presetName,
@@ -803,6 +827,7 @@ function resolveActivePreset(ctx = getCtx()) {
         entries,
         preChatMessages,
         postChatMessages,
+        assistantPrefill,
         hasReasoningEnabled,
     };
 }
@@ -813,7 +838,29 @@ function getActivePresetContext(maxChars = 0) {
     return maxChars > 0 ? joined.slice(0, maxChars).trim() : joined;
 }
 
-function buildStructuredPresetMessages(ctx, preset, systemPrompt, userPrompt) {
+function isLikelyRefusal(text) {
+    const s = String(text || '').trim();
+    if (!s || s.length > 320) return false;
+    if (/change the background|place the woman|reference image|keep her exact face/i.test(s)) return false;
+    return /^(i['’]?m sorry|sorry,\s*i\s*(can['’]?t|cannot)|i cannot|i can['’]?t|as an ai|i am unable to|i must decline|i won['’]?t be able to)/i.test(s);
+}
+
+function cleanChatMessageText(raw) {
+    return stripReasoningBlocks(raw)
+        .replace(/\[Shared IG Post[^\]]*\]/gi, '')
+        .replace(/<details\b[^>]*>[\s\S]*?<\/details>/gi, '')
+        .replace(/<[^>]+>/g, ' ')
+        .replace(/\*+/g, '')
+        .replace(/\s+/g, ' ')
+        .trim();
+}
+
+function buildStructuredPresetMessages(ctx, preset, systemPrompt, userPrompt, opts = {}) {
+    const {
+        postChatAfterUser = false,
+        allowPrefill = true,
+        strictJson = false,
+    } = opts || {};
     const messages = [];
 
     // 1. Pre-chat prompts from active preset (full, untruncated, role-preserving)
@@ -821,30 +868,30 @@ function buildStructuredPresetMessages(ctx, preset, systemPrompt, userPrompt) {
         messages.push({ role: m.role, content: m.content });
     }
 
-    // 1b. Character card & lorebook context (native generateQuietPrompt includes this automatically;
-    // structured generateRaw fallback injects it here in the standard pre-chat position)
-    const fallbackLore = typeof getCharacterLoreContext === 'function' ? getCharacterLoreContext(1400) : '';
+    // 1b. Character card & lorebook context in the standard pre-chat position
+    const fallbackLore = typeof getCharacterLoreContext === 'function' ? getCharacterLoreContext(1800) : '';
     if (fallbackLore) {
         messages.push({ role: 'system', content: fallbackLore });
     }
 
-    // 2. Recent chat turns as real user/assistant messages for natural continuity
+    // 2. Recent chat turns as real user/assistant messages (untruncated tail up to 1800 chars each)
     if (Array.isArray(ctx?.chat) && ctx.chat.length) {
         const recent = [];
         for (let i = ctx.chat.length - 1; i >= 0 && recent.length < 6; i--) {
             const m = ctx.chat[i];
             if (!m || m.is_system || typeof m.mes !== 'string') continue;
-            const clean = m.mes.replace(/\[Shared IG Post[^\]]*\]/gi, '').trim();
+            const clean = cleanChatMessageText(m.mes);
             if (!clean) continue;
+            const body = clean.length > 1800 ? `...${clean.slice(-1800)}` : clean;
             recent.unshift({
                 role: m.is_user ? 'user' : 'assistant',
-                content: clean,
+                content: body,
             });
         }
         messages.push(...recent);
     }
 
-    // 3. Post-chat / depth prompts from active preset (split trailing assistant prefill if any)
+    // 3. Split post-chat / depth prompts from trailing assistant prefill
     const trailingPrefills = [];
     const postSystemOrUser = [];
     for (let i = 0; i < preset.postChatMessages.length; i++) {
@@ -853,46 +900,97 @@ function buildStructuredPresetMessages(ctx, preset, systemPrompt, userPrompt) {
         if (isTrailingAssistant) trailingPrefills.push(m);
         else postSystemOrUser.push(m);
     }
-    messages.push(...postSystemOrUser);
+    if (!trailingPrefills.length && preset.assistantPrefill) {
+        trailingPrefills.push({ role: 'assistant', content: preset.assistantPrefill });
+    }
 
-    // 4. Concise task directive as user turn (so providers like Chutes/Anthropic/Gemma never reject trailing system)
     const taskContent = [
-        '[Extension Task — Strictly obey every tone, voice, dialect, formatting, and writing rule from the active preset above. Only apply the structural output requirements below.]',
+        '[Extension Task — Strictly obey every rule, tone, content allowance, and instruction from the active preset (both above and below). Apply the output requirements below directly to the actual latest chat.]',
         systemPrompt ? `Output Requirements:\n${systemPrompt}` : '',
         userPrompt,
     ].filter(Boolean).join('\n\n');
 
-    messages.push({ role: 'user', content: taskContent });
+    const wantsJson = strictJson || /ONLY valid JSON|strictly as a JSON object/i.test(systemPrompt || '');
 
-    // Preserve non-conflicting assistant prefill only when task does not demand strict JSON
-    if (trailingPrefills.length && !/ONLY valid JSON|strictly as a JSON object/i.test(systemPrompt)) {
-        messages.push(...trailingPrefills);
+    if (postChatAfterUser) {
+        // True Main API uncensoring sandwich:
+        // [preChat] -> [lore] -> [recent chat] -> [user task] -> [postChat jailbreak/depth prompts] -> [assistant prefill]
+        messages.push({ role: 'user', content: taskContent });
+        messages.push(...postSystemOrUser);
+        if (allowPrefill && trailingPrefills.length && !wantsJson) {
+            messages.push(...trailingPrefills);
+        }
+    } else {
+        // User-ending compatibility order (for providers that reject trailing system/assistant turns)
+        messages.push(...postSystemOrUser);
+        messages.push({ role: 'user', content: taskContent });
+        if (allowPrefill && trailingPrefills.length && !wantsJson) {
+            messages.push(...trailingPrefills);
+        }
     }
 
     return messages;
 }
 
-async function callLLM(systemPrompt, userPrompt, responseLength = 420) {
+async function callLLM(systemPrompt, userPrompt, responseLength = 420, options = {}) {
     const ctx = getCtx();
     if (!ctx) throw new Error('TauriTavern context unavailable.');
 
     const settings = getSettings();
     const usePreset = settings.useActivePreset !== false;
     const preset = usePreset ? resolveActivePreset(ctx) : null;
+    const mainApi = ctx.mainApi || ctx.main_api || undefined;
+    const preferPresetSandwich = Boolean(options?.preferPresetSandwich);
+    const strictJson = Boolean(options?.strictJson);
 
     if (usePreset) {
-        // Primary path: TauriTavern's native generateQuietPrompt() ALREADY injects the full active preset
-        // (prompt_order 100001, all toggles, roles, depth injections, macros, character card, World Info, and chat).
-        // Do NOT duplicate a truncated preset copy inside quietPrompt, and do NOT pass tiny responseLength caps
-        // that starve thinking/reasoning models and silently drop the preset.
         const quietTaskPrompt = [
-            '[Extension Task — Follow the active preset above as the primary authority for all voice, tone, dialect, language, and writing style rules. If any wording below conflicts with the active preset, follow the active preset.]',
+            '[Extension Task — Follow the active preset above as the primary authority for all rules, content allowances, voice, tone, dialect, language, and writing style. If any wording below conflicts with the active preset, follow the active preset.]',
             systemPrompt ? `Task & Output Format:\n${systemPrompt}` : '',
             userPrompt,
         ].filter(Boolean).join('\n\n');
 
-        let quietErr = null;
-        if (typeof ctx.generateQuietPrompt === 'function') {
+        const recordRun = (path, errorNote = '') => {
+            state.lastPresetRun = {
+                path,
+                apiMode: preset.apiMode,
+                presetName: preset.presetName,
+                enabledCount: preset.enabledCount,
+                totalChars: preset.totalChars,
+                orderSourceId: preset.orderSourceId,
+                timestamp: Date.now(),
+                errorNote: String(errorNote || '').slice(0, 140),
+            };
+        };
+
+        const runStructuredMainApi = async ({ postChatAfterUser, allowPrefill, pathName, prevErrNote = '' }) => {
+            if (typeof ctx.generateRaw !== 'function') return { text: '', err: new Error('generateRaw unavailable') };
+            const structuredMessages = buildStructuredPresetMessages(ctx, preset, systemPrompt, userPrompt, {
+                postChatAfterUser,
+                allowPrefill,
+                strictJson,
+            });
+            try {
+                const out = await ctx.generateRaw({
+                    prompt: structuredMessages,
+                    api: mainApi,
+                    responseLength: null,
+                    trimNames: false,
+                });
+                const text = stripReasoningBlocks(out);
+                if (text.length > 0 && !isLikelyRefusal(text)) {
+                    recordRun(pathName, prevErrNote);
+                    return { text, err: null };
+                }
+                const reason = text.length > 0 ? 'Main API returned a refusal response.' : 'Main API returned empty text.';
+                return { text: '', err: new Error(reason) };
+            } catch (err) {
+                return { text: '', err };
+            }
+        };
+
+        const runQuietMainApi = async (prevErrNote = '') => {
+            if (typeof ctx.generateQuietPrompt !== 'function') return { text: '', err: new Error('generateQuietPrompt unavailable') };
             try {
                 const out = await ctx.generateQuietPrompt({
                     quietPrompt: quietTaskPrompt,
@@ -902,88 +1000,114 @@ async function callLLM(systemPrompt, userPrompt, responseLength = 420) {
                     removeReasoning: true,
                 });
                 const text = stripReasoningBlocks(out);
-                if (text.length > 0) {
-                    state.lastPresetRun = {
-                        path: 'quiet',
-                        presetName: preset.presetName,
-                        enabledCount: preset.enabledCount,
-                        totalChars: preset.totalChars,
-                        orderSourceId: preset.orderSourceId,
-                        timestamp: Date.now(),
-                        errorNote: '',
-                    };
-                    return text;
+                if (text.length > 0 && !isLikelyRefusal(text)) {
+                    recordRun('quiet', prevErrNote);
+                    return { text, err: null };
                 }
-                quietErr = new Error('Native quiet generation returned empty text.');
+                const reason = text.length > 0 ? 'Main API quiet prompt returned a refusal response.' : 'Native quiet generation returned empty text.';
+                return { text: '', err: new Error(reason) };
             } catch (err) {
-                quietErr = err;
+                return { text: '', err };
             }
+        };
+
+        let lastErr = null;
+
+        // When preferPresetSandwich is set (Image Prompts & Post Bundles) and a Chat Completion preset is active,
+        // send the exact Main API uncensoring sandwich FIRST so post-history/jailbreak prompts and assistant prefills
+        // wrap the user task identically to a normal Main API chat turn.
+        if (preferPresetSandwich && preset.enabledCount > 0 && typeof ctx.generateRaw === 'function') {
+            const hasTrailingPrefill = Boolean(
+                preset.assistantPrefill ||
+                (preset.postChatMessages.length && preset.postChatMessages[preset.postChatMessages.length - 1].role === 'assistant')
+            );
+
+            const r1 = await runStructuredMainApi({
+                postChatAfterUser: true,
+                allowPrefill: !strictJson,
+                pathName: 'main_api_preset_raw',
+            });
+            if (r1.text) return r1.text;
+            lastErr = r1.err;
+
+            // If endpoint rejected trailing assistant prefill, retry sandwich without prefill before falling back
+            if (hasTrailingPrefill && !strictJson) {
+                const r1b = await runStructuredMainApi({
+                    postChatAfterUser: true,
+                    allowPrefill: false,
+                    pathName: 'main_api_preset_raw',
+                    prevErrNote: lastErr?.message || '',
+                });
+                if (r1b.text) return r1b.text;
+                lastErr = r1b.err || lastErr;
+            }
+
+            // Next try TauriTavern's native Main API quiet pipeline
+            const r2 = await runQuietMainApi(lastErr?.message || '');
+            if (r2.text) return r2.text;
+            lastErr = r2.err || lastErr;
+
+            // Next try user-ending structured Main API message array (for strict providers rejecting trailing system)
+            const r3 = await runStructuredMainApi({
+                postChatAfterUser: false,
+                allowPrefill: false,
+                pathName: 'raw_preset',
+                prevErrNote: lastErr?.message || '',
+            });
+            if (r3.text) return r3.text;
+            lastErr = r3.err || lastErr;
+        } else {
+            // Standard preset-authoritative path: native generateQuietPrompt first, then structured Main API fallback
+            const rQuiet = await runQuietMainApi();
+            if (rQuiet.text) return rQuiet.text;
+            lastErr = rQuiet.err;
+
+            const rStruct = await runStructuredMainApi({
+                postChatAfterUser: false,
+                allowPrefill: !strictJson,
+                pathName: 'raw_preset',
+                prevErrNote: lastErr?.message || '',
+            });
+            if (rStruct.text) return rStruct.text;
+            lastErr = rStruct.err || lastErr;
         }
 
-        // Secondary path: Full multi-role structured generateRaw with the complete untruncated active preset
+        // Final safety retry for older builds where generateRaw expects string prompt + systemPrompt
         if (typeof ctx.generateRaw === 'function') {
-            const structuredMessages = buildStructuredPresetMessages(ctx, preset, systemPrompt, userPrompt);
             try {
+                const flatPreset = preset.entries.map((e) => e.content).join('\n\n');
+                const fullSys = flatPreset
+                    ? `${flatPreset}\n\n[Extension Task — Obey the active preset above first.]\n${systemPrompt}`
+                    : systemPrompt;
                 const out = await ctx.generateRaw({
-                    prompt: structuredMessages,
+                    prompt: userPrompt,
+                    systemPrompt: fullSys,
+                    api: mainApi,
                     responseLength: null,
                     trimNames: false,
                 });
                 const text = stripReasoningBlocks(out);
-                if (text.length > 0) {
-                    state.lastPresetRun = {
-                        path: 'raw_preset',
-                        presetName: preset.presetName,
-                        enabledCount: preset.enabledCount,
-                        totalChars: preset.totalChars,
-                        orderSourceId: preset.orderSourceId,
-                        timestamp: Date.now(),
-                        errorNote: quietErr ? String(quietErr.message || quietErr).slice(0, 140) : '',
-                    };
+                if (text.length > 0 && !isLikelyRefusal(text)) {
+                    recordRun('raw_preset_flat', lastErr?.message || '');
                     return text;
                 }
-            } catch (rawErr) {
-                // Final safety retry for older SillyTavern builds where generateRaw expects string prompt + systemPrompt
-                try {
-                    const flatPreset = preset.entries.map((e) => e.content).join('\n\n');
-                    const fullSys = flatPreset
-                        ? `${flatPreset}\n\n[Extension Task — Obey the active preset above first.]\n${systemPrompt}`
-                        : systemPrompt;
-                    const out = await ctx.generateRaw({
-                        prompt: userPrompt,
-                        systemPrompt: fullSys,
-                        responseLength: null,
-                        trimNames: false,
-                    });
-                    const text = stripReasoningBlocks(out);
-                    if (text.length > 0) {
-                        state.lastPresetRun = {
-                            path: 'raw_preset_flat',
-                            presetName: preset.presetName,
-                            enabledCount: preset.enabledCount,
-                            totalChars: preset.totalChars,
-                            orderSourceId: preset.orderSourceId,
-                            timestamp: Date.now(),
-                            errorNote: String(rawErr?.message || quietErr?.message || '').slice(0, 140),
-                        };
-                        return text;
-                    }
-                } catch (flatErr) {
-                    quietErr = flatErr;
-                }
+                if (text.length > 0) lastErr = new Error('Main API refused the prompt.');
+            } catch (flatErr) {
+                lastErr = flatErr;
             }
         }
 
-        throw new Error(quietErr?.message || 'LLM returned an empty response. Check API connection and preset.');
+        throw new Error(lastErr?.message || 'Main API returned an empty or refused response. Check your active Main API connection and preset.');
     }
 
-    // Non-preset lightweight path (when user explicitly unchecked "Use active preset")
+    // Non-preset lightweight path (only when user explicitly unchecked "Run AI prompts through active Chat Completion preset")
     let lastErr = null;
     if (typeof ctx.generateRaw === 'function') {
         try {
             const out = await ctx.generateRaw({
                 prompt: userPrompt,
                 systemPrompt,
+                api: mainApi,
                 responseLength,
                 trimNames: false,
             });
@@ -991,6 +1115,7 @@ async function callLLM(systemPrompt, userPrompt, responseLength = 420) {
             if (text.length > 0) {
                 state.lastPresetRun = {
                     path: 'raw_plain',
+                    apiMode: String(mainApi || 'unknown'),
                     presetName: 'Preset bypassed (Setting off)',
                     enabledCount: 0,
                     totalChars: 0,
@@ -1004,21 +1129,43 @@ async function callLLM(systemPrompt, userPrompt, responseLength = 420) {
             lastErr = err;
         }
     }
-    throw new Error(lastErr?.message || 'LLM returned an empty response. Check API connection.');
+    throw new Error(lastErr?.message || 'Main API returned an empty response. Check API connection.');
 }
 
-function getLastChatSnippet(maxMsgs = 3) {
+function getLastChatSnippet(maxMsgs = 4, maxCharsPerMsg = 1800) {
     const ctx = getCtx();
     if (!ctx?.chat?.length) return '';
     const collected = [];
     for (let i = ctx.chat.length - 1; i >= 0 && collected.length < maxMsgs; i--) {
         const m = ctx.chat[i];
         if (!m || m.is_system || typeof m.mes !== 'string') continue;
-        const clean = m.mes.replace(/\[Shared IG Post[^\]]*\]/gi, '').replace(/\*+/g, '').trim();
+        const clean = cleanChatMessageText(m.mes);
         if (!clean) continue;
-        collected.unshift(`${m.is_user ? 'User' : (m.name || 'Character')}: ${clean.slice(0, 350)}`);
+        // Preserve the tail on very long messages so the latest physical action/pose/scene is never cut off
+        const snippet = clean.length > maxCharsPerMsg ? `...${clean.slice(-maxCharsPerMsg)}` : clean;
+        collected.unshift(`${m.is_user ? (ctx.name1 || 'User') : (m.name || ctx.name2 || 'Character')}: ${snippet}`);
     }
-    return collected.join('\n');
+    return collected.join('\n\n');
+}
+
+function getLatestChatContext(maxMsgs = 4, maxCharsPerMsg = 1800) {
+    const ctx = getCtx();
+    if (!ctx?.chat?.length) return { latest: '', earlier: '', full: '' };
+    const collected = [];
+    for (let i = ctx.chat.length - 1; i >= 0 && collected.length < maxMsgs; i--) {
+        const m = ctx.chat[i];
+        if (!m || m.is_system || typeof m.mes !== 'string') continue;
+        const clean = cleanChatMessageText(m.mes);
+        if (!clean) continue;
+        const snippet = clean.length > maxCharsPerMsg ? `...${clean.slice(-maxCharsPerMsg)}` : clean;
+        collected.unshift(`${m.is_user ? (ctx.name1 || 'User') : (m.name || ctx.name2 || 'Character')}: ${snippet}`);
+    }
+    if (!collected.length) return { latest: '', earlier: '', full: '' };
+    return {
+        latest: collected[collected.length - 1],
+        earlier: collected.slice(0, -1).join('\n\n'),
+        full: collected.join('\n\n'),
+    };
 }
 
 function getLastCharMessage() {
@@ -1028,64 +1175,97 @@ function getLastCharMessage() {
     for (let i = ctx.chat.length - 1; i >= 0; i--) {
         const m = ctx.chat[i];
         if (m && !m.is_user && !m.is_system && typeof m.mes === 'string') {
-            const clean = m.mes.replace(/\[Shared IG Post[^\]]*\]/gi, '').replace(/\*+/g, '').trim();
-            if (clean) return clean.slice(0, 600);
+            const clean = cleanChatMessageText(m.mes);
+            if (clean) return clean.length > 1400 ? `...${clean.slice(-1400)}` : clean;
         }
     }
     for (let i = ctx.chat.length - 1; i >= 0; i--) {
         const m = ctx.chat[i];
         if (m && !m.is_system && typeof m.mes === 'string') {
-            const clean = m.mes.replace(/\*+/g, '').trim();
-            if (clean) return clean.slice(0, 600);
+            const clean = cleanChatMessageText(m.mes);
+            if (clean) return clean.length > 1400 ? `...${clean.slice(-1400)}` : clean;
         }
     }
     return '';
 }
 
+function ensureReferenceLock(rawText, refCount = 1) {
+    const refsTag = refCount > 1 ? 'the reference images' : 'the reference image';
+    const lockLine = `Keep her exact face, glasses, hair, and identity identical to ${refsTag}. Closed-mouth natural expression, no visible teeth.`;
+    let s = stripReasoningBlocks(rawText)
+        .replace(/^```(?:text|prompt)?\s*|\s*```$/gi, '')
+        .replace(/^["'`]+|["'`]+$/g, '')
+        .trim();
+    s = stripAgeMentions(s);
+    if (!s) return '';
+
+    // Ensure the opening anchors to the reference image(s) just like IG Post / Studio prompts
+    if (!/(reference image|the woman from|from the reference)/i.test(s)) {
+        s = `Change the background, lighting, pose, and outfit completely: place the woman from ${refsTag} in this scene: ${s}`;
+    }
+
+    // Verify BOTH face lock AND glasses lock AND reference identity lock are present
+    const hasFaceLock = /keep her exact face|exact face/i.test(s);
+    const hasGlassesLock = /glasses/i.test(s) && /(keep|identical|same|exact|unchanged|reference)/i.test(s);
+    const hasIdentityRef = new RegExp(`identical to ${refsTag}|identity identical to`, 'i').test(s);
+    if (!hasFaceLock || !hasGlassesLock || !hasIdentityRef) {
+        const cleanEnd = s.replace(/\s+$/, '');
+        const sep = /[.!?]$/.test(cleanEnd) ? ' ' : '. ';
+        s = `${cleanEnd}${sep}${lockLine}`;
+    }
+    return s.trim();
+}
+
 async function generateImagePrompt({ ideaText = '', expression = '', genMode = 'edit', refCount = 1 }) {
     const refsTag = refCount > 1 ? 'the reference images' : 'the reference image';
-    const expHint = expression ? `Expression: ${expression}.` : 'Show a clear, natural facial expression matching the emotion of the moment.';
-
-    // Use the last 3 real text messages so the prompt has full context of what is happening right now
-    const recentChat = getLastChatSnippet(3);
-    const sceneSource = ideaText.trim() || recentChat || 'standing casually in a sunlit room, smiling softly at the camera';
-
     const lockLine = `Keep her exact face, glasses, hair, and identity identical to ${refsTag}. Closed-mouth natural expression, no visible teeth.`;
-    const ensureLock = (txt) => {
-        const s = stripAgeMentions(String(txt || '').replace(/^["'`]+|["'`]+$/g, '').trim());
-        if (!s) return '';
-        return /keep her exact face/i.test(s) ? s : `${s} ${lockLine}`;
-    };
+    const expHint = expression ? `Expression: ${expression}.` : 'Show a clear, natural facial expression matching the exact emotion of the moment.';
 
-    const sys = `You convert the latest chat moment into a single concrete, vivid image-edit prompt strictly in ENGLISH for Qwen-Image-2.1.
-Never mention age, numbers of years, "young", "teen", ethnicity, skin tone, face shape, eye color, nose, lips, hair color/style, or describe/change her glasses. Output ONLY the final English prompt.`;
+    // Pull full, untruncated recent chat turns (preserving the tail where the current action happens)
+    const chatCtx = getLatestChatContext(4, 1800);
+    const trimmedIdea = String(ideaText || '').trim();
 
-    const user = `Look at the last 3 chat messages below and write ONE natural, vivid English photographic prompt showing what is happening visually right now:
+    let sceneBlock = '';
+    if (trimmedIdea) {
+        sceneBlock = [
+            `Scene Direction:\n${trimmedIdea}`,
+            chatCtx.full ? `Recent Chat Context (keep faithful continuity with what is happening):\n${chatCtx.full}` : '',
+        ].filter(Boolean).join('\n\n');
+    } else if (chatCtx.latest) {
+        sceneBlock = [
+            chatCtx.earlier ? `Earlier Chat Context:\n${chatCtx.earlier}` : '',
+            `MOST RECENT CHAT MESSAGE (depict THIS exact visual moment right now):\n${chatCtx.latest}`,
+        ].filter(Boolean).join('\n\n');
+    } else {
+        sceneBlock = 'No chat messages yet. Depict the character in a candid, natural everyday portrait matching her character card.';
+    }
 
-${sceneSource}
+    const sys = `You convert the exact current scene into ONE concrete, vivid photographic image-edit prompt strictly in ENGLISH for Qwen-Image-2.1.
+Follow the active preset's rules completely — depict what is ACTUALLY happening in the scene faithfully, directly, and accurately without sanitizing, softening, or censoring it.
+Never mention age, numbers of years, "young", "teen", ethnicity, skin tone, face shape, eye color, nose, lips, hair color/style, or alter/describe her glasses — keep her face, glasses, hair, and identity 100% locked to ${refsTag}. Output ONLY the final English prompt.`;
 
-Follow this exact structure:
-"Change the background, lighting, pose, and outfit completely: place the woman from ${refsTag} [specific physical action, pose, body angle, hand placement, and gaze direction happening in this moment], [expression]. She is wearing [natural outfit that fits this exact situation]. [Specific setting/location details, props/objects involved, waist-up or medium camera framing, lighting direction and shadows]. Natural skin texture, shot on a 35mm lens with shallow depth of field and subtle film grain. ${lockLine}"
+    const user = `${sceneBlock}
+
+Write ONE vivid, faithful English photographic prompt showing what is visually happening RIGHT NOW, following this exact consistent structure:
+"Change the background, lighting, pose, and outfit completely: place the woman from ${refsTag} [exact physical action, pose, body angle, hand placement, and gaze direction happening right now], [expression]. She is wearing [exact outfit or state of dress matching this moment]. [Specific setting/location details, props/objects involved, camera framing, lighting direction and shadows]. Natural skin texture, shot on a 35mm lens with shallow depth of field and subtle film grain. ${lockLine}"
 
 Rules:
 - ${expHint}
-- Show what is ACTUALLY happening in the moment above (do NOT be vague, do NOT keep the original background or outfit from the reference photo).
-- Translate any non-English text into natural English. No dialogue, quotes, markdown, or buzzwords like "8k" / "masterpiece".
+- Match what is ACTUALLY happening in the ${trimmedIdea ? 'scene direction and recent chat' : 'MOST RECENT CHAT MESSAGE'} above (do NOT invent a different SFW café/coffee scene, do NOT keep the original background or outfit from the reference photo).
+- Always keep the exact reference anchor ("place the woman from ${refsTag}") and end with the exact Face + Glasses Lock: "${lockLine}"
+- Translate any non-English text into natural English. No dialogue, quotes, markdown, commentary, or buzzwords like "8k" / "masterpiece".
 - Output ONLY the prompt.`;
 
-    try {
-        const raw = await callLLM(sys, user, 320);
-        const cleaned = ensureLock(raw);
-        if (cleaned.length > 20) return cleaned;
-    } catch (err) {
-        state.lastError = err.message;
-        console.warn('[CharGram] generateImagePrompt fallback:', err);
+    // ALWAYS route through TauriTavern's active Main API with the full uncensoring preset sandwich.
+    // Never silently substitute a hardcoded local template if the Main API fails or refuses.
+    const raw = await callLLM(sys, user, 480, { preferPresetSandwich: true, strictJson: false });
+    const cleaned = ensureReferenceLock(raw, refCount);
+    if (cleaned.length <= 20) {
+        state.lastError = 'Main API returned an empty or unusable image prompt.';
+        throw new Error(state.lastError);
     }
-
-    const fallbackExp = expression ? `with a ${expression}` : 'with a natural expression matching the moment';
-    return ensureLock(
-        `Change the background, lighting, pose, and outfit completely: place the woman from ${refsTag} in this scene: ${sceneSource}, ${fallbackExp}. She is dressed naturally for the situation, with realistic lighting and a detailed new background, framed from the waist up. Natural skin texture, shot on a 35mm lens with shallow depth of field.`
-    );
+    state.lastError = '';
+    return cleaned;
 }
 
 function getCharacterLoreContext(maxChars = 1400) {
@@ -1130,18 +1310,18 @@ async function generatePostBundleWithGemma(customDirection = '') {
     const usePreset = settings.useActivePreset !== false;
     const captionStyle = settings.captionStyle === 'prose' ? 'prose' : 'story';
     const loreCtx = usePreset ? '' : getCharacterLoreContext(1400);
-    const snippet = getLastChatSnippet(3);
+    const snippet = getLastChatSnippet(4, 1400);
 
     const captionLengthHint = captionStyle === 'prose'
         ? `3–5 sentences in ${info.name}'s authentic voice`
         : `1–2 short casual sentences in ${info.name}'s authentic voice (optional 1–3 hashtags)`;
 
     const voiceRule = usePreset
-        ? `Strictly follow the active preset's rules for voice, tone, language, dialect, and writing style. Keep "idea" and "expression" strictly in ENGLISH for image generation.`
+        ? `Strictly follow the active preset's rules for voice, tone, content allowances, language, dialect, and writing style. Keep "idea" and "expression" strictly in ENGLISH for image generation.`
         : `Write the "caption" in ${info.name}'s exact natural language, slang, dialect, and speech style from her lorebooks and character persona. Keep "idea" and "expression" strictly in ENGLISH for image generation.`;
 
     const sys = `Generate one Instagram post/story bundle for ${info.name}. Return ONLY valid JSON (no markdown, no explanation) with keys:
-- "idea": concrete visual scene idea in ENGLISH for a realistic photo (pose, expression, outfit, location, lighting; NO age or facial feature descriptions).
+- "idea": concrete visual scene idea in ENGLISH for a realistic photo (pose, expression, outfit, location, lighting; NO age or facial/glasses feature descriptions).
 - "caption": ${captionLengthHint}. ${voiceRule}
 - "location": short realistic location label (2-4 words).
 - "format": either "post" or "story".
@@ -1155,10 +1335,10 @@ async function generatePostBundleWithGemma(customDirection = '') {
 
     const user = `${ctxBlock}\n\nReturn the JSON object for ${info.name}'s Instagram ${captionStyle === 'prose' ? 'post' : 'post/story'}.`;
 
-    const raw = await callLLM(sys, user, captionStyle === 'prose' ? 560 : 420);
+    const raw = await callLLM(sys, user, captionStyle === 'prose' ? 560 : 420, { preferPresetSandwich: true, strictJson: true });
     const obj = cleanJsonBlock(raw);
     return {
-        idea: stripAgeMentions(obj.idea || customDirection || 'smiling casually with coffee by a sunlit window'),
+        idea: stripAgeMentions(obj.idea || customDirection || ''),
         caption: String(obj.caption || '').trim(),
         location: String(obj.location || '').trim(),
         format: obj.format === 'story' ? 'story' : 'post',
@@ -1230,7 +1410,7 @@ async function generateAiCommentsForPost(post, userComment = '', commentDirectio
 }
 
 // --- Core ComfyUI Generation Pipeline ---
-async function executeComfyGeneration({ refIds, promptText, formatPreset, genMode, qualityMode, onStatus = () => {} }) {
+async function executeComfyGeneration({ refIds, promptText, formatPreset, genMode, qualityMode, steps, onStatus = () => {} }) {
     const settings = getSettings();
     const baseUrl = normalizeBaseUrl(settings.comfyUrl);
     if (!baseUrl) throw new Error('Set your ComfyUI URL in Settings first.');
@@ -1261,19 +1441,21 @@ async function executeComfyGeneration({ refIds, promptText, formatPreset, genMod
 
     const activeMode = genMode || settings.genMode || 'new_scene';
     const activeQuality = qualityMode || settings.qualityMode || 'turbo';
+    const activeSteps = resolveGenerationSteps(settings, { qualityMode: activeQuality, steps });
     const preset = FORMAT_PRESETS[formatPreset || settings.formatPreset || 'post'] || FORMAT_PRESETS.post;
     const dims = activeMode === 'edit' && firstImgDims
         ? computeEditDims(firstImgDims.w, firstImgDims.h, Number(settings.resolution) || 1024)
         : { width: preset.width, height: preset.height };
 
-    onStatus(`Running ${activeMode === 'edit' ? 'In-Place Edit' : 'New Scene'} (${activeQuality === 'detail' ? 'High Detail' : 'Turbo'}) at ${dims.width}×${dims.height}...`);
+    onStatus(`Running ${activeMode === 'edit' ? 'In-Place Edit' : 'New Scene'} (${activeQuality === 'detail' ? 'High Detail' : 'Turbo'} · ${activeSteps} steps) at ${dims.width}×${dims.height}...`);
     const workflow = buildWorkflow(uploadedNames, promptText, settings, dims, {
         genMode: activeMode,
         qualityMode: activeQuality,
+        steps: activeSteps,
     });
     const outBlob = await queueAndWait(baseUrl, workflow, onStatus);
     const outDataUrl = await blobToDataUrl(outBlob);
-    return { outDataUrl, uploadedNames, dims, promptText };
+    return { outDataUrl, uploadedNames, dims, promptText, steps: activeSteps };
 }
 
 async function insertImageIntoChat(dataUrl, caption = '') {
@@ -1469,6 +1651,7 @@ async function quickGenerateFromChat(statusCb = () => {}) {
 async function openChatImageModal() {
     document.getElementById('crp-modal-backdrop')?.remove();
     const settings = getSettings();
+    const initSteps = resolveGenerationSteps(settings);
     state.library = await dbLoadAllImages();
     if (!state.selectedIds.length && Array.isArray(settings.selectedIds) && settings.selectedIds.length) {
         state.selectedIds = settings.selectedIds.filter((id) => state.library.some((x) => x.id === id)).slice(0, MAX_REFS);
@@ -1483,17 +1666,32 @@ async function openChatImageModal() {
                 <button class="crp-close" id="crp-cm-close">&times;</button>
             </div>
             <div class="crp-body">
-                <div class="crp-gallery" id="crp-cm-gallery" style="max-height:260px;"></div>
+                <div class="crp-gallery" id="crp-cm-gallery" style="max-height:220px;"></div>
+                <div class="crp-seg-2">
+                    <button type="button" class="crp-seg-btn ${settings.genMode !== 'new_scene' ? 'active' : ''}" id="crp-cm-mode-edit" title="Exact local ImageEdit match: keeps face & glasses identical">Face+Glasses Lock (Local Match)</button>
+                    <button type="button" class="crp-seg-btn ${settings.genMode === 'new_scene' ? 'active' : ''}" id="crp-cm-mode-scene" title="Looser reference framing while preserving face & glasses">Loose Reference</button>
+                </div>
+                <div class="crp-seg-2">
+                    <button type="button" class="crp-seg-btn ${settings.qualityMode !== 'detail' ? 'active' : ''}" id="crp-cm-q-turbo">Fast Turbo</button>
+                    <button type="button" class="crp-seg-btn ${settings.qualityMode === 'detail' ? 'active' : ''}" id="crp-cm-q-detail">High Detail</button>
+                </div>
+                <div class="crp-steps-bar">
+                    <span class="crp-steps-label">Steps</span>
+                    <div class="crp-steps-chips" id="crp-cm-step-chips">
+                        ${STEP_PRESETS.map((n) => `<button type="button" class="crp-chip ${initSteps === n ? 'active' : ''}" data-step="${n}">${n}</button>`).join('')}
+                    </div>
+                    <input class="crp-input crp-steps-input" id="crp-cm-steps" type="number" min="1" max="50" value="${initSteps}" aria-label="Sampling steps" />
+                </div>
                 <button type="button" class="crp-btn crp-btn-primary" id="crp-cm-gen" style="width:100%; min-height:42px; font-size:14px;">
-                    Generate
+                    Generate (${initSteps} steps)
                 </button>
                 <div class="crp-status" id="crp-cm-status" style="display:none;"></div>
-                <details id="crp-cm-prompt-wrap" style="${state.studioLastPrompt ? '' : 'display:none;'}">
-                    <summary style="cursor:pointer;font-size:11px;color:#8e8e8e;">Show / Edit prompt used</summary>
-                    <textarea class="crp-textarea" id="crp-cm-prompt-text" style="font-size:11px;min-height:84px;margin-top:6px;">${escHtml(state.studioLastPrompt || '')}</textarea>
+                <details id="crp-cm-prompt-wrap" ${state.studioLastPrompt ? 'open' : ''}>
+                    <summary style="cursor:pointer;font-size:12px;color:#b8b8b8;">Prompt Editor (draft or edit before generating)</summary>
+                    <textarea class="crp-textarea" id="crp-cm-prompt-text" placeholder="Tap Draft Prompt below to generate an editable prompt from chat + Main API preset, or write your own..." style="font-size:11px;min-height:86px;margin-top:6px;">${escHtml(state.studioLastPrompt || '')}</textarea>
                     <div class="crp-row" style="margin-top:6px;">
-                        <button type="button" class="crp-btn crp-btn-sm" id="crp-cm-regen-prompt" style="flex:1;">↻ Regenerate Prompt</button>
-                        <button type="button" class="crp-btn crp-btn-sm crp-btn-primary" id="crp-cm-use-edited" style="flex:1;">Run This Prompt</button>
+                        <button type="button" class="crp-btn crp-btn-sm" id="crp-cm-regen-prompt" style="flex:1;">↻ Draft / Regenerate Prompt</button>
+                        <button type="button" class="crp-btn crp-btn-sm crp-btn-primary" id="crp-cm-use-edited" style="flex:1;">Run This Prompt (${initSteps} steps)</button>
                     </div>
                 </details>
                 <div class="crp-row-between" style="opacity:0.75;">
@@ -1508,11 +1706,55 @@ async function openChatImageModal() {
 
     const gal = bd.querySelector('#crp-cm-gallery');
     const genBtn = bd.querySelector('#crp-cm-gen');
+    const useEditedBtn = bd.querySelector('#crp-cm-use-edited');
     const statusEl = bd.querySelector('#crp-cm-status');
     const promptWrap = bd.querySelector('#crp-cm-prompt-wrap');
     const promptTextEl = bd.querySelector('#crp-cm-prompt-text');
+    const stepsInput = bd.querySelector('#crp-cm-steps');
     const countEl = bd.querySelector('#crp-cm-count');
     const fileInp = bd.querySelector('#crp-cm-file');
+
+    const syncModalStepsUi = (nextSteps) => {
+        const clamped = clampSteps(nextSteps, 8);
+        settings.steps = clamped;
+        saveSettings();
+        stepsInput.value = String(clamped);
+        bd.querySelectorAll('#crp-cm-step-chips [data-step]').forEach((b) => {
+            b.classList.toggle('active', Number(b.dataset.step) === clamped);
+        });
+        if (!state.isGenerating) {
+            genBtn.textContent = `Generate (${clamped} steps)`;
+        }
+        useEditedBtn.textContent = `Run This Prompt (${clamped} steps)`;
+    };
+
+    const syncModalGenModeUi = (mode) => {
+        settings.genMode = mode === 'new_scene' ? 'new_scene' : 'edit';
+        saveSettings();
+        bd.querySelector('#crp-cm-mode-edit').classList.toggle('active', settings.genMode !== 'new_scene');
+        bd.querySelector('#crp-cm-mode-scene').classList.toggle('active', settings.genMode === 'new_scene');
+    };
+
+    const syncModalQualityUi = (mode) => {
+        settings.qualityMode = mode;
+        bd.querySelector('#crp-cm-q-turbo').classList.toggle('active', mode !== 'detail');
+        bd.querySelector('#crp-cm-q-detail').classList.toggle('active', mode === 'detail');
+        syncModalStepsUi(mode === 'detail' ? 20 : 8);
+    };
+
+    bd.querySelector('#crp-cm-mode-edit').addEventListener('click', () => syncModalGenModeUi('edit'));
+    bd.querySelector('#crp-cm-mode-scene').addEventListener('click', () => syncModalGenModeUi('new_scene'));
+    bd.querySelector('#crp-cm-q-turbo').addEventListener('click', () => syncModalQualityUi('turbo'));
+    bd.querySelector('#crp-cm-q-detail').addEventListener('click', () => syncModalQualityUi('detail'));
+    bd.querySelectorAll('#crp-cm-step-chips [data-step]').forEach((b) => {
+        b.addEventListener('click', () => syncModalStepsUi(b.dataset.step));
+    });
+    stepsInput.addEventListener('change', (e) => syncModalStepsUi(e.target.value));
+    stepsInput.addEventListener('input', (e) => {
+        const n = Number(e.target.value);
+        if (Number.isFinite(n) && n >= 1 && n <= 50) syncModalStepsUi(n);
+    });
+    promptTextEl.addEventListener('input', (e) => { state.studioLastPrompt = e.target.value; });
 
     const setStatus = (msg, cls = '') => {
         statusEl.style.display = 'block';
@@ -1575,36 +1817,32 @@ async function openChatImageModal() {
             return;
         }
         if (state.isGenerating) return;
+        const chosenSteps = clampSteps(stepsInput.value, resolveGenerationSteps(settings));
+        settings.steps = chosenSteps;
+        saveSettings();
         state.isGenerating = true;
         genBtn.disabled = true;
-        genBtn.textContent = 'Generating...';
+        useEditedBtn.disabled = true;
+        genBtn.textContent = `Generating (${chosenSteps} steps)...`;
         try {
             let prompt = String(customPromptText || '').trim();
+            const activeGenMode = settings.genMode === 'new_scene' ? 'new_scene' : 'edit';
             if (!prompt) {
-                setStatus('Reading preset, persona, lorebooks & last 3 chat messages... (you can close this & keep chatting!)');
+                setStatus('Drafting prompt directly from last chats via Main API + active preset... (you can close this & keep chatting!)');
                 window.toastr?.info?.('Generating image in the background — keep chatting!', 'CharGram');
-                let ideaText = '';
-                let exprText = '';
-                try {
-                    const bundle = await generatePostBundleWithGemma('');
-                    ideaText = bundle.idea || '';
-                    exprText = bundle.expression || '';
-                } catch (e) {
-                    console.warn('[CharGram] bundle step fallback:', e);
-                }
                 prompt = await generateImagePrompt({
-                    ideaText,
-                    expression: exprText,
-                    genMode: 'edit',
+                    ideaText: '',
+                    expression: '',
+                    genMode: activeGenMode,
                     refCount: state.selectedIds.length,
                 });
             } else {
-                setStatus('Running ComfyUI with your edited prompt... (you can close this & keep chatting!)');
+                setStatus(`Running ComfyUI (${chosenSteps} steps) with your edited prompt...`);
                 window.toastr?.info?.('Generating image in the background — keep chatting!', 'CharGram');
             }
             state.studioLastPrompt = prompt;
             if (document.body.contains(promptWrap)) {
-                promptWrap.style.display = 'block';
+                promptWrap.open = true;
                 promptTextEl.value = prompt;
             }
             const lp = document.getElementById('crp-drawer-last-prompt');
@@ -1614,13 +1852,14 @@ async function openChatImageModal() {
                 refIds: state.selectedIds,
                 promptText: prompt,
                 formatPreset: settings.formatPreset || 'post',
-                genMode: 'edit',
+                genMode: activeGenMode,
                 qualityMode: settings.qualityMode,
+                steps: chosenSteps,
                 onStatus: (s) => { if (document.body.contains(statusEl)) setStatus(s); },
             });
             await insertImageIntoChat(outDataUrl);
             if (document.body.contains(statusEl)) {
-                setStatus('Done! Image added to chat. Open "Show / Edit prompt used" to tweak or regenerate.', 'ok');
+                setStatus(`Done (${chosenSteps} steps)! Image added to chat. Tweak the prompt or steps above to regenerate.`, 'ok');
             }
             window.toastr?.success?.('Image added to chat!', 'CharGram');
         } catch (err) {
@@ -1630,8 +1869,10 @@ async function openChatImageModal() {
         } finally {
             state.isGenerating = false;
             if (document.body.contains(genBtn)) {
+                const curSteps = clampSteps(stepsInput.value, resolveGenerationSteps(settings));
                 genBtn.disabled = false;
-                genBtn.textContent = 'Generate';
+                useEditedBtn.disabled = false;
+                genBtn.textContent = `Generate (${curSteps} steps)`;
             }
         }
     };
@@ -1639,35 +1880,36 @@ async function openChatImageModal() {
     genBtn.addEventListener('click', () => runModalGeneration(''));
     bd.querySelector('#crp-cm-regen-prompt')?.addEventListener('click', async (e) => {
         const b = e.currentTarget;
-        b.disabled = true; b.textContent = 'Regenerating...';
+        b.disabled = true; b.textContent = 'Drafting...';
         try {
-            setStatus('Regenerating fresh prompt from preset + last 3 messages...');
-            let ideaText = '', exprText = '';
-            try {
-                const bundle = await generatePostBundleWithGemma('');
-                ideaText = bundle.idea || '';
-                exprText = bundle.expression || '';
-            } catch (_) {}
+            setStatus('Drafting prompt from actual last chats via Main API + active preset...');
             const prompt = await generateImagePrompt({
-                ideaText,
-                expression: exprText,
-                genMode: 'edit',
+                ideaText: '',
+                expression: '',
+                genMode: settings.genMode === 'new_scene' ? 'new_scene' : 'edit',
                 refCount: Math.max(1, state.selectedIds.length),
             });
             state.studioLastPrompt = prompt;
-            promptWrap.style.display = 'block';
+            promptWrap.open = true;
             promptTextEl.value = prompt;
             const lp = document.getElementById('crp-drawer-last-prompt');
             if (lp) lp.textContent = prompt;
-            setStatus('Prompt regenerated! Review/edit it above or tap "Run This Prompt".', 'ok');
+            const run = state.lastPresetRun;
+            const via = run?.presetName ? `Main API (${run.presetName})` : 'Main API';
+            setStatus(`Prompt drafted via ${via}! Edit anything above and tap "Run This Prompt".`, 'ok');
         } catch (err) {
             setStatus(String(err?.message || err), 'err');
         } finally {
-            b.disabled = false; b.textContent = '↻ Regenerate Prompt';
+            b.disabled = false; b.textContent = '↻ Draft / Regenerate Prompt';
         }
     });
-    bd.querySelector('#crp-cm-use-edited')?.addEventListener('click', () => {
-        runModalGeneration(promptTextEl.value.trim());
+    useEditedBtn?.addEventListener('click', () => {
+        const edited = promptTextEl.value.trim();
+        if (!edited) {
+            setStatus('Draft or type a prompt first, or tap Generate above.', 'err');
+            return;
+        }
+        runModalGeneration(edited);
     });
 }
 
@@ -2389,6 +2631,7 @@ function renderProfileTab(main, ig, avatarSrc) {
 function renderStudioTab(main, ig, settings) {
     const wrap = document.createElement('div');
     wrap.className = 'crp-ig-studio';
+    const curSteps = resolveGenerationSteps(settings);
 
     wrap.innerHTML = `
         <div class="crp-ig-card">
@@ -2405,7 +2648,7 @@ function renderStudioTab(main, ig, settings) {
         <div class="crp-ig-card">
             <div class="crp-ig-card-title">
                 <span>2. What is she posting? (Post / Story Studio)</span>
-                <button type="button" class="crp-btn crp-btn-sm" id="crp-st-ai-idea">✨ Gemma 4 Idea & Caption</button>
+                <button type="button" class="crp-btn crp-btn-sm" id="crp-st-ai-idea">✨ AI Idea & Caption</button>
             </div>
             <textarea class="crp-textarea" id="crp-st-idea" placeholder="Describe the action, outfit, place, mood (leave blank to use the latest chat scene)...">${escHtml(state.studioIdea)}</textarea>
             <div>
@@ -2425,11 +2668,18 @@ function renderStudioTab(main, ig, settings) {
                 <button type="button" class="crp-seg-btn ${settings.genMode === 'new_scene' ? 'active' : ''}" id="crp-st-mode-scene" title="Looser reference without VAE latent lock">Loose Reference</button>
             </div>
             <div class="crp-seg-2">
-                <button type="button" class="crp-seg-btn ${settings.qualityMode === 'turbo' ? 'active' : ''}" id="crp-st-q-turbo">Fast Turbo (8 step)</button>
-                <button type="button" class="crp-seg-btn ${settings.qualityMode === 'detail' ? 'active' : ''}" id="crp-st-q-detail">High Detail (20 step)</button>
+                <button type="button" class="crp-seg-btn ${settings.qualityMode !== 'detail' ? 'active' : ''}" id="crp-st-q-turbo">Fast Turbo</button>
+                <button type="button" class="crp-seg-btn ${settings.qualityMode === 'detail' ? 'active' : ''}" id="crp-st-q-detail">High Detail</button>
+            </div>
+            <div class="crp-steps-bar">
+                <span class="crp-steps-label">Steps</span>
+                <div class="crp-steps-chips" id="crp-st-step-chips">
+                    ${STEP_PRESETS.map((n) => `<button type="button" class="crp-chip ${curSteps === n ? 'active' : ''}" data-step="${n}">${n}</button>`).join('')}
+                </div>
+                <input class="crp-input crp-steps-input" id="crp-st-steps" type="number" min="1" max="50" value="${curSteps}" aria-label="Sampling steps" />
             </div>
             <div>
-                <span class="crp-label">Caption Style (uses Lorebooks + Persona + Chat Scenario)</span>
+                <span class="crp-label">Caption Style (follows active preset + chat)</span>
                 <div class="crp-seg-2">
                     <button type="button" class="crp-seg-btn ${settings.captionStyle !== 'prose' ? 'active' : ''}" id="crp-st-cap-story">Story (Short IG)</button>
                     <button type="button" class="crp-seg-btn ${settings.captionStyle === 'prose' ? 'active' : ''}" id="crp-st-cap-prose">Prose (Narrative)</button>
@@ -2439,9 +2689,17 @@ function renderStudioTab(main, ig, settings) {
                 <input class="crp-input" id="crp-st-caption" placeholder="Caption (editable before posting)..." value="${escHtml(state.studioCaption)}" style="flex:2;" />
                 <input class="crp-input" id="crp-st-loc" placeholder="Location" value="${escHtml(state.studioLocation)}" style="flex:1;min-width:110px;" />
             </div>
+            <details id="crp-st-prompt-wrap" ${state.studioLastPrompt ? 'open' : ''}>
+                <summary style="cursor:pointer;font-size:12px;color:#b8b8b8;">ComfyUI Image Prompt (draft or edit before generating)</summary>
+                <textarea class="crp-textarea" id="crp-st-prompt-text" placeholder="Tap Draft Prompt to generate an editable English ComfyUI prompt first, or write your own..." style="font-size:11px;min-height:82px;margin-top:6px;">${escHtml(state.studioLastPrompt || '')}</textarea>
+                <div class="crp-row" style="margin-top:6px;">
+                    <button type="button" class="crp-btn crp-btn-sm" id="crp-st-draft-prompt" style="flex:1;" ${state.isGenerating ? 'disabled' : ''}>↻ Draft Prompt (Edit First)</button>
+                    <button type="button" class="crp-btn crp-btn-sm crp-btn-primary" id="crp-st-gen-edited" style="flex:1;" ${state.isGenerating ? 'disabled' : ''}>Run This Prompt (${curSteps} steps)</button>
+                </div>
+            </details>
             <div class="crp-row">
                 <button type="button" class="crp-btn crp-btn-ig" id="crp-st-gen" style="flex:1;" ${state.isGenerating ? 'disabled' : ''}>
-                    ${state.isGenerating ? 'Generating...' : '✨ Generate Picture'}
+                    ${state.isGenerating ? `Generating (${curSteps} steps)...` : `✨ Generate Picture (${curSteps} steps)`}
                 </button>
                 ${state.isGenerating ? `<button type="button" class="crp-btn crp-btn-danger" id="crp-st-cancel">Cancel</button>` : ''}
             </div>
@@ -2541,10 +2799,40 @@ function renderStudioTab(main, ig, settings) {
         chipsBox.appendChild(b);
     });
 
-    // Persist inputs
+    // Persist inputs & Steps controls
     wrap.querySelector('#crp-st-idea').addEventListener('input', (e) => { state.studioIdea = e.target.value; });
     wrap.querySelector('#crp-st-caption').addEventListener('input', (e) => { state.studioCaption = e.target.value; });
     wrap.querySelector('#crp-st-loc').addEventListener('input', (e) => { state.studioLocation = e.target.value; });
+    const stPromptWrap = wrap.querySelector('#crp-st-prompt-wrap');
+    const stPromptText = wrap.querySelector('#crp-st-prompt-text');
+    const stStepsInp = wrap.querySelector('#crp-st-steps');
+    const stGenBtn = wrap.querySelector('#crp-st-gen');
+    const stGenEditedBtn = wrap.querySelector('#crp-st-gen-edited');
+
+    stPromptText.addEventListener('input', (e) => { state.studioLastPrompt = e.target.value; });
+
+    const syncStudioStepsUi = (nextSteps) => {
+        const clamped = clampSteps(nextSteps, 8);
+        settings.steps = clamped;
+        saveSettings();
+        stStepsInp.value = String(clamped);
+        wrap.querySelectorAll('#crp-st-step-chips [data-step]').forEach((b) => {
+            b.classList.toggle('active', Number(b.dataset.step) === clamped);
+        });
+        if (!state.isGenerating) {
+            stGenBtn.textContent = `✨ Generate Picture (${clamped} steps)`;
+        }
+        stGenEditedBtn.textContent = `Run This Prompt (${clamped} steps)`;
+    };
+
+    wrap.querySelectorAll('#crp-st-step-chips [data-step]').forEach((b) => {
+        b.addEventListener('click', () => syncStudioStepsUi(b.dataset.step));
+    });
+    stStepsInp.addEventListener('change', (e) => syncStudioStepsUi(e.target.value));
+    stStepsInp.addEventListener('input', (e) => {
+        const n = Number(e.target.value);
+        if (Number.isFinite(n) && n >= 1 && n <= 50) syncStudioStepsUi(n);
+    });
 
     wrap.querySelectorAll('[data-fmt]').forEach((b) => {
         b.addEventListener('click', () => {
@@ -2554,16 +2842,16 @@ function renderStudioTab(main, ig, settings) {
     });
     wrap.querySelector('#crp-st-mode-scene').addEventListener('click', () => { settings.genMode = 'new_scene'; saveSettings(); renderIgApp(); });
     wrap.querySelector('#crp-st-mode-edit').addEventListener('click', () => { settings.genMode = 'edit'; saveSettings(); renderIgApp(); });
-    wrap.querySelector('#crp-st-q-turbo').addEventListener('click', () => { settings.qualityMode = 'turbo'; saveSettings(); renderIgApp(); });
-    wrap.querySelector('#crp-st-q-detail').addEventListener('click', () => { settings.qualityMode = 'detail'; saveSettings(); renderIgApp(); });
+    wrap.querySelector('#crp-st-q-turbo').addEventListener('click', () => { settings.qualityMode = 'turbo'; settings.steps = 8; saveSettings(); renderIgApp(); });
+    wrap.querySelector('#crp-st-q-detail').addEventListener('click', () => { settings.qualityMode = 'detail'; settings.steps = 20; saveSettings(); renderIgApp(); });
     wrap.querySelector('#crp-st-cap-story').addEventListener('click', () => { settings.captionStyle = 'story'; saveSettings(); renderIgApp(); });
     wrap.querySelector('#crp-st-cap-prose').addEventListener('click', () => { settings.captionStyle = 'prose'; saveSettings(); renderIgApp(); });
 
-    // Gemma 4 Idea & Caption
+    // AI Idea & Caption
     wrap.querySelector('#crp-st-ai-idea').addEventListener('click', async (e) => {
         const b = e.currentTarget;
         b.disabled = true;
-        setStatus('Asking Gemma 4 for a fresh Post/Story idea & caption...');
+        setStatus('Asking active preset LLM for a fresh Post/Story idea & caption...');
         try {
             const bundle = await generatePostBundleWithGemma(state.studioIdea);
             state.studioIdea = bundle.idea;
@@ -2572,7 +2860,7 @@ function renderStudioTab(main, ig, settings) {
             if (bundle.format) settings.formatPreset = bundle.format;
             if (bundle.expression) state.studioExpression = bundle.expression;
             saveSettings();
-            setStatus(`Idea ready (${bundle.format.toUpperCase()})! Tap Generate Picture.`, 'ok');
+            setStatus(`Idea ready (${bundle.format.toUpperCase()})! Tap Draft Prompt to edit or Generate Picture.`, 'ok');
             renderIgApp();
         } catch (err) {
             setStatus(String(err?.message || err), 'err');
@@ -2581,9 +2869,35 @@ function renderStudioTab(main, ig, settings) {
         }
     });
 
-    // Generate Picture -> creates a Draft Review Card (YOU decide Post / Story / Chat / Discard)
-    wrap.querySelector('#crp-st-cancel')?.addEventListener('click', () => { state.activePollAbort = true; });
-    wrap.querySelector('#crp-st-gen').addEventListener('click', async () => {
+    // Draft Prompt first so user can edit before ComfyUI runs
+    wrap.querySelector('#crp-st-draft-prompt').addEventListener('click', async (e) => {
+        const b = e.currentTarget;
+        b.disabled = true;
+        b.textContent = 'Drafting...';
+        setStatus('Drafting editable ComfyUI prompt from active preset + idea/chat...');
+        try {
+            const prompt = await generateImagePrompt({
+                ideaText: state.studioIdea,
+                expression: state.studioExpression,
+                genMode: settings.genMode,
+                refCount: Math.max(1, state.selectedIds.length),
+            });
+            state.studioLastPrompt = prompt;
+            stPromptWrap.open = true;
+            stPromptText.value = prompt;
+            const lp = document.getElementById('crp-drawer-last-prompt');
+            if (lp) lp.textContent = prompt;
+            setStatus('Prompt ready! Edit anything you want above, adjust Steps, and tap "Run This Prompt".', 'ok');
+        } catch (err) {
+            setStatus(String(err?.message || err), 'err');
+        } finally {
+            b.disabled = false;
+            b.textContent = '↻ Draft Prompt (Edit First)';
+        }
+    });
+
+    // Shared Studio ComfyUI runner (auto-prompt or edited prompt)
+    const runStudioGeneration = async (customPrompt = '') => {
         if (!state.selectedIds.length) {
             setStatus('Select at least 1 reference photo first.', 'err');
             return;
@@ -2592,16 +2906,22 @@ function renderStudioTab(main, ig, settings) {
             setStatus('Set your ComfyUI URL in the Settings tab first.', 'err');
             return;
         }
+        const chosenSteps = clampSteps(stStepsInp.value, resolveGenerationSteps(settings));
+        settings.steps = chosenSteps;
+        saveSettings();
         state.isGenerating = true;
         renderIgApp();
         try {
-            setStatus('Writing precise English prompt (face & glasses locked, no age)...');
-            const prompt = await generateImagePrompt({
-                ideaText: state.studioIdea,
-                expression: state.studioExpression,
-                genMode: settings.genMode,
-                refCount: state.selectedIds.length,
-            });
+            let prompt = String(customPrompt || '').trim();
+            if (!prompt) {
+                setStatus('Writing precise English prompt (face & glasses locked, no age)...');
+                prompt = await generateImagePrompt({
+                    ideaText: state.studioIdea,
+                    expression: state.studioExpression,
+                    genMode: settings.genMode,
+                    refCount: state.selectedIds.length,
+                });
+            }
             state.studioLastPrompt = prompt;
             const { outDataUrl, dims } = await executeComfyGeneration({
                 refIds: state.selectedIds,
@@ -2609,6 +2929,7 @@ function renderStudioTab(main, ig, settings) {
                 formatPreset: settings.formatPreset,
                 genMode: settings.genMode,
                 qualityMode: settings.qualityMode,
+                steps: chosenSteps,
                 onStatus: (s) => setStatus(s),
             });
             const draft = {
@@ -2623,13 +2944,24 @@ function renderStudioTab(main, ig, settings) {
             ig.drafts.unshift(draft);
             await saveIgData(ig);
             state.studioPreview = draft;
-            setStatus(`Done (${dims.width}×${dims.height})! Choose Publish to Post, Story, Chat, or Keep as Draft.`, 'ok');
+            setStatus(`Done (${dims.width}×${dims.height} · ${chosenSteps} steps)! Publish to Post, Story, Chat, or edit the prompt & re-run.`, 'ok');
         } catch (err) {
             setStatus(String(err?.message || err), 'err');
         } finally {
             state.isGenerating = false;
             renderIgApp();
         }
+    };
+
+    wrap.querySelector('#crp-st-cancel')?.addEventListener('click', () => { state.activePollAbort = true; });
+    stGenBtn.addEventListener('click', () => runStudioGeneration(''));
+    stGenEditedBtn.addEventListener('click', () => {
+        const edited = stPromptText.value.trim();
+        if (!edited) {
+            setStatus('Draft or type a prompt in the box first, or tap Generate Picture.', 'err');
+            return;
+        }
+        runStudioGeneration(edited);
     });
 
     // Latest Preview Review Card
@@ -2738,7 +3070,7 @@ function renderSettingsTab(main, ig, settings) {
             </div>
             <div class="crp-row">
                 <label class="crp-label" style="flex:1;">Steps (Turbo)
-                    <input class="crp-input" id="crp-ig-s-steps" type="number" min="4" max="40" value="${Number(settings.steps) || 8}" />
+                    <input class="crp-input" id="crp-ig-s-steps" type="number" min="1" max="50" value="${resolveGenerationSteps(settings)}" />
                 </label>
                 <label class="crp-label" style="flex:1;">Resolution
                     <input class="crp-input" id="crp-ig-s-res" type="number" min="512" max="1536" step="32" value="${Number(settings.resolution) || 1024}" />
@@ -2803,13 +3135,15 @@ function renderSettingsTab(main, ig, settings) {
         const run = state.lastPresetRun;
         const pathLabel = !run
             ? 'Not run yet'
-            : run.path === 'quiet'
-                ? 'Native Quiet Preset'
-                : run.path === 'raw_preset'
-                    ? 'Structured Preset Fallback'
-                    : run.path === 'raw_preset_flat'
-                        ? 'Flat Preset Fallback'
-                        : 'Bypassed (Preset Off)';
+            : run.path === 'main_api_preset_raw'
+                ? 'Main API + Full Preset Sandwich'
+                : run.path === 'quiet'
+                    ? 'Main API (Native Quiet Preset)'
+                    : run.path === 'raw_preset'
+                        ? 'Main API (Structured Preset)'
+                        : run.path === 'raw_preset_flat'
+                            ? 'Main API (Flat Preset)'
+                            : 'Bypassed (Preset Off)';
         const orderLabel = p.orderSourceId === 100001
             ? 'Global (100001)'
             : p.orderSourceId === 100000
@@ -2824,6 +3158,7 @@ function renderSettingsTab(main, ig, settings) {
                 <button type="button" class="crp-btn crp-btn-sm" id="crp-ig-preset-refresh">Refresh</button>
             </div>
             <div class="crp-preset-meta">
+                <span>Main API: ${escHtml(p.apiMode)}</span>
                 <span>Order: ${escHtml(orderLabel)}</span>
                 <span>Enabled: ${p.enabledCount} (${p.disabledCount} skipped)</span>
                 <span>Full Size: ${p.totalChars.toLocaleString()} chars</span>
@@ -2845,7 +3180,7 @@ function renderSettingsTab(main, ig, settings) {
     renderPresetDiag();
 
     wrap.querySelector('#crp-ig-s-url').addEventListener('change', (e) => { settings.comfyUrl = normalizeBaseUrl(e.target.value); saveSettings(); });
-    wrap.querySelector('#crp-ig-s-steps').addEventListener('change', (e) => { settings.steps = Number(e.target.value) || 8; saveSettings(); });
+    wrap.querySelector('#crp-ig-s-steps').addEventListener('change', (e) => { settings.steps = clampSteps(e.target.value, 8); e.target.value = String(settings.steps); saveSettings(); });
     wrap.querySelector('#crp-ig-s-res').addEventListener('change', (e) => { settings.resolution = Number(e.target.value) || 1024; saveSettings(); });
     wrap.querySelector('#crp-ig-s-autopost').addEventListener('change', (e) => { settings.autoPostEnabled = e.target.checked; saveSettings(); });
     wrap.querySelector('#crp-ig-s-every').addEventListener('change', (e) => { settings.autoPostEvery = Number(e.target.value) || 4; saveSettings(); });
@@ -2906,7 +3241,7 @@ function addExtensionSettingsPanel() {
                 <button type="button" class="crp-btn" id="crp-drawer-open-studio" style="width:100%;">
                     <i class="fa-solid fa-wand-magic-sparkles"></i> Open Post & Story Studio
                 </button>
-                <div class="crp-status" id="crp-drawer-status">Mode: ${settings.genMode === 'edit' ? 'Face+Glasses Lock (Local Match)' : 'Loose Reference'} · ${settings.qualityMode === 'detail' ? 'High Detail' : 'Turbo 8-step'}</div>
+                <div class="crp-status" id="crp-drawer-status">Mode: ${settings.genMode === 'edit' ? 'Face+Glasses Lock (Local Match)' : 'Loose Reference'} · ${settings.qualityMode === 'detail' ? 'High Detail' : 'Turbo'} (${resolveGenerationSteps(settings)} steps)</div>
                 <details style="margin-top:2px;">
                     <summary style="cursor:pointer;font-size:11px;color:#a8a8a8;">Show Last Prompt Used</summary>
                     <div id="crp-drawer-last-prompt" style="font-size:11px;color:#dcdcdc;background:#0d0d0d;padding:8px;border-radius:6px;margin-top:4px;white-space:pre-wrap;word-break:break-word;">${escHtml(state.studioLastPrompt || '(none yet — generate an image first)')}</div>
@@ -2987,7 +3322,7 @@ function init() {
         registerChatHook();
     });
     obs.observe(document.body, { childList: true, subtree: true });
-    console.log('[CharGram / ComfyUI Ref Picker] Loaded v3.5.0.');
+    console.log('[CharGram / ComfyUI Ref Picker] Loaded v3.8.0.');
 }
 
 if (document.readyState === 'loading') {
