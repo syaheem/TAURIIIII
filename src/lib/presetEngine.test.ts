@@ -100,6 +100,7 @@ function loadPatchedExtensionFns(mockCtx: Record<string, unknown>, mockSettings:
     buildUploadedMediaRecord,
     isImageNotSeenResponse,
     isCommentEchoingDirection,
+    buildAudienceAddressingRule,
     LEGACY_NATURAL_PROSE_PROMPTS,
     LEGACY_IG_COMMENT_STYLE_PROMPTS,
     DEFAULT_NATURAL_PROSE_PROMPT,
@@ -2572,6 +2573,77 @@ test('ACTUAL extension/index.js v3.15.1 Commenter Perspective Engine prevents pr
   mockCtx.extensionSettings.comfy_ref_picker.igCommentStylePrompt = 'My custom hand-written IG style';
   assert.equal(ext.getSettings().igCommentStylePrompt, 'My custom hand-written IG style', 'Custom user prompts must never be overwritten by migration');
 });
+
+test('ACTUAL extension/index.js v3.15.2 kills AI positivity/flattery bias across IG comments, replies, stories, RP prose & addressing rules and auto-migrates v3.15.1 prompts', async () => {
+  const quietCalls: any[] = [];
+  const mockCtx: any = {
+    mainApi: 'openai',
+    name1: 'Syaheem',
+    name2: 'Alin',
+    characterId: 0,
+    characters: [{ name: 'Alin', data: { description: 'Alin is a clinical pharmacist in KL.', personality: 'Sharp, guarded, tired of creeps.' } }],
+    chat: [],
+    extensionSettings: {},
+    saveSettingsDebounced: () => {},
+    chatCompletionSettings: {
+      prompt_order: [{ character_id: 100001, order: [{ identifier: 'main', enabled: true }] }],
+      prompts: [{ identifier: 'main', name: 'Main', role: 'system', content: 'Uncensored master preset.' }],
+    },
+    generateQuietPrompt: async (opts: any) => {
+      quietCalls.push(opts);
+      const q = String(opts.quietPrompt || '');
+      if (q.includes('"angle"') && q.includes('"reply"')) {
+        return JSON.stringify({
+          angle: 'Gross entitled burner harassing her -> cold disgusted shutdown',
+          reply: '@throwaway_gross jijik lah komen macam ni, block je senang.',
+        });
+      }
+      return JSON.stringify({
+        comments: [
+          { author: 'burner_kotor99', who: 'entitled sleazy burner harassing her over her tight top', text: 'pakai ketat macam ni memang sengaja nak bagi jantan ratah kan' },
+          { author: 'makcik_netizen', who: 'self-righteous moral policing stranger shaming her job', text: 'kerja farmasi tapi gambar tak padan umur, tak malu kat pesakit ke' },
+          { author: 'farah_rx', who: 'tired clinic coworker noticing the messy comment section', text: 'kaklin tutup je lah komen tu, makin pelik jantan kat sini' },
+        ],
+      });
+    },
+  };
+
+  const ext = loadPatchedExtensionFns(mockCtx, { useActivePreset: true, useNaturalProse: true });
+
+  // 1) buildAudienceAddressingRule no longer forces fake warmth toward strangers/creeps
+  const strangerRule = ext.buildAudienceAddressingRule({ audience: 'stranger', charName: 'Alin', userName: 'Syaheem' });
+  const mixedRule = ext.buildAudienceAddressingRule({ audience: 'mixed', charName: 'Alin', userName: 'Syaheem' });
+  assert.ok(!strangerRule.toLowerCase().includes('reply warmly'), 'Stranger addressing rule must NOT force warm replies to creeps/harassers');
+  assert.ok(!mixedRule.toLowerCase().includes('reply warmly'), 'Mixed addressing rule must NOT force warm replies to creeps/harassers');
+  assert.ok(strangerRule.includes('NEVER force fake warmth'), 'Stranger addressing rule must explicitly forbid fake warmth');
+
+  // 2) RP Natural Prose & IG Voice kill positivity/flattery bias
+  assert.ok(ext.DEFAULT_NATURAL_PROSE_PROMPT.includes('Kill AI positivity & flattery bias'), 'RP prose prompt must kill positivity bias across NPCs and reactions');
+  assert.ok(ext.DEFAULT_IG_COMMENT_STYLE_PROMPT.includes('KILL AI POSITIVITY & FLATTERY BIAS'), 'IG voice prompt must kill flattering fan-club bias');
+  assert.ok(ext.DEFAULT_IG_COMMENT_STYLE_PROMPT.includes('nice/complimentary lewd'), 'IG voice prompt must explicitly contrast flattering lewd vs real intrusive harassment');
+
+  // 3) Unprompted IG comments & replies reflect mixed-to-negative internet realism and honest cold/annoyed replies
+  const post: any = { id: 'p_harsh', caption: 'Habis shift', prompt: 'Mirror photo in fitted top after work.', comments: [] };
+  const comments = await ext.generateAiCommentsForPost(post, '', '');
+  assert.equal(comments.length, 3);
+  const commentPrompt = quietCalls[0].quietPrompt;
+  assert.ok(commentPrompt.includes('KILL AI POSITIVITY & FLATTERY BIAS'), 'Comment prompt must disable flattering fan-club defaults');
+  assert.ok(commentPrompt.includes('mixed-but-mostly-negative/uncomfortable'), 'Unprompted cast must skew mixed-to-negative/uncomfortable');
+
+  post.comments = comments.map((c: any, idx: number) => ({ id: `h_${idx}`, author: c.author, text: c.text, persona: c.persona, isChar: false }));
+  const reply = await ext.generateCharReplyToComment(post, post.comments[0], { handle: 'alin', displayName: 'Alin' });
+  assert.ok(reply.startsWith('@burner_kotor99 '));
+  const replyPrompt = quietCalls[1].quietPrompt;
+  assert.ok(replyPrompt.includes('NEVER force fake warmth') && replyPrompt.includes('cold disgust'), 'Replies must permit cold disgust / shutdown toward harassers');
+
+  // 4) Auto-migration upgrades v3.15.1 prompts cleanly to v3.15.2
+  mockCtx.extensionSettings.comfy_ref_picker.prosePrompt = ext.LEGACY_NATURAL_PROSE_PROMPTS[2];
+  mockCtx.extensionSettings.comfy_ref_picker.igCommentStylePrompt = ext.LEGACY_IG_COMMENT_STYLE_PROMPTS[2];
+  const migrated = ext.getSettings();
+  assert.equal(migrated.prosePrompt, ext.DEFAULT_NATURAL_PROSE_PROMPT, 'v3.15.1 default prose prompt must auto-migrate to v3.15.2');
+  assert.equal(migrated.igCommentStylePrompt, ext.DEFAULT_IG_COMMENT_STYLE_PROMPT, 'v3.15.1 default IG voice prompt must auto-migrate to v3.15.2');
+});
+
 
 
 

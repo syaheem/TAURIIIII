@@ -2,6 +2,12 @@
 
 Turn your character's smartphone into a living **Instagram (`CharGram`) + WhatsApp (`CharWA`) + Plot Director** suite powered by **Gemma 4** (or any active TauriTavern LLM) + **ComfyUI Qwen-Image-2.1**, with a persistent reference photo library and Lasso/Crop/Resize editor.
 
+## What's New in v3.15.2
+- **Killed AI Positivity & Flattery Bias across Comments, Replies, Stories, WhatsApp & Main RP:**
+  - **Removed hidden `"ALWAYS reply warmly"` override:** Fixed `buildAudienceAddressingRule`, which was silently forcing warm/polite replies even toward creepy or rude strangers. She can now respond with genuine disgust, cold dismissal, annoyance, defensiveness, or dry exhaustion depending on who commented.
+  - **Realistic, mixed-to-negative public comment sections (not a flattering fan club):** Upgraded `DEFAULT_IG_COMMENT_STYLE_PROMPT` and unprompted comment/story casts so lewdness from strangers reads like real, intrusive, uncomfortable internet harassment (entitled, degrading, or hypocritical) rather than flattering compliments—mixed with moral policing, petty/envious snark, and grounded IRL voices.
+  - **Unvarnished RP & WhatsApp Social Realism + Auto-Migration:** Updated `DEFAULT_NATURAL_PROSE_PROMPT` (live RP chat) and WhatsApp voice rules to kill artificial positivity/sycophancy across NPCs and bystanders, with automatic migration from v3.15.1 defaults while preserving custom prompts.
+
 ## What's New in v3.15.1
 - **Commenter Perspective Engine ("Who Am I? Why Am I Commenting? How Would I Actually Type?"):**
   - **Private perspective-first reasoning (`who` → `text`):** Every AI Instagram comment, user-post reaction, and story reply now grounds the commenter's exact identity, anonymity level, and hidden motive privately inside `"who"` *before* writing `"text"` (e.g., an unfiltered shameless pervert / thirsty burner lurker vs. a cocky flirt vs. a petty/nosy acquaintance vs. a blunt IRL coworker/friend)—making unprompted comment threads genuinely vivid, varied, and rewarding.

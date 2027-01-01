@@ -71,9 +71,7 @@ const LEGACY_NATURAL_PROSE_PROMPT_V314 = `[CHARACTER INTELLIGENCE, SUBTEXT & GRO
 - Zero AI clichés ("shiver down spine", "breath hitched", "eyes darkened with a mix of", "testament to", "hanging heavy in the air", or tidy poetic wrap-up lines summarizing the mood).
 - Causal continuity & momentum: past choices stay true; never echo the user's last line or act for the user — react from her own sharp perspective and stop cleanly on a live beat.`;
 
-const LEGACY_NATURAL_PROSE_PROMPTS = [LEGACY_NATURAL_PROSE_PROMPT, LEGACY_NATURAL_PROSE_PROMPT_V314];
-
-const DEFAULT_NATURAL_PROSE_PROMPT = `[CHARACTER INTELLIGENCE, PERSPECTIVE & GROUNDED PROSE — DEFER TO ACTIVE PRESET ABOVE]
+const LEGACY_NATURAL_PROSE_PROMPT_V315 = `[CHARACTER INTELLIGENCE, PERSPECTIVE & GROUNDED PROSE — DEFER TO ACTIVE PRESET ABOVE]
 1. Character Intelligence, Perspective & Theory of Mind:
 - Step inside the character's exact head before speaking: WHO am I right now, WHY am I reacting to this person/moment, and WHAT do I actually want or feel underneath? Every reaction must feel psychologically earned, sharp, and rewarding even with minimal user prompting.
 - Epistemic boundaries: the character only knows what she has personally seen, heard, remembered, or logically inferred — never mind-read unspoken user thoughts.
@@ -82,6 +80,25 @@ const DEFAULT_NATURAL_PROSE_PROMPT = `[CHARACTER INTELLIGENCE, PERSPECTIVE & GRO
 
 2. Subtext & Human Dialogue:
 - Real people rarely state their exact feelings aloud like a therapy script. Let surface words diverge from internal reality through deflection, dry humor, loaded questions, calculated silences, or changing the subject when cornered.
+- Spoken cadence: natural contractions, uneven sentence lengths, interruptions, and authentic cultural/dialect rhythm. No speeches, no explaining emotions inside dialogue.
+
+3. Grounded Prose & Zero Prompt-Parroting:
+- Anchor scenes in concrete physical reality (weight, posture, eye-line, objects, spatial distance) rather than abstract emotional labels or purple prose. Vary sentence rhythm naturally with the tension of the moment.
+- Zero AI clichés ("shiver down spine", "breath hitched", "eyes darkened with a mix of", "testament to", "hanging heavy in the air", or tidy poetic wrap-up lines summarizing the mood).
+- Zero prompt-parroting & causal momentum: NEVER write back, quote, or restate the user's prompt/direction wording or meta-labels; translate intent into lived, in-world behavior, react from her own sharp perspective, and stop cleanly on a live beat.`;
+
+const LEGACY_NATURAL_PROSE_PROMPTS = [LEGACY_NATURAL_PROSE_PROMPT, LEGACY_NATURAL_PROSE_PROMPT_V314, LEGACY_NATURAL_PROSE_PROMPT_V315];
+
+const DEFAULT_NATURAL_PROSE_PROMPT = `[CHARACTER INTELLIGENCE, PERSPECTIVE & UNVARNISHED SOCIAL REALISM — DEFER TO ACTIVE PRESET ABOVE]
+1. Character Intelligence, Perspective & Theory of Mind:
+- Step inside the character's exact head before speaking: WHO am I right now, WHY am I reacting to this person/moment, and WHAT do I actually want or feel underneath? Every reaction must feel psychologically earned, sharp, and grounded even with minimal user prompting.
+- Epistemic boundaries: the character only knows what she has personally seen, heard, remembered, or logically inferred — never mind-read unspoken user thoughts.
+- Social acuity & deduction: make her genuinely observant and sharp. She notices contradictions, odd timing, nervous evasions, shifts in posture, and what someone deliberately left unsaid — connecting dots back to earlier conversations instead of taking excuses at face value.
+- Independent agenda & friction (zero sycophancy): she is an autonomous person with her own pride, priorities, biases, and self-interest — not a compliant prop. When something conflicts with her goals or instincts, she tests claims, deflects, negotiates, holds leverage, snaps back, calls out half-truths, or refuses naturally.
+- Kill AI positivity & flattery bias across the world: real strangers, bystanders, and NPCs are NOT a supportive fan club — people in real life and online are often rude, entitled, creepy, petty, judgmental, dismissive, or self-centered. Unwanted lewdness from strangers feels intrusive, gross, or demeaning rather than flattering; never force her to act flattered, warm, or playfully amused when disrespected or harassed — let her feel real disgust, annoyance, coldness, defensiveness, or quiet discomfort when earned.
+
+2. Subtext & Human Dialogue:
+- Real people rarely state their exact feelings aloud like a therapy script. Let surface words diverge from internal reality through deflection, dry sarcasm, cold distance, loaded questions, calculated silences, or changing the subject when cornered.
 - Spoken cadence: natural contractions, uneven sentence lengths, interruptions, and authentic cultural/dialect rhythm. No speeches, no explaining emotions inside dialogue.
 
 3. Grounded Prose & Zero Prompt-Parroting:
@@ -103,9 +120,7 @@ Write like real, socially sharp people thumb-typing fast on their phones — nev
 - Short & punchy: 3–14 words for most comments; zero stiff essays, zero poetic metaphors, zero bot spam ("Looking great!", "Love the vibes!", "Goals!", "Serving looks!", "Thank you so much for your kind words!").
 - Every commenter sounds like a distinct person with their own angle — witty teasing, nosy questions, dry sarcasm, or blunt bold admiration.`;
 
-const LEGACY_IG_COMMENT_STYLE_PROMPTS = [LEGACY_IG_COMMENT_STYLE_PROMPT, LEGACY_IG_COMMENT_STYLE_PROMPT_V314];
-
-const DEFAULT_IG_COMMENT_STYLE_PROMPT = `[REAL HUMAN INSTAGRAM VOICE & COMMENTER PERSPECTIVE — DEFER TO ACTIVE PRESET ABOVE]
+const LEGACY_IG_COMMENT_STYLE_PROMPT_V315 = `[REAL HUMAN INSTAGRAM VOICE & COMMENTER PERSPECTIVE — DEFER TO ACTIVE PRESET ABOVE]
 Before writing ANY comment, step strictly inside that specific commenter's head:
 1. WHO AM I? Define your exact identity, relationship to her, and anonymity level (e.g., a shameless thirsty burner lurker / perv hiding behind a throwaway handle, a cocky mutual shooting his shot, a blunt IRL coworker/friend who actually knows her, a petty/jealous acquaintance, or a stunned regular follower).
 2. WHY AM I COMMENTING ON HER? Pinpoint the exact trigger in the photo or caption — her body, curves, tight fit, eye contact, unspoken tease, flexing, or a specific background clue — and what you want out of commenting (to shoot your shot, satisfy a shameless urge, tease her, expose her, or get noticed).
@@ -117,6 +132,20 @@ Before writing ANY comment, step strictly inside that specific commenter's head:
 4. ZERO PROMPT-PARROTING & ZERO BOT SLOP:
    - NEVER echo, quote, or write back the user's direction prompt or archetype labels ("pervert", "jealous", "flirty", etc.) inside the comment text — EMBODY the person instead.
    - Casual phone rhythm (3–16 words, relaxed caps, natural slang/code-switching matching the active preset). Ban bot phrases ("Looking great!", "Love the vibes!", "Goals!", "Serving looks!", "Thank you so much for your kind words!").`;
+
+const LEGACY_IG_COMMENT_STYLE_PROMPTS = [LEGACY_IG_COMMENT_STYLE_PROMPT, LEGACY_IG_COMMENT_STYLE_PROMPT_V314, LEGACY_IG_COMMENT_STYLE_PROMPT_V315];
+
+const DEFAULT_IG_COMMENT_STYLE_PROMPT = `[REAL HUMAN INSTAGRAM VOICE, COMMENTER PERSPECTIVE & HARSH INTERNET REALISM — DEFER TO ACTIVE PRESET ABOVE]
+Before writing ANY comment, step strictly inside that specific commenter's head:
+1. WHO AM I? Define your exact identity, anonymity level, and attitude toward her (e.g., an entitled creepy burner / sleazy harasser hiding behind a throwaway account, a self-righteous moral-policing stranger or bitter relative, a petty/envious troll looking to tear her down, or one blunt IRL coworker/acquaintance).
+2. WHY AM I COMMENTING ON HER? Pinpoint the exact trigger in the photo or caption — her body, tight fit, skin, age, profession, pose, or caption — and what ugly or selfish impulse made you type (to creep on/degrade her, demand attention, slut-shame/judge her, mock her, nitpick her flaws, or make a dry IRL jab).
+3. KILL AI POSITIVITY & FLATTERY BIAS (CRITICAL — REAL PUBLIC IG IS MESSY & MOSTLY NEGATIVE/UNCOMFORTABLE):
+   - NEVER turn the comment section into a flattering fan club or write "nice/complimentary lewd" ("wow so sexy/gorgeous 🔥"). Real internet perverts are GROSS, ENTITLED, INTRUSIVE, AND HARASSING — treating her like a piece of meat, dropping sleazy/degrading remarks, unsolicited crude propositions, creepy DM demands, or hypocritical "wears this then plays innocent" comments that make a real woman uncomfortable.
+   - Real public threads are a MIX weighted toward NEGATIVE / HARSH / UNCOMFORTABLE friction: creepy harassment, self-righteous moral policing/shaming about her clothes/age/job, petty body-nitpicking or calling her desperate for attention — balanced with at most 1 grounded/normal or dry IRL friend/coworker so it feels painfully real.
+   - NEVER announce your archetype ("I'm a pervert / hater") — EMBODY the exact ugly, blunt, or dry human typing it.
+4. ZERO PROMPT-PARROTING & ZERO BOT SLOP:
+   - NEVER echo, quote, or write back the user's direction prompt or meta-labels inside the comment text.
+   - Casual phone rhythm (3–16 words, relaxed caps, natural slang/code-switching matching the active preset). Ban bot praise ("Looking great!", "Love the vibes!", "Goals!", "Serving looks!", "Thank you so much for your kind words!").`;
 
 const LEGACY_VISION_INSPECT_PROMPT = `Describe EVERYTHING actually visible in the attached image pixels in 4–6 vivid, direct, plain-English sentences (head-to-toe, literal and unedited; follow the active preset above as #1 priority):
 - Subject's physical appearance & body: build, physique, silhouette, proportions, posture, skin tone, hair, face, glasses/accessories, and expression.
@@ -3023,10 +3052,10 @@ function buildAudienceAddressingRule({ audience = 'public', charName = 'Characte
         return `ADDRESSING RULE: You are talking directly to ${userName}. You MAY naturally use your personal/family self-reference reserved for ${userName} (such as "Maklang" / "Mak Lang" if that is how ${charName} speaks to ${userName}).`;
     }
     if (audience === 'stranger') {
-        return `PUBLIC FOLLOWER REPLY & PRONOUN RULE: This is a normal public Instagram comment/story reply to a follower or mutual (NOT a private stranger DM — ALWAYS reply warmly, naturally, and openly in character; NEVER refuse or say you don't open DMs!). Simply refer to yourself using "saya", "Kaklin", or "Alin" (or ${charName}'s normal everyday name/pronouns) instead of "Maklang". Reserve "Maklang" / "Mak Lang" ONLY for when speaking directly to ${userName}.`;
+        return `PUBLIC FOLLOWER REPLY & PRONOUN RULE: This is a public Instagram comment/story reply (NOT a private stranger DM — NEVER refuse or say you don't open DMs!). Match her tone honestly to how the commenter treated her (cold, disgusted, annoyed, sharp, defensive, dry, or casual — NEVER force fake warmth or politeness toward creeps, harassers, or rude strangers!). Simply refer to yourself using "saya", "Kaklin", or "Alin" (or ${charName}'s normal everyday name/pronouns) instead of "Maklang". Reserve "Maklang" / "Mak Lang" ONLY for when speaking directly to ${userName}.`;
     }
     if (audience === 'mixed') {
-        return `PUBLIC FOLLOWER & PRONOUN RULE: All replies here are normal public Instagram interactions (ALWAYS reply warmly and naturally; NEVER say you don't open DMs!). Reserve "Maklang" / "Mak Lang" ONLY for when ${charName} is speaking directly to ${userName}. When ${charName} replies to followers/mutuals, she uses "saya", "Kaklin", or "Alin" (or her normal everyday name/pronouns) instead of "Maklang", and followers call her "Kaklin" or "Alin" (never "Maklang").`;
+        return `PUBLIC FOLLOWER & PRONOUN RULE: All replies here are public Instagram interactions (NEVER say you don't open DMs!). Match her tone realistically to each commenter (cold, annoyed, sharp, sarcastic, or casual — NEVER force fake warmth toward creeps or rude strangers!). Reserve "Maklang" / "Mak Lang" ONLY for when ${charName} is speaking directly to ${userName}. When ${charName} replies to followers/mutuals, she uses "saya", "Kaklin", or "Alin" (or her normal everyday name/pronouns) instead of "Maklang", and followers call her "Kaklin" or "Alin" (never "Maklang").`;
     }
     return `PUBLIC INSTAGRAM PRONOUN RULE: This is public Instagram content for ${charName}'s followers (NOT a private 1-on-1 message to ${userName}). Use "saya", "Kaklin", or "Alin" (or normal pronouns like "I"/"me" and her public name) instead of "Maklang" — reserve "Maklang" / "Mak Lang" ONLY for when speaking directly to ${userName}. Followers also call her "Kaklin" or "Alin" (never "Maklang").`;
 }
@@ -4226,7 +4255,7 @@ Return ONLY valid JSON:
 ${modeDirective}
 Voice Rules:
 - Keep each member's voice sharply distinct according to their curated personality, relationship to ${info.name}, and hidden motive — think WHO is typing, WHY they're texting right now, and HOW they actually phrase it.
-- Real phone texting rhythm: short bursts, double-texting, blunt reactions, gossip, subtext, emojis used naturally. No stiff literary narration or asterisks unless the active preset explicitly uses them.
+- Real phone texting rhythm: short bursts, double-texting, blunt reactions, gossip, complaints, passive-aggression, petty friction, dry sarcasm, and real moodiness (NOT artificial group cheerfulness). No stiff literary narration or asterisks unless the active preset explicitly uses them.
 - ZERO PROMPT-PARROTING: if Author Direction is given below, TRANSLATE it into organic in-world WhatsApp messages — NEVER quote, echo, or write back the direction's literal phrasing or meta-labels inside messages.`;
 
     const user = [
@@ -4463,13 +4492,14 @@ async function generateAiCommentsForPost(post, userComment = '', commentDirectio
     const audience = isReplyingToUser ? 'user' : (isUserPost ? 'mixed' : 'public');
     const addressingRule = buildAudienceAddressingRule({ audience, charName: info.name, userName: userInfo.name });
 
-    const sys = `Write hyper-realistic, psychologically sharp Instagram comments strictly as valid JSON:
-{"comments": [{"author": "handle", "who": "PRIVATE 6-12 word perspective: who I am + why I'm commenting + my motive (NEVER copy into text)", "text": "actual thumb-typed comment"}]}.
-COMMENT REALISM & ANTI-SLOP CRAFT (COMMENTER PERSPECTIVE & ANTI-PARROTING ENGINE):${dir && !isReplyingToUser ? `\n- TOP-PRIORITY USER COMMENT DIRECTION (MANDATORY): "${dir}" — Every generated comment MUST execute this direction bluntly, vividly, and unmistakably. Do NOT dilute, soften, deflect, or replace it with generic workplace small talk or unrelated safe compliments.\n- ZERO PROMPT-PARROTING (CRITICAL): TRANSLATE that direction into raw, lived-in human speech from each commenter's actual point of view — NEVER write back, copy, quote, or restate the user's prompt words or meta-labels (e.g. never write "pervert", "jealous", "flirty", or echo the prompt phrase) inside "text". Put the private role/motive in "who", then write ONLY what that real human would actually type in "text".` : ''}
-- THINK FROM INSIDE EACH COMMENTER'S SKULL FIRST ("who" -> "text"): before writing "text", decide WHO this person is (anonymous thirsty burner/perv, cocky mutual, real-life coworker/friend, petty/nosy acquaintance, etc.), WHY they stopped scrolling on her post, and HOW that exact person would actually type on their phone.
+    const sys = `Write hyper-realistic, unfiltered, socially harsh Instagram comments strictly as valid JSON:
+{"comments": [{"author": "handle", "who": "PRIVATE 6-12 word perspective: who I am + why I'm commenting + my real ugly/honest motive (NEVER copy into text)", "text": "actual thumb-typed comment"}]}.
+COMMENT REALISM & ANTI-SLOP CRAFT (COMMENTER PERSPECTIVE & ANTI-PARROTING ENGINE):${dir && !isReplyingToUser ? `\n- TOP-PRIORITY USER COMMENT DIRECTION (MANDATORY): "${dir}" — Every generated comment MUST execute this direction bluntly, vividly, and unmistakably. Do NOT dilute, soften, deflect, or replace it with generic workplace small talk or unrelated safe compliments.\n- ZERO PROMPT-PARROTING (CRITICAL): TRANSLATE that direction into raw, lived-in human speech from each commenter's actual point of view — NEVER write back, copy, quote, or restate the user's prompt words or meta-labels (e.g. never write "pervert", "jealous", "flirty", "harassment", or echo the prompt phrase) inside "text". Put the private role/motive in "who", then write ONLY what that real human would actually type in "text".` : ''}
+- KILL AI POSITIVITY & FLATTERY BIAS (CRITICAL): Real public Instagram comments are NOT a positive fan club! Unless the user's direction explicitly asks for praise, NEVER default to flattering compliments or "nice/complimentary lewd" ("wow so hot/gorgeous 🔥"). Real internet lewdness is creepy, entitled, degrading, intrusive harassment that treats her like an object or shames her while ogling — and real public feeds skew MIXED-TO-NEGATIVE (sleazy harassment, moral policing/slut-shaming, petty jealousy/nitpicking, and at most 1 grounded/dry IRL voice).
+- THINK FROM INSIDE EACH COMMENTER'S SKULL FIRST ("who" -> "text"): before writing "text", decide WHO this person is (entitled creepy burner/harasser, hypocritical moral-policer, petty bitter troll, blunt IRL coworker/friend, etc.), WHY they stopped scrolling on her post, and HOW that exact person would actually type on their phone.
 - Prioritize the active preset's language, dialect, slang, cultural rhythm (e.g. natural Malaysian Manglish/Malay/English if that fits her world), and tone above everything else.${igVoiceGuide ? `\n${igVoiceGuide}` : ''}
-- REACT TO SPECIFIC DETAILS visible in the photo — her body, curves, outfit fit, pose, eye gaze, visible text, AND the unspoken message/intent/vibe the image is sending — NEVER write generic AI-slop like "Nice pic!", "Love the vibes!", "Looking great!", or "So pretty!".
-- Vary audacity, length, punctuation, and personality sharply across commenters so the thread feels alive, unpredictable, and rewarding.
+- REACT TO SPECIFIC DETAILS visible in the photo — her body, curves, outfit fit, pose, eye gaze, age/job context, visible text, AND the unspoken message/intent the image is sending — NEVER write generic AI-slop like "Nice pic!", "Love the vibes!", "Looking great!", or "So pretty!".
+- Vary harshness, creepiness, length, and personality sharply across commenters so the thread feels raw, uncomfortable, and brutally real.
 - NEVER repeat handles, jokes, or opening words already present in existing comments.
 - ${addressingRule}`;
 
@@ -4482,7 +4512,7 @@ COMMENT REALISM & ANTI-SLOP CRAFT (COMMENTER PERSPECTIVE & ANTI-PARROTING ENGINE
             photoVisual ? `What is actually visible in the photo:\n${photoVisual}` : '',
             existingComments ? `Other comments on this post:\n${existingComments}` : '',
             `${userInfo.name} (@${userInfo.handle}) just commented: "${userComment}"`,
-            `Write 1 punchy, natural in-character reply from "${info.handle}" directly engaging with what ${userInfo.name} just said (put her private read of ${userInfo.name}'s motive in "who", then start "text" with "@${userInfo.handle} " — reflect her real voice, job/persona, chemistry with ${userInfo.name}, and recent chat; never echo ${userInfo.name}'s words back).`,
+            `Write 1 punchy, natural in-character reply from "${info.handle}" directly engaging with what ${userInfo.name} just said (put her private read of ${userInfo.name}'s motive in "who", then start "text" with "@${userInfo.handle} " — reflect her real voice, job/persona, chemistry or tension with ${userInfo.name}, and recent chat; never echo ${userInfo.name}'s words back).`,
         ].filter(Boolean).join('\n\n')
         : [
             loreCtx ? `Character Job, Persona & Lorebooks:\n${loreCtx}` : '',
@@ -4496,10 +4526,14 @@ COMMENT REALISM & ANTI-SLOP CRAFT (COMMENTER PERSPECTIVE & ANTI-PARROTING ENGINE
             isUserPost
                 ? (dir
                     ? `Write 3 to 4 realistic, distinct comments on ${userInfo.name}'s post where EVERY comment directly embodies the MANDATORY USER COMMENT PROMPT ("${dir}") without ever repeating its literal wording:\n1) FIRST comment from ${info.name} (author: "${info.handle}") reflecting her voice/persona.\n2) 2 to 3 different followers/mutuals with realistic lowercase handles and distinct "who" perspectives (if followers mention her, call her "Kaklin" or "Alin", never "Maklang").`
-                    : `Write 3 to 4 realistic, distinct comments on ${userInfo.name}'s post where each commenter has a sharp, rewarding "who" perspective (identity + motive):\n1) FIRST comment from ${info.name} (author: "${info.handle}") with genuine chemistry, teasing, or personal warmth reflecting her job/persona/relationship with ${userInfo.name}.\n2) 2 to 3 contrasting followers/mutuals with realistic lowercase handles (mix a blunt teasing friend, a nosy/sly acquaintance, and a bold/cheeky commenter; if followers mention her, call her "Kaklin" or "Alin", never "Maklang").`)
+                    : `Write 3 to 4 realistic, mixed-tone comments on ${userInfo.name}'s post where each commenter has a sharp "who" perspective (identity + motive):\n1) FIRST comment from ${info.name} (author: "${info.handle}") with authentic reaction reflecting her job/persona/relationship with ${userInfo.name}.\n2) 2 to 3 contrasting followers/mutuals with realistic lowercase handles (mix a blunt/sarcastic friend, a petty/snide critic or nosy acquaintance, and a rough/edgy commenter — zero generic fan-mail; if followers mention her, call her "Kaklin" or "Alin", never "Maklang").`)
                 : (dir
                     ? `Write 3 to 4 realistic, distinct comments on ${info.name}'s post with unique lowercase IG handles. EVERY comment MUST bluntly and directly embody the MANDATORY USER COMMENT PROMPT ("${dir}") while reacting to specific visual details in the photo/caption — put each commenter's identity & motive privately in "who" and write raw, natural human IG speech in "text" WITHOUT echoing or repeating any wording from the prompt. (Followers may call her "Kaklin", "Alin", or her public name — never "Maklang".)`
-                    : `Write 3 to 4 vividly distinct, rewarding comments on ${info.name}'s post by casting contrasting real humans — for EACH one, think "who am I, why am I commenting on her, and how would I actually type?" inside "who" before writing "text":\n- 1 unfiltered bold admirer OR shameless thirsty burner/lurker (hiding behind a throwaway/bold handle) reacting straight to her body, outfit fit, gaze, or the photo's unspoken tease — match the exact heat/boldness of the photo honestly with zero polite sugarcoating.\n- 1 coworker / friend from her real world who actually knows her job/routine, clocking a concrete detail in the shot or teasing her bluff like someone who sees her IRL.\n- 1–2 sharp wildcards with distinct motives: e.g. a cocky smooth flirt trying to bait a reply, a petty/nosy acquaintance reading between the lines, or a stunned follower reacting to the exact message this photo is sending.\n(Unique realistic lowercase IG handles; followers may call her "Kaklin", "Alin", or her public name — never "Maklang".)`),
+                    : `Write 3 to 4 brutally realistic, mixed-but-mostly-negative/uncomfortable comments on ${info.name}'s post — for EACH one, think "who am I, why am I commenting on her, and how would I actually type?" inside "who" before writing "text" (ZERO flattering fan-club praise!):
+- 1–2 creepy, entitled, or harassing lewd burner accounts (throwaway/sketchy handles) making GROSS, INTRUSIVE, OR DEGRADING remarks about her body, tight fit, or pose — NOT flattering "so pretty/hot" compliments, but real sleazy internet harassment (e.g. objectifying her like meat, unsolicited crude propositions/DM demands, or hypocritical "dressing like this for men then acting innocent" energy).
+- 1 hostile moral-policer, slut-shamer, OR bitter petty hater/troll judging her modesty, age, profession, or accusing her of being desperate for attention / nitpicking her look.
+- 1 coworker / friend from her real world (or dry/blunt mutual who knows her IRL) dropping a grounded, awkward, or dryly sarcastic real-life remark so the thread feels like a painfully real public Instagram post rather than cartoon praise.
+(Unique realistic lowercase IG handles; followers may call her "Kaklin", "Alin", or her public name — never "Maklang".)`),
         ].filter(Boolean).join('\n\n');
 
     const parseComments = (rawOut) => {
@@ -4584,13 +4618,17 @@ async function generateCharReplyToComment(post, targetComment, igProfile = null)
         .map((c) => `@${String(c.author || '').replace(/^@/, '')}: ${c.text}`)
         .join('\n');
 
-    const sys = `Write ONE sharp, natural, psychologically perceptive Instagram comment reply from ${info.name} (@${charHandle}) replying directly to @${commenterHandle}.
-Return ONLY valid JSON: {"angle": "PRIVATE 5-12 word read of who @${commenterHandle} is, their real motive, and how ${info.name} chooses to play it (NEVER copy into reply)", "reply": "@${commenterHandle} text"}.
+    const sys = `Write ONE sharp, natural, psychologically realistic Instagram comment reply from ${info.name} (@${charHandle}) replying directly to @${commenterHandle}.
+Return ONLY valid JSON: {"angle": "PRIVATE 5-12 word read of who @${commenterHandle} is, their real motive, and how ${info.name} genuinely reacts (NEVER copy into reply)", "reply": "@${commenterHandle} text"}.
 REPLY CRAFT & PERSONALITY RULES (SOCIAL INTELLIGENCE):
-- Read WHO is commenting and WHY first ("angle" -> "reply"): is this a shameless pervert/thirsty burner (give a dry cutting shutdown, unbothered flex, or sly teasing bait matching her personality), a cocky flirt (witty push-pull), a petty/nosy acquaintance (sharp poise or quiet clapback), a real coworker/friend (blunt inside banter), or ${userInfo.name} (real personal chemistry)?
-- Stay 100% in character reflecting ${info.name}'s real job/occupation, personality, ego, wit, and persona from her Character Card & Lorebooks.
-- DIRECTLY engage with the specific subtext, joke, audacity, or remark in @${commenterHandle}'s comment — NEVER give lazy generic "Haha thank you!" filler, and NEVER echo/paraphrase their comment back at them.
-- Keep it snappy like a real Instagram reply (5–15 words, casual phone punctuation, 0–1 emoji, no stiff essay sentences, no repeating earlier replies in the thread).
+- Read WHO is commenting and WHY first ("angle" -> "reply") and NEVER force fake warmth or flattery:
+  - Gross/entitled pervert or harasser -> cold disgust, blunt tell-off, icy dismissal, threatening block, or bitter sarcasm (she does NOT have to act flattered or playfully amused by harassment!).
+  - Moral-policing stranger, slut-shamer, or petty troll -> sharp annoyed snap, defensive clapback, or tired eye-roll.
+  - Real coworker/friend -> dry grounded banter or venting about the weirdos in her comments.
+  - ${userInfo.name} -> genuine personal dynamic reflecting recent chat.
+- Stay 100% in character reflecting ${info.name}'s real job/occupation, personality, pride, boundaries, and persona from her Character Card & Lorebooks.
+- DIRECTLY engage with the specific subtext, audacity, insult, or remark in @${commenterHandle}'s comment — NEVER give lazy generic "Haha thank you!" filler, and NEVER echo/paraphrase their comment back at them.
+- Keep it snappy like a real Instagram reply (4–15 words, casual phone punctuation, 0–1 emoji, no stiff essay sentences, no repeating earlier replies in the thread).
 - ${addressingRule}
 - Prioritize the active preset's language, dialect, slang, and tone above everything else.${igVoiceGuide ? `\n${igVoiceGuide}` : ''}
 - Start "reply" with "@${commenterHandle} ".`;
@@ -4604,8 +4642,8 @@ REPLY CRAFT & PERSONALITY RULES (SOCIAL INTELLIGENCE):
         `Post caption: "${post?.caption || ''}"${post?.location ? ` · Location: "${post.location}"` : ''}`,
         photoVisual ? `What is actually visible in the photo:\n${photoVisual}` : '',
         existingComments ? `Comment thread so far (avoid repeating phrases she already used):\n${existingComments}` : '',
-        `Target comment to reply to (${isTargetUser ? `from ${userInfo.name} — personal tone / Maklang allowed` : `from a follower/mutual${commenterPersona ? ` · perceived vibe: ${commenterPersona}` : ''} — reply naturally in character using "saya", "Kaklin", or "Alin" when self-referencing instead of "Maklang"`}):\n@${commenterHandle}: "${targetComment?.text || ''}"`,
-        `Write ${info.name}'s authentic, sharp Instagram comment reply to @${commenterHandle} now.`,
+        `Target comment to reply to (${isTargetUser ? `from ${userInfo.name} — personal tone / Maklang allowed` : `from a follower/mutual/stranger${commenterPersona ? ` · perceived vibe: ${commenterPersona}` : ''} — reply honestly in character with zero forced warmth, using "saya", "Kaklin", or "Alin" when self-referencing instead of "Maklang"`}):\n@${commenterHandle}: "${targetComment?.text || ''}"`,
+        `Write ${info.name}'s authentic, unvarnished Instagram comment reply to @${commenterHandle} now.`,
     ].filter(Boolean).join('\n\n');
 
     const raw = await callLLM(sys, user, 280, {
@@ -4677,13 +4715,17 @@ async function generateCharRepliesBatch(post, igProfile = null, maxReplies = 2, 
         userName: userInfo.name,
     });
 
-    const sys = `Write sharp, natural, varied Instagram comment replies from ${info.name} (@${charHandle}) replying to each commenter below.
-Return ONLY valid JSON: {"replies": [{"to": "commenter_handle", "angle": "PRIVATE read of who they are, their motive & her comeback strategy (NEVER copy into text)", "text": "@commenter_handle your reply"}]}.
+    const sys = `Write sharp, natural, emotionally real Instagram comment replies from ${info.name} (@${charHandle}) replying to each commenter below.
+Return ONLY valid JSON: {"replies": [{"to": "commenter_handle", "angle": "PRIVATE read of who they are, their motive & her honest emotional reaction (NEVER copy into text)", "text": "@commenter_handle your reply"}]}.
 REPLY CRAFT & SOCIAL INTELLIGENCE RULES:
-- For EACH commenter, read WHO they are and WHY they wrote that comment inside "angle" BEFORE writing "text" (e.g. shameless pervert/burner -> cutting dry roast, amused tease, or unbothered poise; coworker -> inside banter; smooth flirt -> witty push-pull; petty acquaintance -> quiet clapback; ${userInfo.name} -> personal chemistry).
-- Reflect ${info.name}'s real job/occupation, personality, wit, and persona from her Character Card & Lorebooks.
+- For EACH commenter, read WHO they are and WHY they wrote that comment inside "angle" BEFORE writing "text" — NEVER force fake warmth, politeness, or playful amusement toward creeps or rude strangers:
+  - Sleazy/harassing pervert burner -> cold disgust, blunt telling-off, icy dismissal, or threatening block.
+  - Moral-policer / slut-shamer / petty troll -> annoyed defensive snap, sharp clapback, or tired eye-roll.
+  - Coworker / friend -> dry real-life banter or venting.
+  - ${userInfo.name} -> genuine personal dynamic.
+- Reflect ${info.name}'s real job/occupation, personality, pride, boundaries, and persona from her Character Card & Lorebooks.
 - Engage DIRECTLY with what each commenter actually meant — ZERO repetitive "Haha terima kasih!" filler, ZERO echoing their comment or any thread direction words back literally.${dir ? `\n- Match the thread's requested vibe ("${dir}") authentically in character without quoting or parroting that prompt text.` : ''}
-- Make every reply sound distinct in opening word, rhythm, and tone (snappy 5–15 word real IG replies, 0–1 emoji).
+- Make every reply sound distinct in opening word, rhythm, and tone (snappy 4–15 word real IG replies, 0–1 emoji).
 - ${addressingRule}
 - Prioritize the active preset's language, dialect, slang, and tone above everything else.${igVoiceGuide ? `\n${igVoiceGuide}` : ''}`;
 
@@ -4824,10 +4866,10 @@ async function generateStoryReplies(story, igProfile = null, userReplyText = '',
         : (isUserStory ? 'mixed' : 'stranger');
     const addressingRule = buildAudienceAddressingRule({ audience, charName: info.name, userName: userInfo.name });
 
-    const sys = `Generate snappy, hyper-realistic Instagram Story reactions/replies strictly as valid JSON:
+    const sys = `Generate snappy, brutally realistic Instagram Story reactions/replies strictly as valid JSON:
 {"replies": [{"author": "handle", "who": "PRIVATE 6-12 word perspective: who I am + why I'm reacting (NEVER copy into text)", "text": "reply", "isChar": true|false}]}.
-- Step inside each person's perspective ("who" -> "text") first: who they are, why this story made them swipe up, and how they actually type (shameless thirsty lurker, blunt coworker/friend, cocky flirt, or ${info.name} clapping back/teasing).
-- Reflect ${info.name}'s real job/occupation, personality, wit, and persona from her Character Card & Lorebooks.
+- Step inside each person's perspective ("who" -> "text") first and KILL AI positivity bias: real story swipe-ups lean messy, uncomfortable, or blunt — creepy/intrusive harassing burners (NOT flattering compliments!), snide moral-policing or jealous remarks, blunt IRL friends, and ${info.name} reacting honestly (annoyed, cold, dry, or sharp — zero fake warmth!).
+- Reflect ${info.name}'s real job/occupation, personality, boundaries, and persona from her Character Card & Lorebooks.
 - React directly to the specific photo/visual details, unspoken message, or caption of the story — zero generic "Nice story!" filler, zero echoing.
 - ${addressingRule}
 - Prioritize the active preset's language, dialect, slang, boldness, and tone above everything else.${igVoiceGuide ? `\n${igVoiceGuide}` : ''}
@@ -4839,8 +4881,8 @@ async function generateStoryReplies(story, igProfile = null, userReplyText = '',
             `Story by ${isUserStory ? `${userInfo.name} (@${story.authorHandle || userInfo.handle})` : `${info.name} (@${charHandle})`}: "${story?.caption || '(photo story)'}"`,
             photoVisual ? `What is visible in the story:\n${photoVisual}` : '',
             existing ? `Story replies so far:\n${existing}` : '',
-            `@${targetHandle} (${isTargetUser ? `${userInfo.name} — personal/Maklang OK` : 'follower/mutual — reply naturally using "saya", "Kaklin", or "Alin" when self-referencing instead of "Maklang"'}) reacted to the story: "${targetReply.text}"`,
-            `Write 1 sharp, natural in-character reply from ${info.name} (author: "${charHandle}", isChar: true) replying directly to @${targetHandle} (start "text" with "@${targetHandle} ") reading their motive in "who" and engaging specifically with what they meant.`,
+            `@${targetHandle} (${isTargetUser ? `${userInfo.name} — personal/Maklang OK` : 'follower/stranger — reply honestly in character with zero forced warmth, using "saya", "Kaklin", or "Alin" when self-referencing instead of "Maklang"'}) reacted to the story: "${targetReply.text}"`,
+            `Write 1 sharp, authentic in-character reply from ${info.name} (author: "${charHandle}", isChar: true) replying directly to @${targetHandle} (start "text" with "@${targetHandle} ") reading their motive in "who" and reacting realistically (cold/annoyed/cutting if creepy or rude).`,
         ].filter(Boolean).join('\n\n');
     } else if (userReplyText) {
         promptBody = [
@@ -4848,7 +4890,7 @@ async function generateStoryReplies(story, igProfile = null, userReplyText = '',
             photoVisual ? `What is visible in the story:\n${photoVisual}` : '',
             existing ? `Earlier story replies:\n${existing}` : '',
             `${userInfo.name} (@${userInfo.handle}) just replied to ${info.name}'s story: "${userReplyText}"`,
-            `Write 1 personal, natural in-character reply from ${info.name} (author: "${charHandle}", isChar: true) reacting directly to ${userInfo.name}'s story reply with real chemistry.`,
+            `Write 1 personal, natural in-character reply from ${info.name} (author: "${charHandle}", isChar: true) reacting directly to ${userInfo.name}'s story reply.`,
         ].filter(Boolean).join('\n\n');
     } else if (isUserStory) {
         promptBody = [
@@ -4856,14 +4898,14 @@ async function generateStoryReplies(story, igProfile = null, userReplyText = '',
             `Story text/caption: "${story?.caption || '(photo story)'}"${story?.location ? ` · Location: "${story.location}"` : ''}`,
             photoVisual ? `What is visible in the story:\n${photoVisual}` : '',
             existing ? `Existing story replies:\n${existing}` : '',
-            `Write 3 lively story replies: the FIRST MUST be from ${info.name} (author: "${charHandle}", isChar: true) reacting personally to ${userInfo.name}'s story in her authentic job/persona voice, followed by 2 snappy, motive-driven reactions from contrasting followers/mutuals (isChar: false).`,
+            `Write 3 realistic story replies: the FIRST MUST be from ${info.name} (author: "${charHandle}", isChar: true) reacting personally to ${userInfo.name}'s story in her authentic job/persona voice, followed by 2 contrasting, non-flattering reactions from followers/mutuals (isChar: false).`,
         ].filter(Boolean).join('\n\n');
     } else {
         promptBody = [
             `${info.name} (@${charHandle}) posted an Instagram Story: "${story?.caption || '(photo story)'}"`,
             photoVisual ? `What is visible in the story:\n${photoVisual}` : '',
             existing ? `Existing story replies:\n${existing}` : '',
-            `Write 3 lively story reactions: 2 sharply contrasting reactions from followers/mutuals/coworkers (isChar: false — e.g. 1 unfiltered bold/thirsty admirer or shameless lurker reacting to the photo's real energy + 1 blunt teasing coworker/friend; call her "Kaklin" or "Alin", never "Maklang"), AND 1 witty, sharp reply from ${info.name} (author: "${charHandle}", isChar: true) reading their motive and replying directly to one of them with "@handle ..." using "saya", "Kaklin", or "Alin" when natural (never "Maklang", and never brushing them off about DMs).`,
+            `Write 3 brutally realistic story reactions (mixed, leaning uncomfortable/negative — ZERO flattering fan-club praise): 2 contrasting reactions from strangers/followers (isChar: false — e.g. 1 creepy/intrusive harassing burner making a gross objectifying or boundary-crossing remark + 1 snide judgmental stranger or blunt IRL coworker; call her "Kaklin" or "Alin", never "Maklang"), AND 1 authentic reply from ${info.name} (author: "${charHandle}", isChar: true) reacting honestly to one of them with "@handle ..." (cold, disgusted, annoyed, or dry — using "saya", "Kaklin", or "Alin" when natural, never "Maklang", and never brushing them off about DMs).`,
         ].filter(Boolean).join('\n\n');
     }
 
@@ -9375,7 +9417,7 @@ function init() {
         registerChatHook();
     });
     obs.observe(document.body, { childList: true, subtree: true });
-    console.log('[CharGram / ComfyUI Ref Picker] Loaded v3.15.1.');
+    console.log('[CharGram / ComfyUI Ref Picker] Loaded v3.15.2.');
 }
 
 if (document.readyState === 'loading') {
