@@ -91,6 +91,7 @@ function loadPatchedExtensionFns(mockCtx: Record<string, unknown>, mockSettings:
     sanitizeStrangerKinship,
     stripExpressionMutations,
     inspectImageWithVision,
+    withTimeoutAndSignal,
     attachImageToMessages,
     prepareVisionImageDataUrl,
     isVisionSupportedImageUrl,
@@ -109,7 +110,12 @@ function loadPatchedExtensionFns(mockCtx: Record<string, unknown>, mockSettings:
     markPlotBeatDone,
     buildPlotInjectionPrompt,
     syncExtensionPromptsToChat,
+    parseUserSeedBeats,
+    buildChatHistoryPlotDigest,
+    parseChatHistoryJsonl,
     generatePlotOutlineWithLLM,
+    refinePlotWithLLM,
+    refineSinglePlotBeatWithLLM,
     evaluatePlotProgressFromChat,
     DEFAULT_SETTINGS,
     NEGATIVE_TURBO_PROMPT,
@@ -1429,7 +1435,7 @@ test('ACTUAL extension/index.js v3.13.0 wires Gemma 4 31B native Vision image ca
     },
     generateQuietPrompt: async (opts: any) => {
       quietCalls.push(opts);
-      if (opts.quietImage && opts.quietPrompt.includes('Describe the exact concrete visual details')) {
+      if (opts.quietImage && opts.quietPrompt.includes('Describe EVERYTHING visible in the attached image')) {
         return 'A steaming plate of nasi lemak with crispy anchovies, fried egg, and teh tarik on a wooden mamak table at night.';
       }
       if (opts.quietImage && opts.quietPrompt.includes('public Instagram caption')) {
@@ -1761,17 +1767,20 @@ test('ACTUAL extension/index.js v3.14.0 applies Natural Prose & Realistic IG Voi
 
   const ext = loadPatchedExtensionFns(mockCtx, { useActivePreset: true, useNaturalProse: true, injectProseToChat: true });
 
-  // 1) IG Comments include Realistic IG Voice prompt while deferring to active preset first
+  // 1) IG Comments include Realistic IG Voice & Social Acuity prompt while deferring to active preset first
   const post = { id: 'p_prose', caption: 'Balik kerja', prompt: 'Standing outside clinic in navy blouse.', comments: [] };
   const comments = await ext.generateAiCommentsForPost(post, '', '');
   assert.equal(comments.length, 1);
-  assert.ok(quietCalls[0].quietPrompt.includes('REAL HUMAN INSTAGRAM VOICE — DEFER TO ACTIVE PRESET ABOVE'));
+  assert.ok(quietCalls[0].quietPrompt.includes('REAL HUMAN INSTAGRAM VOICE'));
+  assert.ok(quietCalls[0].quietPrompt.includes('DEFER TO ACTIVE PRESET ABOVE'));
   assert.ok(quietCalls[0].quietPrompt.includes('Prioritize the active preset'));
 
-  // 2) Syncing prompts injects Natural RP Prose into TauriTavern main RP chat at depth 1 with Preset Priority
+  // 2) Syncing prompts injects Character Intelligence, Subtext & Grounded Prose into TauriTavern main RP chat at depth 1 with Preset Priority
   const synced = ext.syncExtensionPromptsToChat(null);
   assert.equal(synced.proseInjected, true);
   assert.ok(extPrompts.crp_prose_style.value.includes('DEFER TO ACTIVE PRESET ABOVE'));
+  assert.ok(extPrompts.crp_prose_style.value.includes('Theory of Mind'));
+  assert.ok(extPrompts.crp_prose_style.value.includes('Independent agenda & friction'));
   assert.ok(extPrompts.crp_prose_style.value.includes('shiver down spine'));
   assert.equal(extPrompts.crp_prose_style.position, 1);
   assert.equal(extPrompts.crp_prose_style.depth, 1);
@@ -1915,7 +1924,7 @@ test('ACTUAL extension/index.js v3.14.0 supports uploading photos to post for th
       processRequest: async (payload: any) => {
         ccsCalls.push(payload);
         const hasImg = Array.isArray(payload.messages) && payload.messages.some(
-          (m: any) => Array.isArray(m.content) && m.content.some((p: any) => p.type === 'image_url' && p.image_url?.url === sampleImg && p.image_url?.detail === 'auto'),
+          (m: any) => Array.isArray(m.content) && m.content.some((p: any) => p.type === 'image_url' && p.image_url?.url === sampleImg && (p.image_url?.detail === 'high' || p.image_url?.detail === 'auto')),
         );
         if (!hasImg) return { choices: [{ message: { content: 'NO_IMAGE_VISIBLE' } }] };
         return {
@@ -2011,6 +2020,211 @@ test('ACTUAL extension/index.js v3.14.0 supports uploading photos to post for th
   assert.ok(customVisCalls[0].includes('CUSTOM_BODY_FIT_FOCUS'), 'inspectImageWithVision must use editable settings.visionPrompt');
   assert.ok(outLong.length > 500, 'Detailed Vision descriptions must NOT be truncated at 420 chars');
 });
+
+test('ACTUAL extension/index.js v3.14.0 Enhanced Vision reads image message/intent & visible text at high detail through native active preset with timeout & cancel safety', async () => {
+  const sampleImg = 'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==';
+  const progressStages: string[] = [];
+  const quietCalls: any[] = [];
+  const rawCalls: any[] = [];
+
+  // 1) Default Vision uses native active preset FIRST (skipWIAN: false, full responseLength: null) and asks explicitly for the message & intent the image wants to send
+  const ctxNative: any = {
+    mainApi: 'openai',
+    name1: 'Syaheem',
+    name2: 'Maklang',
+    chat: [],
+    extensionSettings: {},
+    chatCompletionSettings: {
+      prompt_order: [{ character_id: 100001, order: [{ identifier: 'main', enabled: true }] }],
+      prompts: [{ identifier: 'main', name: 'Main', role: 'system', content: 'Uncensored master preset.' }],
+    },
+    generateQuietPrompt: async (opts: any) => {
+      quietCalls.push(opts);
+      return 'Maklang leans against the doorway in a fitted emerald silk blouse with her eyes locked straight on the camera. The unspoken message the photo sends is a bold, private late-night invitation meant specifically for him.';
+    },
+    generateRaw: async (opts: any) => {
+      rawCalls.push(opts);
+      return 'Should not need fallback when native quiet succeeds';
+    },
+  };
+
+  const extNative = loadPatchedExtensionFns(ctxNative, { useActivePreset: true, useVisionCaptioning: true });
+  const attached = extNative.attachImageToMessages([{ role: 'user', content: 'Inspect' }], sampleImg);
+  assert.equal(attached[0].content[1].image_url.detail, 'high', 'Enhanced Vision must use detail: high for crisp body, expression & text reading');
+  assert.ok(extNative.DEFAULT_SETTINGS.visionPrompt.includes('message & intent the image wants to send'), 'Default Vision prompt must explicitly read the message & intent the image wants to send');
+
+  const post1: any = { id: 'p_msg', dataUrl: sampleImg, caption: '', visionDesc: '' };
+  const desc1 = await extNative.inspectImageWithVision(post1, '', { forceRefresh: true, throwOnFailure: true });
+  assert.equal(quietCalls.length, 1, 'Restored Enhanced Vision must route through native active preset FIRST');
+  assert.equal(rawCalls.length, 0);
+  assert.equal(quietCalls[0].skipWIAN, false, 'Native active preset Vision preserves full preset/WIAN framing');
+  assert.equal(quietCalls[0].responseLength, null, 'Native active preset Vision must not truncate token length prematurely');
+  assert.ok(quietCalls[0].quietPrompt.includes('message, subtext, mood, and intent this image wants to send'), 'Vision user prompt must explicitly ask for the message the image wants to send');
+  assert.ok(desc1.includes('late-night invitation'));
+
+  // 2) Hung primary transport still escapes cleanly via timeoutMs and succeeds on fallback, and AbortController cancels immediately
+  const ctxHungQuiet: any = {
+    ...ctxNative,
+    generateQuietPrompt: async () => new Promise(() => {}),
+    generateRaw: async () => 'Maklang stands by the tiled veranda in a dark green baju kurung; her half-smile sends a playful teasing challenge.',
+  };
+  const extTimeout = loadPatchedExtensionFns(ctxHungQuiet, { useActivePreset: true, useVisionCaptioning: true });
+  const start = Date.now();
+  const desc2 = await extTimeout.inspectImageWithVision(
+    { id: 'p_to', dataUrl: sampleImg, visionDesc: '' },
+    '',
+    { forceRefresh: true, throwOnFailure: true, timeoutMs: 120, onProgress: (s: string) => progressStages.push(s) },
+  );
+  assert.ok(desc2.includes('playful teasing challenge'), 'Must escape hung primary transport via timeoutMs');
+  assert.ok(Date.now() - start < 2500);
+  assert.ok(progressStages.length >= 2);
+
+  const ctxAllHung: any = {
+    ...ctxNative,
+    generateQuietPrompt: async () => new Promise(() => {}),
+    generateRaw: async () => new Promise(() => {}),
+  };
+  const extCancel = loadPatchedExtensionFns(ctxAllHung, { useActivePreset: true, useVisionCaptioning: true });
+  const ac = new AbortController();
+  setTimeout(() => ac.abort(), 50);
+  const cancelStart = Date.now();
+  await assert.rejects(
+    () => extCancel.inspectImageWithVision(
+      { id: 'p_cancel', dataUrl: sampleImg, visionDesc: '' },
+      '',
+      { forceRefresh: true, throwOnFailure: true, timeoutMs: 8000, signal: ac.signal },
+    ),
+    /cancelled/i,
+  );
+  assert.ok(Date.now() - cancelStart < 1500, 'AbortController must cancel immediately');
+});
+
+test('ACTUAL extension/index.js v3.14.0 Plot Director builds arcs from user-given beats, imports .jsonl chat history for Replay & Enhance, and supports AI editing whole plot or single beats', async () => {
+  const quietCalls: any[] = [];
+  const mockCtx: any = {
+    mainApi: 'openai',
+    name1: 'Syaheem',
+    name2: 'Maklang',
+    characterId: 0,
+    characters: [{ name: 'Maklang', data: { description: 'Warm, sharp-witted aunt figure.', personality: 'Teasing, bold.' } }],
+    chat: [],
+    extensionSettings: {},
+    chatCompletionSettings: {
+      prompt_order: [{ character_id: 100001, order: [{ identifier: 'main', enabled: true }] }],
+      prompts: [{ identifier: 'main', name: 'Main', role: 'system', content: 'Uncensored master preset.' }],
+    },
+    generateQuietPrompt: async (opts: any) => {
+      quietCalls.push(opts);
+      if (opts.quietPrompt.includes('revising ONE single story beat')) {
+        return JSON.stringify({
+          act: 'Act 2',
+          title: 'Midnight Kitchen Confession (Enhanced)',
+          goal: 'They whisper across the marble island while the storm knocks out the porch light',
+          twist: 'She admits she unlocked the back door on purpose for him',
+          trigger: 'She takes his hand and pulls him out of sight of the hallway',
+        });
+      }
+      if (opts.quietPrompt.includes('refining an existing roleplay plot outline')) {
+        return JSON.stringify({
+          title: 'Rainy Kampung Replay (Director Cut)',
+          beats: [
+            { keepIndex: 1, act: 'Act 1', title: 'Rainy Arrival at the Veranda', goal: 'Syaheem arrives drenched; Maklang hands him a dry towel and lingers too close', twist: 'She sent everyone else to town early', trigger: 'He notices the empty driveway' },
+            { keepIndex: 0, act: 'Act 2', title: 'Jealous Neighbor Phone Call', goal: 'An unexpected phone call forces them to hide in the storeroom together', twist: 'The caller knows Syaheem car is outside', trigger: 'They stay silent pressed shoulder to shoulder until the call ends' },
+            { keepIndex: 2, act: 'Act 2', title: 'Midnight Kitchen Talk', goal: 'Late-night coffee turns candid and charged', twist: 'She reveals the hidden letter', trigger: 'Both drop their guard completely' },
+            { keepIndex: 3, act: 'Climax', title: 'Power Outage Confrontation', goal: 'The storm cuts the power and all tension breaks loose', twist: 'She had planned this evening all week', trigger: 'They cross the point of no return' },
+          ],
+        });
+      }
+      return JSON.stringify({
+        title: 'Rainy Kampung Replay',
+        beats: [
+          { act: 'Act 1', title: 'Rainy Arrival at the Veranda', goal: 'Syaheem arrives drenched; Maklang greets him with a towel', twist: 'House is empty all weekend', trigger: 'He steps inside out of the rain' },
+          { act: 'Act 2', title: 'Midnight Kitchen Talk', goal: 'Late-night conversation over warm kopi O turns personal', twist: 'She keeps a secret note in her drawer', trigger: 'She admits she waited up for him' },
+          { act: 'Climax', title: 'Power Outage Confrontation', goal: 'Storm knocks out the lights and forces them into the same room', twist: 'The breaker switch was never tripped by lightning', trigger: 'The truth comes out in the dark' },
+        ],
+      });
+    },
+  };
+
+  const ext = loadPatchedExtensionFns(mockCtx, { useActivePreset: true });
+
+  // 1) Parse SillyTavern .jsonl chat history (header row + system row + 40 messages -> full-arc chronological sampling!)
+  const jsonlLines = [
+    JSON.stringify({ user_name: 'Syaheem', character_name: 'Maklang', create_date: '2026-01-01' }),
+    JSON.stringify({ name: 'System', is_system: true, mes: 'Ignored system notice' }),
+    ...Array.from({ length: 40 }, (_, i) => JSON.stringify({
+      name: i % 2 === 0 ? 'Syaheem' : 'Maklang',
+      is_user: i % 2 === 0,
+      is_system: false,
+      mes: `Turn ${i + 1}: ${i === 0 ? 'Arrived at the veranda in heavy monsoon rain' : i === 20 ? 'Shared secret kopi O in the dim kitchen' : i === 39 ? 'Lightning cut the house power during our argument' : 'Story beat progression and dialogue.'}`,
+    })),
+  ].join('\n');
+
+  const parsedHistory = ext.parseChatHistoryJsonl(jsonlLines, { maxChars: 6000 });
+  assert.equal(parsedHistory.messageCount, 40, 'Must skip SillyTavern header & system rows and count all 40 dialogue turns');
+  assert.equal(parsedHistory.characterName, 'Maklang');
+  assert.ok(parsedHistory.digest.includes('[Msg #1/40]') && parsedHistory.digest.includes('[Msg #40/40]'), 'Must sample from opening through ending across full arc');
+  assert.ok(parsedHistory.digest.includes('monsoon rain') && parsedHistory.digest.includes('cut the house power'));
+
+  // 2) Parse user seed beats (numbered/bulleted + existing timeline beats, deduplicated)
+  const seeds = ext.parseUserSeedBeats(
+    '1. Rainy arrival at the veranda\n- Midnight kitchen talk\nBeat 3: Power outage confrontation',
+    [{ id: 'b0', act: 'Act 1', title: 'Rainy arrival at the veranda', goal: 'Old goal', status: 'done', progress: 100, notes: 'Already played out cleanly.' }],
+    true,
+  );
+  assert.equal(seeds.length, 3, 'Must merge and deduplicate existing timeline beat with typed user beats');
+  assert.equal(seeds[0].status, 'done');
+
+  // 3) Generate plot using ONLY user beats + .jsonl history (empty premise MUST work!) and preserve completed status
+  const generated = await ext.generatePlotOutlineWithLLM('', '', 'match', '', {
+    userBeatsText: '1. Rainy arrival at the veranda\n2. Midnight kitchen talk\n3. Power outage confrontation',
+    existingBeats: [{ id: 'b0', act: 'Act 1', title: 'Rainy arrival at the veranda', goal: 'Done scene', status: 'done', progress: 100, notes: 'Played out cleanly.' }],
+    useExistingBeats: true,
+    matchUserBeatsCount: true,
+    chatHistoryDigest: parsedHistory.digest,
+    chatHistoryLabel: 'maklang_replay.jsonl',
+    replayMode: 'enhance',
+  });
+  assert.equal(generated.beats.length, 3);
+  assert.equal(generated.usedSeedBeatsCount, 3);
+  assert.equal(generated.usedChatHistory, true);
+  assert.equal(generated.beats[0].status, 'done', 'Must preserve already-completed beat status');
+  assert.equal(generated.beats[0].notes, 'Played out cleanly.');
+  assert.equal(generated.beats[1].status, 'active', 'First non-done beat must automatically become active');
+  assert.ok(quietCalls[0].quietPrompt.includes("AUTHOR'S MANDATORY STORY BEATS"), 'Prompt must enforce author-given beats');
+  assert.ok(quietCalls[0].quietPrompt.includes('CHAT HISTORY REPLAY & ENHANCE MODE'), 'Prompt must include Replay & Enhance instructions');
+  assert.ok(quietCalls[0].quietPrompt.includes('maklang_replay.jsonl'), 'Prompt must include imported .jsonl digest');
+
+  // 4) Post-generation AI Edit Whole Plot preserves status/progress via keepIndex and adds new beats cleanly
+  const plotState = {
+    ...ext.defaultPlotData(),
+    title: generated.title,
+    beats: generated.beats,
+    importedChatDigest: parsedHistory.digest,
+  };
+  const refined = await ext.refinePlotWithLLM(plotState, 'Add a jealous neighbor phone call scene in Act 2 and spice up the pacing');
+  assert.equal(refined.beats.length, 4, 'AI Edit Whole Plot can insert requested new beat');
+  assert.equal(refined.beats[0].status, 'done', 'keepIndex=1 must preserve completed beat status');
+  assert.equal(refined.beats[1].title, 'Jealous Neighbor Phone Call', 'New AI-inserted beat must appear in order');
+  assert.equal(refined.beats[2].status, 'active', 'keepIndex=2 must preserve active beat status');
+
+  // 5) Post-generation Per-Beat AI Edit rewrites only the target beat while preserving its id, status, and progress
+  plotState.beats = refined.beats;
+  const revisedBeat = await ext.refineSinglePlotBeatWithLLM(plotState, 2, 'Make the kitchen confession way more intense with a hidden backdoor twist');
+  assert.equal(revisedBeat.id, refined.beats[2].id, 'Per-beat AI edit must preserve beat ID');
+  assert.equal(revisedBeat.status, 'active', 'Per-beat AI edit must preserve beat status');
+  assert.equal(revisedBeat.title, 'Midnight Kitchen Confession (Enhanced)');
+  assert.ok(revisedBeat.twist.includes('unlocked the back door'));
+
+  // 6) Verify UI controls for author beats, .jsonl import, replay mode, AI whole-plot edit, and per-beat AI edit exist in index.js
+  const src = fs.readFileSync(path.resolve(process.cwd(), 'index.js'), 'utf8');
+  assert.ok(src.includes('id="crp-plot-user-beats"'), 'Plot tab must include Your Beats textarea');
+  assert.ok(src.includes('id="crp-plot-import-jsonl"'), 'Plot tab must include Import .jsonl Chat button');
+  assert.ok(src.includes('id="crp-plot-replay-mode"'), 'Plot tab must include Replay & Enhance mode selector');
+  assert.ok(src.includes('id="crp-plot-ai-edit-btn"'), 'Plot tab must include AI Edit Whole Plot button');
+  assert.ok(src.includes('data-act="ai-toggle"'), 'Each beat card must include per-beat AI Edit toggle');
+});
+
 
 
 

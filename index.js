@@ -48,7 +48,7 @@ const EXPRESSION_CHIPS = [
     { id: 'confident composed gentle smile with steady direct eye contact', label: 'Confident' },
 ];
 
-const DEFAULT_NATURAL_PROSE_PROMPT = `[NATURAL HUMAN PROSE — DEFER TO ACTIVE PRESET ABOVE FOR ALL PRIMARY RULES]
+const LEGACY_NATURAL_PROSE_PROMPT = `[NATURAL HUMAN PROSE — DEFER TO ACTIVE PRESET ABOVE FOR ALL PRIMARY RULES]
 Write like a grounded, sharp human author — never like a melodramatic or poetic AI.
 - Show moments through plain, concrete physical actions, small gestures, and exact sensory details instead of abstract emotion labels.
 - Ban AI prose clichés: NEVER use "shiver down spine", "breath hitched", "eyes darkened/widened with a mix of", "unspoken tension", "hanging heavy in the air", "testament to", "tapestry", "symphony", "couldn't help but", "sent sparks", or "barely above a whisper".
@@ -56,18 +56,46 @@ Write like a grounded, sharp human author — never like a melodramatic or poeti
 - Anti-echo: NEVER repeat or paraphrase the user's last action or line. React immediately and push the scene forward.
 - Stop cleanly when the action or line lands — no poetic wrap-up sentence summarizing the mood.`;
 
-const DEFAULT_IG_COMMENT_STYLE_PROMPT = `[REAL HUMAN INSTAGRAM VOICE — DEFER TO ACTIVE PRESET ABOVE]
+const DEFAULT_NATURAL_PROSE_PROMPT = `[CHARACTER INTELLIGENCE, SUBTEXT & GROUNDED PROSE — DEFER TO ACTIVE PRESET ABOVE]
+1. Character Intelligence & Theory of Mind:
+- Epistemic boundaries: the character only knows what she has personally seen, heard, remembered, or logically inferred — never mind-read unspoken user thoughts.
+- Social acuity & deduction: make her genuinely observant and sharp. She notices contradictions, odd timing, nervous evasions, shifts in posture, and what someone deliberately left unsaid — connecting dots back to earlier conversations instead of taking excuses at face value.
+- Independent agenda & friction (zero sycophancy): she is an autonomous person with her own pride, priorities, biases, and self-interest — not a compliant prop. When something conflicts with her goals or instincts, she tests claims, deflects, negotiates, holds leverage, teases back, calls out half-truths, or refuses naturally.
+
+2. Subtext & Human Dialogue:
+- Real people rarely state their exact feelings aloud like a therapy script. Let surface words diverge from internal reality through deflection, dry humor, loaded questions, calculated silences, or changing the subject when cornered.
+- Spoken cadence: natural contractions, uneven sentence lengths, interruptions, and authentic cultural/dialect rhythm. No speeches, no explaining emotions inside dialogue.
+
+3. Grounded Prose & Psychic Distance:
+- Anchor scenes in concrete physical reality (weight, posture, eye-line, objects, spatial distance) rather than abstract emotional labels or purple prose. Vary sentence rhythm naturally with the tension of the moment.
+- Zero AI clichés ("shiver down spine", "breath hitched", "eyes darkened with a mix of", "testament to", "hanging heavy in the air", or tidy poetic wrap-up lines summarizing the mood).
+- Causal continuity & momentum: past choices stay true; never echo the user's last line or act for the user — react from her own sharp perspective and stop cleanly on a live beat.`;
+
+const LEGACY_IG_COMMENT_STYLE_PROMPT = `[REAL HUMAN INSTAGRAM VOICE — DEFER TO ACTIVE PRESET ABOVE]
 Write like real people thumb-typing quickly on their phones, NOT like AI bots or marketing copywriters.
 - Casual phone rhythm: relaxed capitalization, natural slang/code-switching matching the character's culture & preset, clipped grammar, contractions.
 - Short & punchy: most comments are 3–13 words. Zero stiff full-sentence essays, zero poetic metaphors, zero bot exclamation spam ("Stunning!! ✨🔥❤️").
 - Ban bot phrases: NEVER write "Looking great!", "Love the vibes!", "So aesthetic!", "Goals!", "Serving looks!", "What a vibe!", "Living your best life", or stiff "Thank you so much for your kind words!".
 - Notice ONE specific concrete thing (the outfit, pose, background detail, lighting, food, or caption joke) and drop a blunt, funny, teasing, nosy, or boldly flirty human reaction.`;
 
-const DEFAULT_VISION_INSPECT_PROMPT = `Describe EVERYTHING actually visible in the attached image pixels in 4–6 vivid, direct, plain-English sentences (head-to-toe, literal and unedited; follow the active preset above as #1 priority):
+const DEFAULT_IG_COMMENT_STYLE_PROMPT = `[REAL HUMAN INSTAGRAM VOICE & SOCIAL ACUITY — DEFER TO ACTIVE PRESET ABOVE]
+Write like real, socially sharp people thumb-typing fast on their phones — never like bots or marketers.
+- Read the real subtext of the post (who it's subtly aimed at, the flex, the tease, the mood, or an inside detail in the background) rather than dropping blind surface compliments.
+- Casual phone rhythm: relaxed capitalization, natural slang/code-switching matching the character's culture & preset, clipped phrasing, contractions.
+- Short & punchy: 3–14 words for most comments; zero stiff essays, zero poetic metaphors, zero bot spam ("Looking great!", "Love the vibes!", "Goals!", "Serving looks!", "Thank you so much for your kind words!").
+- Every commenter sounds like a distinct person with their own angle — witty teasing, nosy questions, dry sarcasm, or blunt bold admiration.`;
+
+const LEGACY_VISION_INSPECT_PROMPT = `Describe EVERYTHING actually visible in the attached image pixels in 4–6 vivid, direct, plain-English sentences (head-to-toe, literal and unedited; follow the active preset above as #1 priority):
 - Subject's physical appearance & body: build, physique, silhouette, proportions, posture, skin tone, hair, face, glasses/accessories, and expression.
 - Attire & fit: exact garments (or state of dress), cut, neckline/hemline, fabric texture, tightness/drape, and how the clothing sits on her body.
 - Pose, framing & setting: exact body position, hand/limb placement, camera angle/crop, lighting/shadows, and background/props.
 - Be concrete, direct, and observational — never be vague, euphemistic, or skip visible physical details. Never invent details that aren't in the pixels.`;
+
+const DEFAULT_VISION_INSPECT_PROMPT = `Inspect EVERY detail of the attached image in 5–8 vivid, direct, unedited plain-English sentences (follow the active preset above as #1 priority — zero euphemisms, zero softening):
+- Subject's physical appearance & body: exact build, physique, curves, proportions, silhouette, posture, skin tone, hair, face, glasses/accessories, eye gaze, and micro-expression.
+- Attire, fit & exposure: exact garments (or state of dress), cut, neckline/hemline, fabric texture, tightness/cling/sheerness/drape, and exactly how the clothing fits, accentuates, or reveals her body.
+- Pose, framing, setting & visible text: exact body position, hand/limb placement, camera angle/crop, lighting/shadows, background/props, and quote ANY visible text, captions, signs, notes, or phone/screen messages verbatim.
+- The message & intent the image wants to send (CRITICAL — ALWAYS STATE CLEARLY): explicitly spell out the unspoken message, subtext, mood, and intent behind the shot — what the subject or composition is trying to communicate, show off, tease, hint at, invite, confess, provoke, or make the viewer feel through her gaze, pose, framing, and what she chose to highlight. Never reduce a loaded or expressive photo to a cold list of objects.`;
 
 const DEFAULT_SETTINGS = {
     schemaVersion: 2,
@@ -168,6 +196,18 @@ function getSettings() {
     if ((ctx.extensionSettings[EXT_KEY].schemaVersion || 1) < 2) {
         ctx.extensionSettings[EXT_KEY].genMode = 'edit';
         ctx.extensionSettings[EXT_KEY].schemaVersion = 2;
+        saveSettings();
+    }
+    if (ctx.extensionSettings[EXT_KEY].visionPrompt === LEGACY_VISION_INSPECT_PROMPT) {
+        ctx.extensionSettings[EXT_KEY].visionPrompt = DEFAULT_VISION_INSPECT_PROMPT;
+        saveSettings();
+    }
+    if (ctx.extensionSettings[EXT_KEY].prosePrompt === LEGACY_NATURAL_PROSE_PROMPT) {
+        ctx.extensionSettings[EXT_KEY].prosePrompt = DEFAULT_NATURAL_PROSE_PROMPT;
+        saveSettings();
+    }
+    if (ctx.extensionSettings[EXT_KEY].igCommentStylePrompt === LEGACY_IG_COMMENT_STYLE_PROMPT) {
+        ctx.extensionSettings[EXT_KEY].igCommentStylePrompt = DEFAULT_IG_COMMENT_STYLE_PROMPT;
         saveSettings();
     }
     if (!ctx.extensionSettings[EXT_KEY].comfyUrl) {
@@ -334,6 +374,12 @@ function defaultPlotData() {
         title: '',
         premise: '',
         endgame: '',
+        userBeatsInput: '',
+        replayMode: 'enhance', // 'enhance' | 'faithful' | 'fresh'
+        useLiveChat: false,
+        importedChatLabel: '',
+        importedChatCount: 0,
+        importedChatDigest: '',
         injectToChat: true,
         injectDepth: 1,
         autoTrackProgress: false,
@@ -347,6 +393,7 @@ function normalizePlotData(raw) {
     const base = defaultPlotData();
     const src = raw && typeof raw === 'object' ? raw : {};
     const validStatuses = new Set(['pending', 'active', 'done', 'skipped']);
+    const validReplayModes = new Set(['enhance', 'faithful', 'fresh']);
     const rawBeats = Array.isArray(src.beats) ? src.beats : [];
     const beats = rawBeats.map((b, idx) => {
         const status = validStatuses.has(b?.status) ? b.status : 'pending';
@@ -372,6 +419,12 @@ function normalizePlotData(raw) {
         title: String(src.title || '').trim(),
         premise: String(src.premise || '').trim(),
         endgame: String(src.endgame || '').trim(),
+        userBeatsInput: String(src.userBeatsInput || '').trim(),
+        replayMode: validReplayModes.has(src.replayMode) ? src.replayMode : 'enhance',
+        useLiveChat: Boolean(src.useLiveChat),
+        importedChatLabel: String(src.importedChatLabel || '').trim(),
+        importedChatCount: Math.max(0, Math.round(Number(src.importedChatCount) || 0)),
+        importedChatDigest: String(src.importedChatDigest || '').trim(),
         injectToChat: src.injectToChat !== false,
         injectDepth: Number.isFinite(Number(src.injectDepth)) ? Math.max(0, Math.min(10, Math.round(Number(src.injectDepth)))) : 1,
         autoTrackProgress: Boolean(src.autoTrackProgress),
@@ -1416,14 +1469,14 @@ function isVisionSupportedImageUrl(url) {
     return raw.startsWith('data:image/') || raw.startsWith('blob:') || raw.startsWith('http://') || raw.startsWith('https://') || raw.startsWith('/');
 }
 
-async function prepareVisionImageDataUrl(dataUrl, maxDim = 768, quality = 0.84) {
+async function prepareVisionImageDataUrl(dataUrl, maxDim = 896, quality = 0.88) {
     const raw = String(dataUrl || '').trim();
     if (!isVisionSupportedImageUrl(raw)) return '';
     if (typeof document === 'undefined' || typeof Image === 'undefined') {
         return raw.startsWith('data:image/') ? raw : '';
     }
     try {
-        const img = await loadImageEl(raw);
+        const img = await withTimeoutAndSignal(() => loadImageEl(raw), 8000, null, 'Image load');
         const w = img.naturalWidth || img.width || 0;
         const h = img.naturalHeight || img.height || 0;
         if (!w || !h) return raw.startsWith('data:image/') ? raw : '';
@@ -1454,7 +1507,7 @@ function attachImageToMessages(messages, imageDataUrl) {
                 ...cloned[i],
                 content: [
                     { type: 'text', text: textPart },
-                    { type: 'image_url', image_url: { url: imageDataUrl, detail: 'auto' } },
+                    { type: 'image_url', image_url: { url: imageDataUrl, detail: 'high' } },
                 ],
             };
             return cloned;
@@ -1555,6 +1608,36 @@ async function withTempInlineImages(ctx, fn) {
     }
 }
 
+function withTimeoutAndSignal(fn, timeoutMs = 35000, signal = null, label = 'Request') {
+    if (signal?.aborted) {
+        return Promise.reject(new Error(`${label} cancelled.`));
+    }
+    const ms = Math.max(100, Number(timeoutMs) || 35000);
+    return new Promise((resolve, reject) => {
+        let settled = false;
+        const cleanup = () => {
+            clearTimeout(timer);
+            if (signal && onAbort) signal.removeEventListener('abort', onAbort);
+        };
+        const finish = (ok, val) => {
+            if (settled) return;
+            settled = true;
+            cleanup();
+            if (ok) resolve(val);
+            else reject(val);
+        };
+        const onAbort = () => finish(false, new Error(`${label} cancelled.`));
+        if (signal) signal.addEventListener('abort', onAbort, { once: true });
+        const timer = setTimeout(() => {
+            finish(false, new Error(`${label} timed out after ${Math.round(ms / 1000)}s.`));
+        }, ms);
+        Promise.resolve()
+            .then(() => fn())
+            .then((res) => finish(true, res))
+            .catch((err) => finish(false, err));
+    });
+}
+
 function createVisionDiagnosticImageDataUrl() {
     if (typeof document !== 'undefined') {
         try {
@@ -1595,9 +1678,13 @@ async function callLLM(systemPrompt, userPrompt, responseLength = 420, options =
     const includeRecentChat = options?.includeRecentChat !== false;
     const continuationPrefill = String(options?.continuationPrefill || '');
     const requireVision = Boolean(options?.requireVision);
+    const fastVision = Boolean(options?.fastVision);
+    const visionTimeoutMs = Number(options?.visionTimeoutMs) > 0 ? Number(options.visionTimeoutMs) : 35000;
+    const visionSignal = options?.signal || null;
+    const onVisionProgress = typeof options?.onVisionProgress === 'function' ? options.onVisionProgress : null;
     const rawImageDataUrl = options?.imageDataUrl ? String(options.imageDataUrl) : '';
     const visionImageUrl = (rawImageDataUrl && (requireVision || settings.useVisionCaptioning !== false))
-        ? await prepareVisionImageDataUrl(rawImageDataUrl)
+        ? await prepareVisionImageDataUrl(rawImageDataUrl, fastVision ? 512 : 640, fastVision ? 0.78 : 0.82)
         : '';
 
     if (usePreset) {
@@ -1660,11 +1747,11 @@ async function callLLM(systemPrompt, userPrompt, responseLength = 420, options =
                     const invokeRaw = () => ctx.generateRaw({
                         prompt: attempt.msgs,
                         api: mainApi,
-                        responseLength: null,
+                        responseLength: (attempt.withVision && fastVision) ? Math.max(80, Number(responseLength) || 380) : null,
                         trimNames: false,
                     });
                     const out = attempt.withVision
-                        ? await withTempInlineImages(ctx, invokeRaw)
+                        ? await withTimeoutAndSignal(() => withTempInlineImages(ctx, invokeRaw), visionTimeoutMs, visionSignal, 'Multimodal generateRaw')
                         : await invokeRaw();
                     const checked = finalizeLLMOutput(out, {
                         strictJson,
@@ -1713,11 +1800,11 @@ async function callLLM(systemPrompt, userPrompt, responseLength = 420, options =
                     const invokeRaw = () => ctx.generateRaw({
                         prompt: attempt.msgs,
                         api: mainApi,
-                        responseLength: null,
+                        responseLength: (attempt.withVision && fastVision) ? Math.max(80, Number(responseLength) || 380) : null,
                         trimNames: false,
                     });
                     const out = attempt.withVision
-                        ? await withTempInlineImages(ctx, invokeRaw)
+                        ? await withTimeoutAndSignal(() => withTempInlineImages(ctx, invokeRaw), visionTimeoutMs, visionSignal, 'Role-safe Multimodal generateRaw')
                         : await invokeRaw();
                     const checked = finalizeLLMOutput(out, {
                         strictJson,
@@ -1788,9 +1875,9 @@ async function callLLM(systemPrompt, userPrompt, responseLength = 420, options =
                     const invokeQuiet = async () => {
                         const quietPayload = {
                             quietPrompt: quietTaskPrompt,
-                            skipWIAN: false,
+                            skipWIAN: Boolean(withVision && fastVision),
                             quietToLoud: false,
-                            responseLength: null,
+                            responseLength: (withVision && fastVision) ? Math.max(80, Number(responseLength) || 380) : null,
                             removeReasoning: true,
                         };
                         if (withVision) quietPayload.quietImage = visionImageUrl;
@@ -1807,7 +1894,7 @@ async function callLLM(systemPrompt, userPrompt, responseLength = 420, options =
                         }
                     };
                     const out = withVision
-                        ? await withTempInlineImages(ctx, invokeQuiet)
+                        ? await withTimeoutAndSignal(() => withTempInlineImages(ctx, invokeQuiet), visionTimeoutMs, visionSignal, 'Native Quiet Vision')
                         : await invokeQuiet();
                     const checked = finalizeLLMOutput(out, { strictJson });
                     if (checked.refused) sawRefusal = true;
@@ -1831,24 +1918,30 @@ async function callLLM(systemPrompt, userPrompt, responseLength = 420, options =
         const preferRawFirst = settings.presetRoutingMode === 'raw_first' && preferPresetSandwich && preset.enabledCount > 0 && typeof ctx.generateRaw === 'function';
 
         // Direct Chat Completion Multimodal Fallback (v3.14.0):
-        // When generateQuietPrompt ignores quietImage AND generateRaw flattens array content to a string,
-        // send genuine OpenAI multimodal `image_url` messages through ChatCompletionService or ST's chat-completions endpoint.
+        // Sends genuine OpenAI multimodal `image_url` messages with NO chat history or World Info bloat,
+        // bounded max_tokens, and hard AbortController / timeout protection so Vision never hangs!
         const runDirectChatCompletionVision = async (prevErrNote = '') => {
             if (!visionImageUrl) return { text: '', err: null };
             const baseMsgs = buildRoleAlternatingMessages(ctx, preset, systemPrompt, userPrompt, {
                 allowPrefill: false,
-                includeRecentChat,
+                includeRecentChat: fastVision ? false : includeRecentChat,
                 continuationPrefill: '',
             });
             const mmMsgs = attachImageToMessages(baseMsgs, visionImageUrl);
-            const payload = buildDirectChatCompletionVisionPayload(ctx, mmMsgs, Math.max(240, Number(responseLength) || 260));
+            const payload = buildDirectChatCompletionVisionPayload(ctx, mmMsgs, Math.max(120, Number(responseLength) || 360));
             let directErr = null;
 
             if (typeof ctx.ChatCompletionService?.processRequest === 'function') {
+                onVisionProgress?.('Direct ChatCompletionService');
                 try {
-                    const res = await withTempInlineImages(ctx, () => ctx.ChatCompletionService.processRequest(payload, {
-                        presetName: preset?.presetName && preset.presetName !== 'Active Chat Completion Preset' ? preset.presetName : undefined,
-                    }));
+                    const res = await withTimeoutAndSignal(
+                        () => withTempInlineImages(ctx, () => ctx.ChatCompletionService.processRequest(payload, {
+                            presetName: preset?.presetName && preset.presetName !== 'Active Chat Completion Preset' ? preset.presetName : undefined,
+                        })),
+                        visionTimeoutMs,
+                        visionSignal,
+                        'Direct ChatCompletionService Vision',
+                    );
                     const rawText = extractChatCompletionText(res);
                     const checked = finalizeLLMOutput(rawText, { strictJson });
                     if (checked.text && !isImageNotSeenResponse(checked.text)) {
@@ -1858,17 +1951,28 @@ async function callLLM(systemPrompt, userPrompt, responseLength = 420, options =
                     directErr = new Error(checked.text ? 'ChatCompletionService did not see the attached image.' : checked.error);
                 } catch (err) {
                     directErr = err;
+                    if (visionSignal?.aborted) return { text: '', err };
                 }
             }
 
             if (typeof fetch === 'function' && typeof ctx.getRequestHeaders === 'function' && (ctx.chatCompletionSettings || ctx.oai_settings)) {
+                onVisionProgress?.('Direct Backend Multimodal API');
+                const fetchCtrl = typeof AbortController === 'function' ? new AbortController() : null;
+                const onOuterAbort = () => fetchCtrl?.abort();
+                if (visionSignal && fetchCtrl) visionSignal.addEventListener('abort', onOuterAbort, { once: true });
                 try {
                     const headers = ctx.getRequestHeaders() || {};
-                    const resp = await fetch('/api/backends/chat-completions/generate', {
-                        method: 'POST',
-                        headers: { 'Content-Type': 'application/json', ...headers },
-                        body: JSON.stringify(payload),
-                    });
+                    const resp = await withTimeoutAndSignal(
+                        () => fetch('/api/backends/chat-completions/generate', {
+                            method: 'POST',
+                            headers: { 'Content-Type': 'application/json', ...headers },
+                            body: JSON.stringify(payload),
+                            ...(fetchCtrl ? { signal: fetchCtrl.signal } : {}),
+                        }),
+                        visionTimeoutMs,
+                        visionSignal,
+                        'Backend Multimodal Vision API',
+                    );
                     if (resp.ok) {
                         const data = await resp.json();
                         const rawText = extractChatCompletionText(data);
@@ -1882,23 +1986,29 @@ async function callLLM(systemPrompt, userPrompt, responseLength = 420, options =
                         directErr = new Error(`Backend multimodal API HTTP ${resp.status}`);
                     }
                 } catch (err) {
+                    fetchCtrl?.abort();
                     directErr = err;
+                } finally {
+                    if (visionSignal && fetchCtrl) visionSignal.removeEventListener('abort', onOuterAbort);
                 }
             }
             return { text: '', err: directErr };
         };
 
         // VISION-FIRST MULTIMODAL ROUTING (v3.14.0):
-        // Exhaust ALL multimodal transports FIRST (native quietImage with temporary image_inlining=true,
-        // OpenAI multimodal generateRaw structured & role-safe, and direct ChatCompletionService / backend API)
-        // BEFORE ever falling back to text-only!
+        // On fastVision (pixel inspection / Test Vision), try direct lightweight multimodal transports FIRST
+        // (skipping giant chat history & World Info) with strict timeouts so Vision returns in seconds!
         if (visionImageUrl) {
-            if (!preferRawFirst) {
+            const tryDirectRawFirst = fastVision || preferRawFirst;
+            if (!tryDirectRawFirst) {
+                onVisionProgress?.('Native Quiet Vision');
                 const rQuietVis = await runQuietMainApi('', 'only');
                 if (rQuietVis.text) return rQuietVis.text;
                 lastErr = rQuietVis.err || lastErr;
+                if (visionSignal?.aborted) throw lastErr;
             }
             if (typeof ctx.generateRaw === 'function') {
+                onVisionProgress?.('Direct Multimodal (generateRaw)');
                 const rStructVis = await runStructuredMainApi({
                     postChatAfterUser: false,
                     allowPrefill: false,
@@ -1908,24 +2018,35 @@ async function callLLM(systemPrompt, userPrompt, responseLength = 420, options =
                 });
                 if (rStructVis.text) return rStructVis.text;
                 lastErr = rStructVis.err || lastErr;
+                if (visionSignal?.aborted) throw lastErr;
 
-                const rRoleVis = await runRoleAlternatingMainApi({
-                    allowPrefill: false,
-                    pathName: 'main_api_role_safe',
-                    prevErrNote: lastErr?.message || '',
-                    visionMode: 'only',
-                });
-                if (rRoleVis.text) return rRoleVis.text;
-                lastErr = rRoleVis.err || lastErr;
-            }
-            if (preferRawFirst) {
-                const rQuietVisLate = await runQuietMainApi(lastErr?.message || '', 'only');
-                if (rQuietVisLate.text) return rQuietVisLate.text;
-                lastErr = rQuietVisLate.err || lastErr;
+                // On fastVision, skip duplicate slow generateRaw retry unless the error looks like role alternation
+                const needRoleRetry = !fastVision || /role|alternat|400|system/i.test(String(lastErr?.message || ''));
+                if (needRoleRetry) {
+                    onVisionProgress?.('Role-Safe Multimodal (generateRaw)');
+                    const rRoleVis = await runRoleAlternatingMainApi({
+                        allowPrefill: false,
+                        pathName: 'main_api_role_safe',
+                        prevErrNote: lastErr?.message || '',
+                        visionMode: 'only',
+                    });
+                    if (rRoleVis.text) return rRoleVis.text;
+                    lastErr = rRoleVis.err || lastErr;
+                    if (visionSignal?.aborted) throw lastErr;
+                }
             }
             const rDirectVis = await runDirectChatCompletionVision(lastErr?.message || '');
             if (rDirectVis.text) return rDirectVis.text;
             lastErr = rDirectVis.err || lastErr;
+            if (visionSignal?.aborted) throw lastErr;
+
+            if (tryDirectRawFirst) {
+                onVisionProgress?.('Native Quiet Vision (fallback)');
+                const rQuietVisLate = await runQuietMainApi(lastErr?.message || '', 'only');
+                if (rQuietVisLate.text) return rQuietVisLate.text;
+                lastErr = rQuietVisLate.err || lastErr;
+                if (visionSignal?.aborted) throw lastErr;
+            }
             if (requireVision) {
                 const detail = lastErr?.message ? ` (${lastErr.message})` : '';
                 throw new Error(
@@ -2531,24 +2652,28 @@ async function inspectImageWithVision(item, hint = '', opts = {}) {
     }
 
     const customVisionInst = String(settings.visionPrompt || DEFAULT_VISION_INSPECT_PROMPT).trim() || DEFAULT_VISION_INSPECT_PROMPT;
-    const sys = `[IMAGE PIXEL INSPECTION ONLY — IGNORE PREVIOUS CHAT SCENES]
+    const sys = `[FULL-DETAIL IMAGE INSPECTION & MESSAGE READING — FOLLOW ACTIVE PRESET ABOVE]
 You are inspecting the attached photo directly. Follow the active preset above as #1 authority.
 ${customVisionInst}
-Do NOT guess or invent details from chat history or text.
+Do NOT invent objects that aren't in the pixels, and NEVER omit the unspoken message, mood, gaze/body-language intent, or visible text that the image wants to send to the viewer.
 If NO image is attached or you cannot see an image, reply ONLY with: NO_IMAGE_VISIBLE
-Output ONLY the plain description (no markdown, no bullets, no preamble).`;
+Output ONLY the plain description and message reading (no markdown, no bullets, no preamble).`;
 
-    const user = 'Describe the exact concrete visual details you actually see in the attached image pixels — including the subject\'s full physical build, proportions, silhouette, pose, clothing fit/coverage, lighting, and setting.';
+    const user = 'Describe EVERYTHING visible in the attached image in rich, unedited detail — the subject\'s full physical build, curves, proportions, posture, expression, gaze, exact clothing fit/exposure, lighting, setting, and any visible text — AND clearly state the exact message, subtext, mood, and intent this image wants to send to the viewer.';
 
     try {
-        const raw = await callLLM(sys, user, 460, {
+        const raw = await callLLM(sys, user, 850, {
             preferPresetSandwich: true,
             strictJson: false,
             includeRecentChat: false,
             imageDataUrl: dataUrl,
             requireVision: true,
+            fastVision: Boolean(opts?.fastVision),
+            visionTimeoutMs: opts?.timeoutMs || 90000,
+            signal: opts?.signal || null,
+            onVisionProgress: opts?.onProgress || null,
         });
-        const cleaned = stripReasoningBlocks(raw).replace(/^["'`]+|["'`]+$/g, '').trim().slice(0, 1100);
+        const cleaned = stripReasoningBlocks(raw).replace(/^["'`]+|["'`]+$/g, '').trim().slice(0, 1600);
         if (cleaned.length >= 12 && !isImageNotSeenResponse(cleaned)) {
             if (typeof item === 'object') item.visionDesc = cleaned;
             return cleaned;
@@ -2809,14 +2934,286 @@ function syncExtensionPromptsToChat(ig = state.igCache) {
     return { plotInjected, proseInjected };
 }
 
-async function generatePlotOutlineWithLLM(premise, endgame = '', beatCount = 6, existingTitle = '') {
+function isMeaningfulPlotBeat(beat) {
+    if (!beat || typeof beat !== 'object') return false;
+    const title = String(beat.title || '').trim();
+    const goal = String(beat.goal || '').trim();
+    const twist = String(beat.twist || '').trim();
+    const trigger = String(beat.trigger || '').trim();
+    const notes = String(beat.notes || '').trim();
+    if (goal || twist || trigger || notes) return true;
+    return Boolean(title && !/^Beat\s+\d+$/i.test(title));
+}
+
+function parseUserSeedBeats(userBeatsText = '', existingBeats = [], includeExisting = true) {
+    const seeds = [];
+    const seenKeys = new Set();
+
+    const normKey = (str) => String(str || '')
+        .toLowerCase()
+        .replace(/[^a-z0-9]+/g, ' ')
+        .trim();
+
+    const pushSeed = (seed) => {
+        const textKey = normKey(seed.text);
+        const titleKey = normKey(seed.title);
+        const primaryKey = titleKey || textKey;
+        if (!primaryKey || seenKeys.has(primaryKey) || (textKey && seenKeys.has(textKey))) return;
+        seenKeys.add(primaryKey);
+        if (textKey) seenKeys.add(textKey);
+        seeds.push(seed);
+    };
+
+    if (includeExisting && Array.isArray(existingBeats)) {
+        for (const b of existingBeats) {
+            if (!isMeaningfulPlotBeat(b)) continue;
+            const title = String(b.title || '').trim();
+            const goal = String(b.goal || '').trim();
+            const twist = String(b.twist || '').trim();
+            const trigger = String(b.trigger || '').trim();
+            const notes = String(b.notes || '').trim();
+            const act = String(b.act || '').trim();
+            const parts = [title, goal ? `Goal: ${goal}` : '', twist ? `Twist: ${twist}` : '', trigger ? `Trigger: ${trigger}` : '']
+                .filter(Boolean);
+            pushSeed({
+                text: parts.join(' — '),
+                act,
+                title,
+                goal,
+                twist,
+                trigger,
+                status: b.status || 'pending',
+                progress: Number.isFinite(Number(b.progress)) ? Number(b.progress) : 0,
+                notes,
+                source: 'timeline',
+            });
+        }
+    }
+
+    const lines = String(userBeatsText || '').split(/\r?\n/);
+    for (const rawLine of lines) {
+        const cleaned = rawLine
+            .trim()
+            .replace(/^(?:beat\s*#?\d+\s*[:.)\-–—]\s*|\d+\s*[:.)\-–—]\s*|[-*•▸▪]+\s*)/i, '')
+            .trim();
+        if (!cleaned) continue;
+        pushSeed({
+            text: cleaned,
+            act: '',
+            title: cleaned.length <= 72 ? cleaned : cleaned.slice(0, 72).trim(),
+            goal: cleaned,
+            twist: '',
+            trigger: '',
+            status: 'pending',
+            progress: 0,
+            notes: '',
+            source: 'input',
+        });
+    }
+
+    return seeds.slice(0, 12);
+}
+
+function buildChatHistoryPlotDigest(messages, maxChars = 6000) {
+    const cleanList = (Array.isArray(messages) ? messages : [])
+        .map((m, idx) => {
+            if (!m || typeof m !== 'object') return null;
+            if (m.is_system) return null;
+            const rawText = typeof m.mes === 'string'
+                ? m.mes
+                : (Array.isArray(m.swipes) && typeof m.swipes[m.swipe_id || 0] === 'string'
+                    ? m.swipes[m.swipe_id || 0]
+                    : (typeof m.content === 'string' ? m.content : (typeof m.text === 'string' ? m.text : '')));
+            const text = String(rawText || '')
+                .replace(/<think>[\s\S]*?<\/think>/gi, ' ')
+                .replace(/<[^>]+>/g, ' ')
+                .replace(/\s+/g, ' ')
+                .trim();
+            if (!text) return null;
+            const speaker = String(m.name || (m.is_user || m.role === 'user' ? 'User' : (m.role === 'assistant' ? 'Character' : 'Speaker'))).trim();
+            return { index: idx + 1, speaker, text };
+        })
+        .filter(Boolean);
+
+    if (!cleanList.length) {
+        return { messageCount: 0, sampledCount: 0, speakers: [], digest: '' };
+    }
+
+    const speakers = [...new Set(cleanList.map((m) => m.speaker))].slice(0, 8);
+    const total = cleanList.length;
+
+    // Sample chronologically across the entire story arc so beginning, middle turning points, and ending are all visible!
+    const maxSamples = Math.min(total, 28);
+    const selectedIndices = new Set();
+    if (total <= maxSamples) {
+        for (let i = 0; i < total; i++) selectedIndices.add(i);
+    } else {
+        // Always include opening (first 3), ending (last 4), and evenly spaced turning points across the middle
+        for (let i = 0; i < 3; i++) selectedIndices.add(i);
+        for (let i = total - 4; i < total; i++) selectedIndices.add(i);
+        const midSlots = maxSamples - selectedIndices.size;
+        for (let s = 1; s <= midSlots; s++) {
+            const idx = Math.round(2 + ((total - 6) * s) / (midSlots + 1));
+            if (idx >= 0 && idx < total) selectedIndices.add(idx);
+        }
+    }
+
+    const ordered = [...selectedIndices].sort((a, b) => a - b).map((i) => cleanList[i]);
+    const perMsgBudget = Math.max(120, Math.min(340, Math.floor((maxChars - 300) / Math.max(1, ordered.length))));
+    const lines = [];
+    let used = 0;
+    for (const item of ordered) {
+        const snippet = item.text.length > perMsgBudget
+            ? `${item.text.slice(0, perMsgBudget - 1).trim()}…`
+            : item.text;
+        const line = `[Msg #${item.index}/${total}] ${item.speaker}: ${snippet}`;
+        if (used + line.length + 1 > maxChars && lines.length >= 4) break;
+        lines.push(line);
+        used += line.length + 1;
+    }
+
+    return {
+        messageCount: total,
+        sampledCount: lines.length,
+        speakers,
+        digest: lines.join('\n'),
+    };
+}
+
+function parseChatHistoryJsonl(rawText, options = {}) {
+    const maxChars = Math.max(1000, Math.min(12000, Number(options.maxChars) || 6000));
+    const text = String(rawText || '').replace(/^\uFEFF/, '').trim();
+    if (!text) {
+        throw new Error('Chat history file is empty.');
+    }
+
+    let messages = [];
+    let headerMeta = null;
+
+    // 1) Try standard JSON array or wrapper object ({ chat: [...] } / { messages: [...] })
+    if (text.startsWith('[')) {
+        try {
+            const arr = JSON.parse(text);
+            if (Array.isArray(arr)) messages = arr;
+        } catch (_) {}
+    } else if (text.startsWith('{') && !text.includes('\n')) {
+        try {
+            const obj = JSON.parse(text);
+            if (Array.isArray(obj?.chat)) messages = obj.chat;
+            else if (Array.isArray(obj?.messages)) messages = obj.messages;
+            else if (obj && (typeof obj.mes === 'string' || typeof obj.content === 'string')) messages = [obj];
+        } catch (_) {}
+    }
+
+    // 2) Parse JSONL (SillyTavern / TauriTavern native .jsonl chat format)
+    if (!messages.length) {
+        const lines = text.split(/\r?\n/).map((l) => l.trim()).filter(Boolean);
+        let parsedAnyJson = false;
+        for (const line of lines) {
+            if (!line.startsWith('{')) continue;
+            try {
+                const obj = JSON.parse(line);
+                parsedAnyJson = true;
+                // SillyTavern line 1 metadata header has user_name/character_name and no mes/content
+                if (
+                    obj
+                    && typeof obj.mes !== 'string'
+                    && typeof obj.content !== 'string'
+                    && !Array.isArray(obj.swipes)
+                    && (obj.character_name || obj.user_name || obj.chat_metadata)
+                ) {
+                    headerMeta = obj;
+                    continue;
+                }
+                if (obj && !obj.is_system) {
+                    messages.push(obj);
+                }
+            } catch (_) {
+                // Skip truncated/corrupt line gracefully
+            }
+        }
+
+        // 3) Plain-text fallback ("Name: message" transcript)
+        if (!parsedAnyJson && !messages.length) {
+            for (const line of lines) {
+                const match = line.match(/^([^:]{1,40}):\s+(.+)$/);
+                if (match) {
+                    messages.push({ name: match[1].trim(), mes: match[2].trim(), is_system: false });
+                } else if (line.length > 6) {
+                    messages.push({ name: 'Narrator', mes: line, is_system: false });
+                }
+            }
+        }
+    }
+
+    const built = buildChatHistoryPlotDigest(messages, maxChars);
+    if (!built.messageCount) {
+        throw new Error('Could not find any readable chat messages in that .jsonl / chat file.');
+    }
+
+    const metaSpeakers = [];
+    if (headerMeta?.user_name) metaSpeakers.push(String(headerMeta.user_name).trim());
+    if (headerMeta?.character_name) metaSpeakers.push(String(headerMeta.character_name).trim());
+
+    return {
+        messageCount: built.messageCount,
+        sampledCount: built.sampledCount,
+        speakers: built.speakers.length ? built.speakers : metaSpeakers,
+        characterName: String(headerMeta?.character_name || '').trim(),
+        userName: String(headerMeta?.user_name || '').trim(),
+        digest: built.digest,
+    };
+}
+
+function getLiveChatPlotDigest(maxChars = 6000) {
+    const ctx = getCtx();
+    const chat = Array.isArray(ctx?.chat) ? ctx.chat : [];
+    return buildChatHistoryPlotDigest(chat, maxChars);
+}
+
+async function generatePlotOutlineWithLLM(premise, endgame = '', beatCount = 6, existingTitle = '', options = {}) {
     const info = getCharInfo();
     const userInfo = getUserInfo();
     const loreCtx = getCharacterLoreContext(2000);
-    const count = Math.max(3, Math.min(12, Math.round(Number(beatCount) || 6)));
     const cleanPremise = String(premise || '').trim();
     const cleanEndgame = String(endgame || '').trim();
-    if (!cleanPremise) throw new Error('Describe your plot idea or premise first.');
+    const userBeatsText = String(options.userBeatsText || '').trim();
+    const existingBeats = Array.isArray(options.existingBeats) ? options.existingBeats : [];
+    const useExistingBeats = options.useExistingBeats !== false;
+    const seedBeats = parseUserSeedBeats(userBeatsText, existingBeats, useExistingBeats);
+
+    const chatHistoryDigest = String(options.chatHistoryDigest || '').trim();
+    const chatHistoryLabel = String(options.chatHistoryLabel || '').trim();
+    const replayMode = ['enhance', 'faithful', 'fresh'].includes(options.replayMode)
+        ? options.replayMode
+        : (chatHistoryDigest ? 'enhance' : 'fresh');
+
+    if (!cleanPremise && !seedBeats.length && !cleanEndgame && !chatHistoryDigest) {
+        throw new Error('Write a premise, give at least one beat, or load a .jsonl / chat history first.');
+    }
+
+    const matchUserBeatsCount = Boolean(options.matchUserBeatsCount || beatCount === 'match');
+    let count;
+    if (matchUserBeatsCount && seedBeats.length > 0) {
+        count = Math.max(1, Math.min(12, seedBeats.length));
+    } else {
+        const requested = Math.max(3, Math.min(12, Math.round(Number(beatCount) || 6)));
+        count = seedBeats.length > 0 ? Math.min(12, Math.max(requested, seedBeats.length)) : requested;
+    }
+
+    const seedBeatRules = seedBeats.length
+        ? (count === seedBeats.length
+            ? `- AUTHOR'S MANDATORY BEATS (${seedBeats.length} given): You MUST structure these EXACT ${seedBeats.length} author-given beats in their EXACT chronological order (1-to-1). Flesh each one out with concrete Act, Title, Scene Goal, Twist/Secret, and Completion Trigger while keeping every specific event, dynamic, kink, conflict, and spoiler the author gave — NEVER replace, skip, censor, or reorder any author beat.`
+            : `- AUTHOR'S MANDATORY BEATS (${seedBeats.length} given out of ${count} total): You MUST include EVERY SINGLE ONE of the author's ${seedBeats.length} beats in their EXACT chronological order — NEVER skip, merge away, censor, or reorder them. Weave the remaining ${count - seedBeats.length} connecting/escalation beats naturally around/between the author's anchor beats so every author beat hits with maximum dramatic payoff.`)
+        : '';
+
+    const replayRules = chatHistoryDigest
+        ? (replayMode === 'faithful'
+            ? `- CHAT HISTORY REPLAY MODE (FAITHFUL): Extract and map the actual chronological story arc from the provided chat history into clean, playable beats so the author can replay the story faithfully with full continuity and concrete progress triggers.`
+            : replayMode === 'enhance'
+                ? `- CHAT HISTORY REPLAY & ENHANCE MODE: Use the provided chat history as the story spine to REPLAY AND ENHANCE — keep the iconic scenes, character dynamics, secrets, and turning points from the chat history, while tightening the pacing, deepening tension/chemistry/twists, weaving in any author beats/endgame below, and upgrading weak transitions for an even better replay.`
+                : `- CHAT HISTORY CONTINUITY MODE: Treat the provided chat history as established backstory/continuity, and structure the NEW forward story arc that builds directly out of it.`)
+        : '';
 
     const sys = `You are a master story-arc architect structuring a roleplay plot for the author (spoilers are WANTED and expected — be concrete, specific, and direct, never vague).
 Follow the active Chat Completion Preset above as #1 authority for tone, genre, world rules, and boundaries.
@@ -2825,41 +3222,214 @@ Return ONLY valid JSON:
 Rules:
 - Create EXACTLY ${count} tightly structured sequential beats spanning Act 1, Act 2, Act 3, Climax, and Epilogue (proportional to ${count}).
 - Every beat MUST have a specific, playable scene goal, clear progression from the previous beat, and a concrete completion trigger so progress can be tracked from 0% to 100%.
-- Include the author's planned twists and endgame explicitly (zero mystery-box vagueness).`;
+- Include the author's planned twists and endgame explicitly (zero mystery-box vagueness).${seedBeatRules ? `\n${seedBeatRules}` : ''}${replayRules ? `\n${replayRules}` : ''}`;
+
+    const seedBeatBlock = seedBeats.length
+        ? [
+            `AUTHOR'S MANDATORY STORY BEATS (MUST USE ALL ${seedBeats.length} IN THIS EXACT ORDER):`,
+            ...seedBeats.map((b, i) => `${i + 1}. ${b.act ? `[${b.act}] ` : ''}${b.text}${b.status === 'done' ? ' [ALREADY COMPLETED IN RP — keep canonical past intact]' : ''}`),
+        ].join('\n')
+        : '';
+
+    const historyBlock = chatHistoryDigest
+        ? [
+            `SOURCE CHAT HISTORY${chatHistoryLabel ? ` (${chatHistoryLabel})` : ''} [Mode: ${replayMode.toUpperCase()}]:`,
+            chatHistoryDigest,
+        ].join('\n')
+        : '';
 
     const user = [
         loreCtx ? `Character & World Context (${info.name} & ${userInfo.name}):\n${loreCtx}` : `Characters: ${info.name} and ${userInfo.name}`,
         existingTitle ? `Working Arc Title: ${existingTitle}` : '',
-        `Author's Plot Premise / Setup:\n${cleanPremise}`,
+        cleanPremise ? `Author's Plot Premise / Setup:\n${cleanPremise}` : '',
+        seedBeatBlock,
         cleanEndgame ? `Author's Planned Endgame / Twists (include explicitly):\n${cleanEndgame}` : '',
-        `Structure this into ${count} perfectly paced sequential beats now.`,
+        historyBlock,
+        seedBeats.length
+            ? `Structure the full ${count}-beat story arc around ALL ${seedBeats.length} author beats in exact order now.`
+            : (chatHistoryDigest
+                ? `Structure this ${replayMode === 'enhance' ? 'replayed & enhanced' : replayMode === 'faithful' ? 'faithful replay' : 'continuation'} story into ${count} tightly paced sequential beats now.`
+                : `Structure this into ${count} perfectly paced sequential beats now.`),
     ].filter(Boolean).join('\n\n');
 
-    const raw = await callLLM(sys, user, 900, {
+    const raw = await callLLM(sys, user, 1200, {
         preferPresetSandwich: true,
         strictJson: true,
-        includeRecentChat: true,
+        includeRecentChat: !chatHistoryDigest,
         continuationPrefill: '{"title": "',
     });
     const obj = cleanJsonBlock(raw);
     const rawBeats = Array.isArray(obj.beats) ? obj.beats : [];
     if (!rawBeats.length) throw new Error('LLM did not return any plot beats.');
 
-    const beats = rawBeats.slice(0, 12).map((b, idx) => ({
-        id: uid('beat'),
-        act: String(b?.act || `Act ${Math.min(3, Math.floor(idx / 2) + 1)}`).trim(),
-        title: String(b?.title || `Beat ${idx + 1}`).trim(),
-        goal: String(b?.goal || '').trim(),
-        twist: String(b?.twist || '').trim(),
-        trigger: String(b?.trigger || '').trim(),
-        status: idx === 0 ? 'active' : 'pending',
-        progress: idx === 0 ? 10 : 0,
-        notes: '',
-    }));
+    // Preserve completed status/notes if an existing timeline beat was already marked done
+    const completedSeeds = seedBeats.filter((s) => s.source === 'timeline' && s.status === 'done');
+    const beats = rawBeats.slice(0, 12).map((b, idx) => {
+        const title = String(b?.title || `Beat ${idx + 1}`).trim();
+        const goal = String(b?.goal || '').trim();
+        const matchedDone = completedSeeds.find((s) => {
+            const st = String(s.title || '').toLowerCase();
+            return st && (title.toLowerCase().includes(st) || st.includes(title.toLowerCase()) || goal.toLowerCase().includes(st));
+        });
+        return {
+            id: uid('beat'),
+            act: String(b?.act || `Act ${Math.min(3, Math.floor(idx / 2) + 1)}`).trim(),
+            title,
+            goal,
+            twist: String(b?.twist || '').trim(),
+            trigger: String(b?.trigger || '').trim(),
+            status: matchedDone ? 'done' : 'pending',
+            progress: matchedDone ? 100 : 0,
+            notes: matchedDone ? matchedDone.notes : '',
+        };
+    });
+
+    // Ensure the first non-done beat is set active
+    const firstPending = beats.find((b) => b.status !== 'done');
+    if (firstPending) {
+        firstPending.status = 'active';
+        if (firstPending.progress <= 0) firstPending.progress = 10;
+    }
 
     return {
         title: String(obj.title || existingTitle || 'Story Arc').trim(),
         beats,
+        usedSeedBeatsCount: seedBeats.length,
+        usedChatHistory: Boolean(chatHistoryDigest),
+    };
+}
+
+async function refinePlotWithLLM(plotRaw, instruction, options = {}) {
+    const plot = normalizePlotData(plotRaw);
+    const cleanInstruction = String(instruction || '').trim();
+    if (!cleanInstruction) throw new Error('Tell the AI what you want to change or enhance in the plot.');
+    if (!plot.beats.length) throw new Error('Generate or add at least one beat before editing with AI.');
+
+    const info = getCharInfo();
+    const userInfo = getUserInfo();
+    const loreCtx = getCharacterLoreContext(1500);
+    const chatHistoryDigest = String(options.chatHistoryDigest || plot.importedChatDigest || '').trim();
+
+    const currentBeatsText = plot.beats.map((b, i) => [
+        `#${i + 1} [${b.act}] "${b.title}" (${b.status.toUpperCase()} ${b.progress}%)`,
+        b.goal ? `  Goal: ${b.goal}` : '',
+        b.twist ? `  Twist: ${b.twist}` : '',
+        b.trigger ? `  Trigger: ${b.trigger}` : '',
+        b.notes ? `  Notes: ${b.notes}` : '',
+    ].filter(Boolean).join('\n')).join('\n');
+
+    const sys = `You are a master story-arc editor refining an existing roleplay plot outline per the author's exact instructions (spoilers are WANTED and expected — be concrete and direct).
+Follow the active Chat Completion Preset above as #1 authority for tone, genre, world rules, and boundaries.
+Return ONLY valid JSON:
+{"title": "Arc Title", "beats": [{"keepIndex": 1, "act": "Act 1", "title": "Short Beat Title", "goal": "Concrete scene/event", "twist": "Secret/turning point or empty string", "trigger": "Clear cue that finishes this beat"}]}
+Rules:
+- Apply the author's requested edits faithfully while keeping untouched beats intact.
+- If a beat is derived from an existing beat #k, set "keepIndex": k (1-based) so its progress/status is preserved; if it is a brand-new beat you added, set "keepIndex": 0.
+- Do NOT censor, soften, or skip anything the author asked for. Return between 1 and 12 beats.`;
+
+    const user = [
+        loreCtx ? `Characters (${info.name} & ${userInfo.name}):\n${loreCtx}` : `Characters: ${info.name} and ${userInfo.name}`,
+        plot.title ? `Current Arc Title: ${plot.title}` : '',
+        plot.premise ? `Premise: ${plot.premise}` : '',
+        plot.endgame ? `Endgame / Twists: ${plot.endgame}` : '',
+        plot.userBeatsInput ? `Author's Original Seed Beats:\n${plot.userBeatsInput}` : '',
+        chatHistoryDigest ? `Reference Chat History Excerpt:\n${chatHistoryDigest.slice(0, 3200)}` : '',
+        `CURRENT STRUCTURED PLOT (${plot.beats.length} beats):\n${currentBeatsText}`,
+        `AUTHOR'S EDIT INSTRUCTION:\n${cleanInstruction}`,
+        'Return the complete updated JSON plot outline now.',
+    ].filter(Boolean).join('\n\n');
+
+    const raw = await callLLM(sys, user, 1200, {
+        preferPresetSandwich: true,
+        strictJson: true,
+        includeRecentChat: false,
+        continuationPrefill: '{"title": "',
+    });
+    const obj = cleanJsonBlock(raw);
+    const rawBeats = Array.isArray(obj.beats) ? obj.beats : [];
+    if (!rawBeats.length) throw new Error('AI editor did not return any updated beats.');
+
+    const updatedBeats = rawBeats.slice(0, 12).map((b, idx) => {
+        const keepIdx = Number(b?.keepIndex);
+        const orig = Number.isInteger(keepIdx) && keepIdx >= 1 && keepIdx <= plot.beats.length
+            ? plot.beats[keepIdx - 1]
+            : null;
+        return {
+            id: orig?.id || uid('beat'),
+            act: String(b?.act || orig?.act || `Act ${Math.min(3, Math.floor(idx / 2) + 1)}`).trim(),
+            title: String(b?.title || orig?.title || `Beat ${idx + 1}`).trim(),
+            goal: String(b?.goal || '').trim(),
+            twist: String(b?.twist || '').trim(),
+            trigger: String(b?.trigger || '').trim(),
+            status: orig?.status || 'pending',
+            progress: orig ? orig.progress : 0,
+            notes: orig?.notes || '',
+        };
+    });
+
+    if (!updatedBeats.some((b) => b.status === 'active')) {
+        const firstPending = updatedBeats.find((b) => b.status !== 'done');
+        if (firstPending) {
+            firstPending.status = 'active';
+            if (firstPending.progress <= 0) firstPending.progress = 10;
+        }
+    }
+
+    return {
+        title: String(obj.title || plot.title || 'Story Arc').trim(),
+        beats: updatedBeats,
+    };
+}
+
+async function refineSinglePlotBeatWithLLM(plotRaw, beatIndex, instruction) {
+    const plot = normalizePlotData(plotRaw);
+    const idx = Number(beatIndex);
+    if (!Number.isInteger(idx) || idx < 0 || idx >= plot.beats.length) {
+        throw new Error('Selected beat not found.');
+    }
+    const cleanInstruction = String(instruction || '').trim();
+    if (!cleanInstruction) throw new Error('Tell the AI how to edit this beat.');
+
+    const target = plot.beats[idx];
+    const prev = idx > 0 ? plot.beats[idx - 1] : null;
+    const next = idx < plot.beats.length - 1 ? plot.beats[idx + 1] : null;
+    const info = getCharInfo();
+    const userInfo = getUserInfo();
+
+    const sys = `You are a story-arc editor revising ONE single story beat inside a larger roleplay plot per the author's exact instructions.
+Follow the active Chat Completion Preset above as #1 authority.
+Return ONLY valid JSON:
+{"act": "Act X", "title": "Updated Beat Title", "goal": "Updated concrete scene goal", "twist": "Updated secret/turning point or empty string", "trigger": "Updated concrete completion trigger"}
+Rules:
+- Keep continuity seamless with the previous beat and next beat.
+- Apply the author's requested change directly, explicitly, and without softening or vagueness.`;
+
+    const user = [
+        `Characters: ${info.name} and ${userInfo.name}`,
+        plot.title ? `Arc Title: ${plot.title}` : '',
+        plot.premise ? `Premise: ${plot.premise}` : '',
+        plot.endgame ? `Endgame: ${plot.endgame}` : '',
+        prev ? `PREVIOUS BEAT (#${idx}): [${prev.act}] ${prev.title} — ${prev.goal}` : '',
+        `TARGET BEAT TO EDIT (#${idx + 1}):\nAct: ${target.act}\nTitle: ${target.title}\nGoal: ${target.goal}\nTwist: ${target.twist}\nTrigger: ${target.trigger}`,
+        next ? `NEXT BEAT (#${idx + 2}): [${next.act}] ${next.title} — ${next.goal}` : '',
+        `AUTHOR'S EDIT INSTRUCTION FOR BEAT #${idx + 1}:\n${cleanInstruction}`,
+        'Return the revised beat JSON now.',
+    ].filter(Boolean).join('\n\n');
+
+    const raw = await callLLM(sys, user, 450, {
+        preferPresetSandwich: true,
+        strictJson: true,
+        includeRecentChat: false,
+        continuationPrefill: '{"act": "',
+    });
+    const obj = cleanJsonBlock(raw);
+    return {
+        ...target,
+        act: String(obj.act || target.act).trim(),
+        title: String(obj.title || target.title).trim(),
+        goal: String(obj.goal !== undefined ? obj.goal : target.goal).trim(),
+        twist: String(obj.twist !== undefined ? obj.twist : target.twist).trim(),
+        trigger: String(obj.trigger !== undefined ? obj.trigger : target.trigger).trim(),
     };
 }
 
@@ -3048,7 +3618,7 @@ async function generateAiCommentsForPost(post, userComment = '', commentDirectio
     const sys = `Write hyper-realistic, lively Instagram comments strictly as valid JSON: {"comments": [{"author": "handle", "text": "comment"}]}.
 COMMENT REALISM & ANTI-SLOP CRAFT:${dir && !isReplyingToUser ? `\n- TOP-PRIORITY USER COMMENT DIRECTION (MANDATORY): "${dir}" — Every generated comment MUST follow this direction bluntly, directly, and unmistakably. Do NOT dilute, soften, deflect, or replace it with generic workplace small talk or unrelated safe compliments.` : ''}
 - Prioritize the active preset's language, dialect, slang, cultural rhythm (e.g. natural Malaysian Manglish/Malay/English if that fits her world), and tone above everything else.${igVoiceGuide ? `\n${igVoiceGuide}` : ''}
-- REACT TO SPECIFIC DETAILS visible in the photo, outfit, pose, lighting, location, or caption — NEVER write generic AI-slop like "Nice pic!", "Love the vibes!", "Looking great!", or "So pretty!" without referencing something specific.
+- REACT TO SPECIFIC DETAILS visible in the photo — the body, outfit, pose, gaze, visible text, AND the unspoken message/intent/vibe the image is sending — NEVER write generic AI-slop like "Nice pic!", "Love the vibes!", "Looking great!", or "So pretty!" without reacting directly to what the photo shows and means.
 - Vary length, punctuation, and personality across commenters: real IG comments range from 3-word blunt reactions to playful banter, teasing questions, workplace inside jokes, or bold/flirty/thirsty admiration when the photo, direction, or preset calls for it.
 - NEVER repeat handles, jokes, or opening words already present in existing comments.
 - ${addressingRule}`;
@@ -4530,7 +5100,15 @@ function openUserPostModal(ig, defaultFormat = 'post', defaultAuthorType = 'user
     fmtPostBtn.addEventListener('click', () => { chosenFormat = 'post'; syncComposerLabels(); });
     fmtStoryBtn.addEventListener('click', () => { chosenFormat = 'story'; syncComposerLabels(); });
 
-    const renderVisionBox = (stateMode, text = '') => {
+    let activeVisionPromise = null;
+    let activeVisionAbort = null;
+    let activeVisionTimer = null;
+
+    const stopVisionTimer = () => {
+        if (activeVisionTimer) { clearInterval(activeVisionTimer); activeVisionTimer = null; }
+    };
+
+    const renderVisionBox = (stateMode, text = '', canCancel = false) => {
         if (!stateMode) {
             visionBox.style.display = 'none';
             visionBox.innerHTML = '';
@@ -4539,7 +5117,15 @@ function openUserPostModal(ig, defaultFormat = 'post', defaultAuthorType = 'user
         visionBox.style.display = '';
         visionBox.className = `crp-vision-box ${stateMode}`;
         if (stateMode === 'loading') {
-            visionBox.innerHTML = `<div class="crp-vision-head">👁️ Gemma 4 Vision is looking at this photo...</div>`;
+            visionBox.innerHTML = `
+                <div class="crp-row-between" style="gap:8px;align-items:center;">
+                    <div class="crp-vision-head" id="crp-up-vis-progress">${escHtml(text || '👁️ Gemma 4 Vision is looking at this photo...')}</div>
+                    ${canCancel ? `<button type="button" class="crp-btn crp-btn-sm crp-btn-danger" id="crp-up-vis-cancel" style="padding:2px 8px;font-size:10px;">Cancel</button>` : ''}
+                </div>
+            `;
+            visionBox.querySelector('#crp-up-vis-cancel')?.addEventListener('click', () => {
+                activeVisionAbort?.abort();
+            });
         } else if (stateMode === 'ok') {
             visionBox.innerHTML = `
                 <div class="crp-vision-head">👁️ Gemma 4 Vision sees (active for comments &amp; caption):</div>
@@ -4555,37 +5141,67 @@ function openUserPostModal(ig, defaultFormat = 'post', defaultAuthorType = 'user
 
     const runVisionInspect = async ({ silentToast = false } = {}) => {
         if (!uploadedDataUrl) return '';
+        if (activeVisionPromise) return activeVisionPromise;
+        activeVisionAbort = typeof AbortController === 'function' ? new AbortController() : null;
+        const startedAt = Date.now();
+        let stageLabel = 'Starting Vision';
         visionScanBtn.disabled = true;
         visionScanBtn.textContent = '👁️ Scanning...';
-        renderVisionBox('loading');
+        renderVisionBox('loading', `👁️ Gemma 4 Vision scanning (0s · ${stageLabel})...`, true);
         statusEl.textContent = 'Gemma 4 Vision is inspecting the photo pixels...';
         statusEl.className = 'crp-status';
-        try {
-            const tempItem = { dataUrl: uploadedDataUrl, visionDesc: '' };
-            const desc = await inspectImageWithVision(tempItem, '', { forceRefresh: true, throwOnFailure: true });
-            uploadedVisionDesc = tempItem.visionDesc || desc || '';
-            renderVisionBox('ok', uploadedVisionDesc);
-            statusEl.textContent = `👁️ Vision scanned via ${state.lastPresetRun?.path || 'active API'}!`;
-            statusEl.className = 'crp-status ok';
-            return uploadedVisionDesc;
-        } catch (err) {
-            uploadedVisionDesc = '';
-            const msg = err?.message || String(err);
-            renderVisionBox('err', msg);
-            statusEl.textContent = `Vision failed: ${msg}`;
-            statusEl.className = 'crp-status err';
-            if (!silentToast) window.toastr?.warning?.(msg, 'Gemma 4 Vision');
-            throw err;
-        } finally {
-            visionScanBtn.disabled = false;
-            visionScanBtn.textContent = '👁️ Inspect Photo';
-        }
+        const tick = () => {
+            const secs = Math.floor((Date.now() - startedAt) / 1000);
+            const progEl = visionBox.querySelector('#crp-up-vis-progress');
+            if (progEl) progEl.textContent = `👁️ Gemma 4 Vision scanning (${secs}s · ${stageLabel})...`;
+        };
+        activeVisionTimer = setInterval(tick, 1000);
+        activeVisionPromise = (async () => {
+            try {
+                const tempItem = { dataUrl: uploadedDataUrl, visionDesc: '' };
+                const desc = await inspectImageWithVision(tempItem, '', {
+                    forceRefresh: true,
+                    throwOnFailure: true,
+                    timeoutMs: 90000,
+                    signal: activeVisionAbort?.signal || null,
+                    onProgress: (stg) => { stageLabel = stg; tick(); },
+                });
+                uploadedVisionDesc = tempItem.visionDesc || desc || '';
+                const secs = Math.max(1, Math.round((Date.now() - startedAt) / 1000));
+                renderVisionBox('ok', uploadedVisionDesc);
+                statusEl.textContent = `👁️ Vision scanned in ${secs}s via ${state.lastPresetRun?.path || 'active API'}!`;
+                statusEl.className = 'crp-status ok';
+                return uploadedVisionDesc;
+            } catch (err) {
+                uploadedVisionDesc = '';
+                const msg = err?.message || String(err);
+                renderVisionBox('err', msg);
+                statusEl.textContent = `Vision failed: ${msg}`;
+                statusEl.className = 'crp-status err';
+                if (!silentToast) window.toastr?.warning?.(msg, 'Gemma 4 Vision');
+                throw err;
+            } finally {
+                stopVisionTimer();
+                activeVisionPromise = null;
+                activeVisionAbort = null;
+                visionScanBtn.disabled = false;
+                visionScanBtn.textContent = '👁️ Inspect Photo';
+            }
+        })();
+        return activeVisionPromise;
     };
 
-    backdrop.querySelector('#crp-up-close').addEventListener('click', () => backdrop.remove());
-    backdrop.addEventListener('click', (e) => { if (e.target === backdrop) backdrop.remove(); });
+    const closeModal = () => {
+        activeVisionAbort?.abort();
+        stopVisionTimer();
+        backdrop.remove();
+    };
+    backdrop.querySelector('#crp-up-close').addEventListener('click', closeModal);
+    backdrop.addEventListener('click', (e) => { if (e.target === backdrop) closeModal(); });
     backdrop.querySelector('#crp-up-pick').addEventListener('click', () => fileInp.click());
     clearBtn.addEventListener('click', () => {
+        activeVisionAbort?.abort();
+        stopVisionTimer();
         uploadedDataUrl = '';
         uploadedVisionDesc = '';
         fileInp.value = '';
@@ -4600,6 +5216,8 @@ function openUserPostModal(ig, defaultFormat = 'post', defaultAuthorType = 'user
     fileInp.addEventListener('change', async () => {
         const f = fileInp.files?.[0];
         if (!f) return;
+        activeVisionAbort?.abort();
+        stopVisionTimer();
         uploadedDataUrl = await fileToDataUrl(f);
         uploadedVisionDesc = '';
         previewEl.innerHTML = `<img src="${uploadedDataUrl}" alt="preview" />`;
@@ -4629,15 +5247,16 @@ function openUserPostModal(ig, defaultFormat = 'post', defaultAuthorType = 'user
                 : `Writing your caption from what Vision saw...`;
             statusEl.className = 'crp-status';
             let cleanCap = '';
+            // Reuse uploadedVisionDesc directly without re-uploading the image a 2nd time (2x faster!)
             if (chosenAuthor === 'char') {
-                cleanCap = await generateCaptionForScene(uploadedVisionDesc || '', chosenFormat, uploadedDataUrl);
+                cleanCap = await generateCaptionForScene(uploadedVisionDesc || '', chosenFormat, uploadedVisionDesc ? '' : uploadedDataUrl);
             } else {
                 const igVoiceGuide = getIgCommentStyleGuide(getSettings());
                 const cap = await callLLM(
-                    `Write ONE casual, realistic Instagram ${chosenFormat === 'story' ? 'story' : 'post'} caption (1-2 short natural sentences) from ${userInfo.name}'s POV reacting to the attached photo. Follow the active preset as #1 priority.${igVoiceGuide ? `\n${igVoiceGuide}` : ''} Output ONLY the caption text.`,
+                    `Write ONE casual, realistic Instagram ${chosenFormat === 'story' ? 'story' : 'post'} caption (1-2 short natural sentences) from ${userInfo.name}'s POV reacting to the photo. Follow the active preset as #1 priority.${igVoiceGuide ? `\n${igVoiceGuide}` : ''} Output ONLY the caption text.`,
                     uploadedVisionDesc ? `What is in the photo:\n${uploadedVisionDesc}\n\nWrite ${userInfo.name}'s casual IG caption.` : `Inspect the photo and write ${userInfo.name}'s casual IG caption.`,
                     140,
-                    { preferPresetSandwich: true, strictJson: false, includeRecentChat: false, imageDataUrl: uploadedDataUrl },
+                    { preferPresetSandwich: true, strictJson: false, includeRecentChat: false, imageDataUrl: uploadedVisionDesc ? '' : uploadedDataUrl },
                 );
                 cleanCap = stripReasoningBlocks(cap).replace(/^["'`]+|["'`]+$/g, '').trim();
             }
@@ -5010,23 +5629,45 @@ function buildPostCardElement(ig, post, onUpdate) {
     el.querySelector('[data-act="vision-scan"]')?.addEventListener('click', async (e) => {
         const btn = e.currentTarget;
         const slot = el.querySelector('[data-act="vision-slot"]');
+        const abortCtrl = typeof AbortController === 'function' ? new AbortController() : null;
+        const startedAt = Date.now();
+        let stageLabel = 'Starting Vision';
         btn.disabled = true;
         btn.textContent = '👁️ Scanning...';
+        const updateProg = () => {
+            const secs = Math.floor((Date.now() - startedAt) / 1000);
+            const progEl = slot?.querySelector('[data-act="vision-prog"]');
+            if (progEl) progEl.textContent = `👁️ Gemma 4 Vision scanning (${secs}s · ${stageLabel})...`;
+        };
         if (slot) {
             slot.style.display = '';
             slot.className = 'crp-vision-box loading';
-            slot.innerHTML = `<div class="crp-vision-head">👁️ Gemma 4 Vision is inspecting this photo...</div>`;
+            slot.innerHTML = `
+                <div class="crp-row-between" style="gap:8px;align-items:center;">
+                    <div class="crp-vision-head" data-act="vision-prog">👁️ Gemma 4 Vision scanning (0s · ${stageLabel})...</div>
+                    <button type="button" class="crp-btn crp-btn-sm crp-btn-danger" data-act="vision-cancel" style="padding:2px 8px;font-size:10px;">Cancel</button>
+                </div>
+            `;
+            slot.querySelector('[data-act="vision-cancel"]')?.addEventListener('click', () => abortCtrl?.abort());
         }
+        const timer = setInterval(updateProg, 1000);
         try {
-            const desc = await inspectImageWithVision(post, post.caption || '', { forceRefresh: true, throwOnFailure: true });
+            const desc = await inspectImageWithVision(post, post.caption || '', {
+                forceRefresh: true,
+                throwOnFailure: true,
+                timeoutMs: 90000,
+                signal: abortCtrl?.signal || null,
+                onProgress: (stg) => { stageLabel = stg; updateProg(); },
+            });
             post.visionDesc = desc;
             await saveIgData(ig);
+            const secs = Math.max(1, Math.round((Date.now() - startedAt) / 1000));
             if (slot) {
                 slot.style.display = '';
                 slot.className = 'crp-vision-box ok';
-                slot.innerHTML = `<div class="crp-vision-head">👁️ Gemma 4 Vision sees (${escHtml(state.lastPresetRun?.path || 'active')}):</div><div class="crp-vision-text">${escHtml(desc)}</div>`;
+                slot.innerHTML = `<div class="crp-vision-head">👁️ Gemma 4 Vision sees (${secs}s · ${escHtml(state.lastPresetRun?.path || 'active')}):</div><div class="crp-vision-text">${escHtml(desc)}</div>`;
             }
-            window.toastr?.success?.('Gemma 4 Vision scanned this photo!', 'CharGram');
+            window.toastr?.success?.(`Gemma 4 Vision scanned this photo in ${secs}s!`, 'CharGram');
             btn.textContent = '👁️ Re-scan';
         } catch (err) {
             const msg = err?.message || String(err);
@@ -5038,6 +5679,7 @@ function buildPostCardElement(ig, post, onUpdate) {
             window.toastr?.error?.(msg, 'Gemma 4 Vision');
             btn.textContent = '👁️ Vision Scan';
         } finally {
+            clearInterval(timer);
             btn.disabled = false;
         }
     });
@@ -6049,24 +6691,61 @@ function renderPlotTab(main, ig, settings) {
         </div>
 
         <div class="crp-ig-card">
-            <div class="crp-ig-card-title"><span>✍️ Plot Architect (Full Author Spoilers Welcome)</span></div>
+            <div class="crp-ig-card-title"><span>✍️ Plot Architect (Beats + .jsonl Replay + Spoilers)</span></div>
             <label class="crp-label">Arc Title
                 <input class="crp-input" id="crp-plot-title" placeholder="e.g. Late-Night Clinic Secret" value="${escHtml(plot.title)}" />
             </label>
-            <label class="crp-label">Premise / Setup / Key Scenes
-                <textarea class="crp-textarea" id="crp-plot-premise" placeholder="Write everything you want to happen in this arc — character dynamics, conflicts, locations, turning points..." style="min-height:68px;">${escHtml(plot.premise)}</textarea>
+            <label class="crp-label">Your Beats / Key Events (1 per line — AI builds the story around EVERY beat you give!)
+                <textarea class="crp-textarea" id="crp-plot-user-beats" placeholder="1. Caught together in the rain outside the clinic&#10;2. Late-night confession in the car&#10;3. Ex-partner sends a blackmail photo&#10;(Give your own beats here — works even without a separate premise!)" style="min-height:76px;">${escHtml(plot.userBeatsInput)}</textarea>
+            </label>
+            ${plot.beats.filter(isMeaningfulPlotBeat).length ? `
+                <label class="crp-row" style="font-size:12px;cursor:pointer;">
+                    <input type="checkbox" id="crp-plot-use-existing" checked />
+                    Also build around my ${plot.beats.filter(isMeaningfulPlotBeat).length} existing timeline beat${plot.beats.filter(isMeaningfulPlotBeat).length === 1 ? '' : 's'} below
+                </label>
+            ` : ''}
+            <label class="crp-label">Premise / Setup / Vibe (Optional if you gave beats or chat history)
+                <textarea class="crp-textarea" id="crp-plot-premise" placeholder="Overall vibe, relationship dynamic, locations, or how you want to enhance the story..." style="min-height:56px;">${escHtml(plot.premise)}</textarea>
             </label>
             <label class="crp-label">Planned Twists &amp; Endgame (Spoilers Encouraged)
-                <textarea class="crp-textarea" id="crp-plot-endgame" placeholder="Exact twists, secrets, climax, and ending you want the story to build toward..." style="min-height:54px;">${escHtml(plot.endgame)}</textarea>
+                <textarea class="crp-textarea" id="crp-plot-endgame" placeholder="Exact twists, secrets, climax, and ending you want the story to build toward..." style="min-height:48px;">${escHtml(plot.endgame)}</textarea>
             </label>
-            <div class="crp-row" style="gap:8px;align-items:center;">
+
+            <div style="border:1px solid #2b2b34;border-radius:8px;padding:8px 10px;background:#141418;display:flex;flex-direction:column;gap:6px;">
+                <div class="crp-row" style="justify-content:space-between;align-items:center;flex-wrap:wrap;gap:6px;">
+                    <span style="font-size:12px;font-weight:700;color:#e5e7eb;">📜 Replay / Enhance from Chat History (.jsonl)</span>
+                    <select class="crp-select" id="crp-plot-replay-mode" style="width:auto;padding:3px 7px;font-size:11px;">
+                        <option value="enhance" ${plot.replayMode === 'enhance' ? 'selected' : ''}>Replay &amp; Enhance Story</option>
+                        <option value="faithful" ${plot.replayMode === 'faithful' ? 'selected' : ''}>Faithful Replay</option>
+                        <option value="fresh" ${plot.replayMode === 'fresh' ? 'selected' : ''}>Continuity / Sequel Arc</option>
+                    </select>
+                </div>
+                <div class="crp-row" style="flex-wrap:wrap;gap:6px;align-items:center;">
+                    <input type="file" id="crp-plot-jsonl-file" accept=".jsonl,.json,.txt" style="display:none;" />
+                    <button type="button" class="crp-btn crp-btn-sm" id="crp-plot-import-jsonl">📂 Import .jsonl Chat</button>
+                    <label class="crp-row" style="font-size:11px;cursor:pointer;gap:4px;">
+                        <input type="checkbox" id="crp-plot-use-live-chat" ${plot.useLiveChat ? 'checked' : ''} />
+                        Use current RP chat
+                    </label>
+                    ${plot.importedChatDigest ? `<button type="button" class="crp-btn crp-btn-danger crp-btn-sm" id="crp-plot-clear-jsonl">✕ Clear .jsonl</button>` : ''}
+                </div>
+                <div id="crp-plot-jsonl-info" style="font-size:11px;color:${plot.importedChatDigest ? '#8bf0b3' : '#9ca3af'};">
+                    ${plot.importedChatDigest
+                        ? `✓ Loaded ${plot.importedChatCount} msgs from ${escHtml(plot.importedChatLabel || 'chat.jsonl')} — ready to plot &amp; enhance!`
+                        : 'Import any SillyTavern / TauriTavern .jsonl chat export (or check "Use current RP chat") to extract its story arc for replay &amp; enhancement.'}
+                </div>
+            </div>
+
+            <div class="crp-row" style="gap:8px;align-items:center;flex-wrap:wrap;">
                 <label class="crp-row" style="font-size:12px;gap:6px;">
                     Beats
                     <select class="crp-select" id="crp-plot-count" style="width:auto;padding:4px 8px;font-size:12px;">
+                        <option value="match">Match my beats</option>
                         <option value="4">4 beats</option>
                         <option value="6" selected>6 beats</option>
                         <option value="8">8 beats</option>
                         <option value="10">10 beats</option>
+                        <option value="12">12 beats</option>
                     </select>
                 </label>
                 <button type="button" class="crp-btn crp-btn-ig" id="crp-plot-generate" style="flex:1;">✨ AI Structure Plot (Active Preset)</button>
@@ -6075,9 +6754,18 @@ function renderPlotTab(main, ig, settings) {
 
         <div class="crp-ig-card">
             <div class="crp-ig-card-title">
-                <span>📋 Story Beats Timeline (All Spoilers Visible)</span>
+                <span>📋 Story Beats Timeline (Edit with AI or Manually)</span>
                 <span style="font-size:11px;color:#8e8e8e;">${stats.total} total</span>
             </div>
+            ${stats.total ? `
+                <div style="border:1px solid #2b2b34;border-radius:8px;padding:8px;background:#141418;display:flex;flex-direction:column;gap:6px;margin-bottom:6px;">
+                    <div style="font-size:11px;font-weight:700;color:#c4b5fd;">🪄 AI Edit Whole Plot (Keeps your progress &amp; preset priority)</div>
+                    <div class="crp-row" style="gap:6px;">
+                        <input class="crp-input" id="crp-plot-ai-edit-input" style="flex:1;font-size:12px;" placeholder="e.g. Make Act 2 slower burn &amp; spicier, add a jealousy scene before the climax, keep Beat 1..." />
+                        <button type="button" class="crp-btn crp-btn-primary crp-btn-sm" id="crp-plot-ai-edit-btn">🪄 AI Edit</button>
+                    </div>
+                </div>
+            ` : ''}
             <div id="crp-plot-beats-list" class="crp-plot-list"></div>
         </div>
     `;
@@ -6092,32 +6780,95 @@ function renderPlotTab(main, ig, settings) {
     };
 
     wrap.querySelector('#crp-plot-title').addEventListener('change', (e) => { plot.title = e.target.value.trim(); persistPlot(false); });
+    wrap.querySelector('#crp-plot-user-beats').addEventListener('change', (e) => { plot.userBeatsInput = e.target.value.trim(); persistPlot(false); });
     wrap.querySelector('#crp-plot-premise').addEventListener('change', (e) => { plot.premise = e.target.value.trim(); persistPlot(false); });
     wrap.querySelector('#crp-plot-endgame').addEventListener('change', (e) => { plot.endgame = e.target.value.trim(); persistPlot(false); });
+    wrap.querySelector('#crp-plot-replay-mode').addEventListener('change', (e) => { plot.replayMode = e.target.value; persistPlot(false); });
+    wrap.querySelector('#crp-plot-use-live-chat').addEventListener('change', (e) => { plot.useLiveChat = e.target.checked; persistPlot(false); });
     wrap.querySelector('#crp-plot-inject').addEventListener('change', (e) => { plot.injectToChat = e.target.checked; persistPlot(true); });
     wrap.querySelector('#crp-plot-depth').addEventListener('change', (e) => { plot.injectDepth = Number(e.target.value) || 0; persistPlot(true); });
     wrap.querySelector('#crp-plot-autotrack').addEventListener('change', (e) => { plot.autoTrackProgress = e.target.checked; persistPlot(false); });
 
+    const jsonlFileInput = wrap.querySelector('#crp-plot-jsonl-file');
+    wrap.querySelector('#crp-plot-import-jsonl').addEventListener('click', () => jsonlFileInput.click());
+    jsonlFileInput.addEventListener('change', async (e) => {
+        const file = e.target.files?.[0];
+        if (!file) return;
+        try {
+            const rawText = await file.text();
+            const parsed = parseChatHistoryJsonl(rawText, { maxChars: 6000 });
+            plot.importedChatLabel = file.name;
+            plot.importedChatCount = parsed.messageCount;
+            plot.importedChatDigest = parsed.digest;
+            if (!plot.replayMode || plot.replayMode === 'fresh') plot.replayMode = 'enhance';
+            plot.lastSyncSummary = `Imported ${parsed.messageCount} messages from ${file.name} (${parsed.sampledCount} key turns sampled across full arc).`;
+            await persistPlot(true);
+            window.toastr?.success?.(`Loaded ${parsed.messageCount} messages from ${file.name}`, 'Plot Director');
+        } catch (err) {
+            statusEl.textContent = `Could not import chat history: ${err?.message || err}`;
+            statusEl.className = 'crp-status err';
+        } finally {
+            e.target.value = '';
+        }
+    });
+    wrap.querySelector('#crp-plot-clear-jsonl')?.addEventListener('click', async () => {
+        plot.importedChatLabel = '';
+        plot.importedChatCount = 0;
+        plot.importedChatDigest = '';
+        await persistPlot(true);
+    });
+
     wrap.querySelector('#crp-plot-generate').addEventListener('click', async (e) => {
         const btn = e.currentTarget;
         plot.title = wrap.querySelector('#crp-plot-title').value.trim();
+        plot.userBeatsInput = wrap.querySelector('#crp-plot-user-beats').value.trim();
         plot.premise = wrap.querySelector('#crp-plot-premise').value.trim();
         plot.endgame = wrap.querySelector('#crp-plot-endgame').value.trim();
-        const beatCount = Number(wrap.querySelector('#crp-plot-count').value) || 6;
-        if (!plot.premise) {
-            statusEl.textContent = 'Write a plot premise or setup first.';
+        plot.replayMode = wrap.querySelector('#crp-plot-replay-mode').value || 'enhance';
+        plot.useLiveChat = Boolean(wrap.querySelector('#crp-plot-use-live-chat')?.checked);
+        const useExistingEl = wrap.querySelector('#crp-plot-use-existing');
+        const useExistingBeats = useExistingEl ? Boolean(useExistingEl.checked) : false;
+        const countRaw = wrap.querySelector('#crp-plot-count').value;
+        const beatCount = countRaw === 'match' ? 'match' : (Number(countRaw) || 6);
+
+        let chatDigest = plot.importedChatDigest || '';
+        let chatLabel = plot.importedChatLabel || '';
+        if (plot.useLiveChat) {
+            const live = getLiveChatPlotDigest(chatDigest ? 2600 : 6000);
+            if (live.digest) {
+                chatDigest = chatDigest
+                    ? `${chatDigest.slice(0, 3400)}\n\n[CURRENT LIVE RP CHAT (${live.messageCount} msgs)]\n${live.digest}`
+                    : live.digest;
+                chatLabel = chatLabel ? `${chatLabel} + Current RP Chat` : `Current RP Chat (${live.messageCount} msgs)`;
+            }
+        }
+
+        const previewSeeds = parseUserSeedBeats(plot.userBeatsInput, plot.beats, useExistingBeats);
+        if (!plot.premise && !previewSeeds.length && !plot.endgame && !chatDigest) {
+            statusEl.textContent = 'Write a premise, give at least one beat, or import a .jsonl / chat history first.';
             statusEl.className = 'crp-status err';
             return;
         }
         btn.disabled = true;
         btn.textContent = 'Structuring plot...';
-        statusEl.textContent = 'Structuring your story arc through your active TauriTavern preset...';
+        statusEl.textContent = `Structuring your story arc${previewSeeds.length ? ` around ${previewSeeds.length} given beat${previewSeeds.length === 1 ? '' : 's'}` : ''}${chatDigest ? ' + chat history' : ''} via active preset...`;
         statusEl.className = 'crp-status';
         try {
-            const generated = await generatePlotOutlineWithLLM(plot.premise, plot.endgame, beatCount, plot.title);
+            const generated = await generatePlotOutlineWithLLM(plot.premise, plot.endgame, beatCount, plot.title, {
+                userBeatsText: plot.userBeatsInput,
+                existingBeats: plot.beats,
+                useExistingBeats,
+                matchUserBeatsCount: countRaw === 'match',
+                chatHistoryDigest: chatDigest,
+                chatHistoryLabel: chatLabel,
+                replayMode: plot.replayMode,
+            });
             plot.title = generated.title || plot.title;
             plot.beats = generated.beats;
-            plot.lastSyncSummary = `Structured ${generated.beats.length} beats — Beat 1 active & synced to RP chat.`;
+            const summaryBits = [`Structured ${generated.beats.length} beats`];
+            if (generated.usedSeedBeatsCount) summaryBits.push(`using all ${generated.usedSeedBeatsCount} of your beats`);
+            if (generated.usedChatHistory) summaryBits.push(`from ${chatLabel || 'chat history'} (${plot.replayMode})`);
+            plot.lastSyncSummary = `${summaryBits.join(' ')} — synced to RP chat! Edit manually or with AI below.`;
             await persistPlot(true);
             window.toastr?.success?.(`Plot structured (${generated.beats.length} beats)!`, 'Plot Director');
         } catch (err) {
@@ -6126,6 +6877,35 @@ function renderPlotTab(main, ig, settings) {
         } finally {
             btn.disabled = false;
             btn.textContent = '✨ AI Structure Plot (Active Preset)';
+        }
+    });
+
+    wrap.querySelector('#crp-plot-ai-edit-btn')?.addEventListener('click', async (e) => {
+        const btn = e.currentTarget;
+        const inputEl = wrap.querySelector('#crp-plot-ai-edit-input');
+        const instruction = inputEl?.value?.trim() || '';
+        if (!instruction) {
+            statusEl.textContent = 'Type what you want the AI to change in your plot first.';
+            statusEl.className = 'crp-status err';
+            return;
+        }
+        btn.disabled = true;
+        btn.textContent = 'Editing...';
+        statusEl.textContent = 'Refining your entire plot arc via active preset...';
+        statusEl.className = 'crp-status';
+        try {
+            const refined = await refinePlotWithLLM(plot, instruction);
+            plot.title = refined.title || plot.title;
+            plot.beats = refined.beats;
+            plot.lastSyncSummary = `AI edited plot (${refined.beats.length} beats) — progress preserved & synced to RP chat.`;
+            await persistPlot(true);
+            window.toastr?.success?.('Plot updated with AI!', 'Plot Director');
+        } catch (err) {
+            statusEl.textContent = `AI plot edit failed: ${err?.message || err}`;
+            statusEl.className = 'crp-status err';
+        } finally {
+            btn.disabled = false;
+            btn.textContent = '🪄 AI Edit';
         }
     });
 
@@ -6178,7 +6958,7 @@ function renderPlotTab(main, ig, settings) {
 
     const listEl = wrap.querySelector('#crp-plot-beats-list');
     if (!plot.beats.length) {
-        listEl.innerHTML = `<div style="font-size:12px;color:#8e8e8e;padding:6px 0;">Your structured beats will appear here with per-beat progress bars, twists, triggers, and 1-click active switching.</div>`;
+        listEl.innerHTML = `<div style="font-size:12px;color:#8e8e8e;padding:6px 0;">Your structured beats will appear here with per-beat progress bars, twists, triggers, manual editors, and 1-click AI editing.</div>`;
     } else {
         plot.beats.forEach((beat, idx) => {
             const card = document.createElement('div');
@@ -6213,10 +6993,18 @@ function renderPlotTab(main, ig, settings) {
                 <label class="crp-label" style="font-size:11px;">Progress Notes / What Happened
                     <input class="crp-input" data-field="notes" style="font-size:11px;" value="${escHtml(beat.notes)}" placeholder="Auto-filled by chat scan or your own notes" />
                 </label>
-                <div class="crp-row" style="gap:5px;flex-wrap:wrap;justify-content:space-between;">
+                <div class="crp-plot-beat-ai-box" style="display:none;border:1px solid #35304a;border-radius:6px;padding:6px;background:#161420;gap:5px;flex-direction:column;">
+                    <div style="font-size:11px;color:#c4b5fd;font-weight:600;">✨ AI Edit Beat #${idx + 1}</div>
                     <div class="crp-row" style="gap:5px;">
+                        <input class="crp-input crp-plot-beat-ai-in" style="flex:1;font-size:11px;" placeholder="e.g. Make this scene more intense / add a secret phone call twist..." />
+                        <button type="button" class="crp-btn crp-btn-primary crp-btn-sm" data-act="ai-apply">Apply</button>
+                    </div>
+                </div>
+                <div class="crp-row" style="gap:5px;flex-wrap:wrap;justify-content:space-between;">
+                    <div class="crp-row" style="gap:5px;flex-wrap:wrap;">
                         ${beat.status !== 'active' ? `<button type="button" class="crp-btn crp-btn-sm" data-act="activate">▶ Set Active</button>` : ''}
                         ${beat.status !== 'done' ? `<button type="button" class="crp-btn crp-btn-primary crp-btn-sm" data-act="done">✓ Mark Done</button>` : `<button type="button" class="crp-btn crp-btn-sm" data-act="reopen">↺ Reopen</button>`}
+                        <button type="button" class="crp-btn crp-btn-sm" data-act="ai-toggle" title="Rewrite this beat with AI">✨ AI Edit</button>
                     </div>
                     <div class="crp-row" style="gap:4px;">
                         <button type="button" class="crp-btn crp-btn-sm" data-act="up" ${idx === 0 ? 'disabled' : ''} title="Move up">↑</button>
@@ -6246,6 +7034,40 @@ function renderPlotTab(main, ig, settings) {
                         beat[field] = ev.target.value.trim();
                         await persistPlot(false);
                     });
+                }
+            });
+
+            const aiBox = card.querySelector('.crp-plot-beat-ai-box');
+            const aiIn = card.querySelector('.crp-plot-beat-ai-in');
+            card.querySelector('[data-act="ai-toggle"]')?.addEventListener('click', () => {
+                const open = aiBox.style.display === 'flex';
+                aiBox.style.display = open ? 'none' : 'flex';
+                if (!open) aiIn?.focus();
+            });
+            card.querySelector('[data-act="ai-apply"]')?.addEventListener('click', async (ev) => {
+                const applyBtn = ev.currentTarget;
+                const instr = aiIn?.value?.trim() || '';
+                if (!instr) {
+                    statusEl.textContent = `Type an edit instruction for Beat #${idx + 1} first.`;
+                    statusEl.className = 'crp-status err';
+                    return;
+                }
+                applyBtn.disabled = true;
+                applyBtn.textContent = 'Editing...';
+                statusEl.textContent = `Rewriting Beat #${idx + 1} with AI (Active Preset Priority)...`;
+                statusEl.className = 'crp-status';
+                try {
+                    const revised = await refineSinglePlotBeatWithLLM(plot, idx, instr);
+                    plot.beats[idx] = revised;
+                    plot.lastSyncSummary = `AI updated Beat #${idx + 1} ("${revised.title}") — synced to RP chat.`;
+                    await persistPlot(true);
+                    window.toastr?.success?.(`Updated Beat #${idx + 1}!`, 'Plot Director');
+                } catch (err) {
+                    statusEl.textContent = `Beat AI edit failed: ${err?.message || err}`;
+                    statusEl.className = 'crp-status err';
+                } finally {
+                    applyBtn.disabled = false;
+                    applyBtn.textContent = 'Apply';
                 }
             });
 
@@ -6517,25 +7339,46 @@ function renderSettingsTab(main, ig, settings) {
         });
         box.querySelector('#crp-ig-vision-test')?.addEventListener('click', async () => {
             const outEl = box.querySelector('#crp-ig-preset-test-out');
-            if (outEl) { outEl.textContent = 'Sending test image (red square with "7") to Gemma 4 Vision...'; outEl.style.color = '#a8a8a8'; }
+            const startedAt = Date.now();
+            let stageLabel = 'Starting Vision';
+            const tick = () => {
+                if (outEl) {
+                    outEl.textContent = `Testing Gemma 4 Vision (${Math.floor((Date.now() - startedAt) / 1000)}s · ${stageLabel})...`;
+                    outEl.style.color = '#a8a8a8';
+                }
+            };
+            tick();
+            const timer = setInterval(tick, 1000);
             try {
                 const testImg = createVisionDiagnosticImageDataUrl();
                 const reply = await callLLM(
-                    '[VISION DIAGNOSTIC] Look ONLY at the attached image pixels and answer in ONE short sentence. If no image is attached or visible to you, reply ONLY with: NO_IMAGE_VISIBLE',
+                    '[VISION DIAGNOSTIC] Look ONLY at the attached image pixels and answer in ONE short sentence immediately (no reasoning). If no image is attached or visible to you, reply ONLY with: NO_IMAGE_VISIBLE',
                     'What background color is the square in this image, and what single digit is drawn in the center?',
                     80,
-                    { preferPresetSandwich: true, strictJson: false, includeRecentChat: false, imageDataUrl: testImg, requireVision: true },
+                    {
+                        preferPresetSandwich: true,
+                        strictJson: false,
+                        includeRecentChat: false,
+                        imageDataUrl: testImg,
+                        requireVision: true,
+                        fastVision: true,
+                        visionTimeoutMs: 30000,
+                        onVisionProgress: (stg) => { stageLabel = stg; tick(); },
+                    },
                 );
+                clearInterval(timer);
                 renderPresetDiag();
+                const secs = Math.max(1, Math.round((Date.now() - startedAt) / 1000));
                 const updatedOut = wrap.querySelector('#crp-ig-preset-test-out');
                 const matched = /(red|crimson|merah)/i.test(reply) && /(7|seven|tujuh)/i.test(reply);
                 if (updatedOut) {
                     updatedOut.textContent = matched
-                        ? `👁️ VISION CONFIRMED (${state.lastPresetRun?.path || 'active'}): "${reply.slice(0, 120)}"`
-                        : `👁️ Reply via ${state.lastPresetRun?.path || 'active'} (expected red + 7): "${reply.slice(0, 120)}"`;
+                        ? `👁️ VISION CONFIRMED (${secs}s · ${state.lastPresetRun?.path || 'active'}): "${reply.slice(0, 120)}"`
+                        : `👁️ Reply in ${secs}s via ${state.lastPresetRun?.path || 'active'} (expected red + 7): "${reply.slice(0, 120)}"`;
                     updatedOut.style.color = matched ? '#7ee2a8' : '#f5b971';
                 }
             } catch (err) {
+                clearInterval(timer);
                 const updatedOut = wrap.querySelector('#crp-ig-preset-test-out') || outEl;
                 if (updatedOut) {
                     updatedOut.textContent = `Vision test failed: ${err.message}`;
@@ -6561,24 +7404,45 @@ function renderSettingsTab(main, ig, settings) {
     wrap.querySelector('#crp-ig-s-vision').addEventListener('change', (e) => { settings.useVisionCaptioning = e.target.checked; saveSettings(); renderPresetDiag(); });
     wrap.querySelector('#crp-ig-s-vision-quick-test')?.addEventListener('click', async () => {
         const outEl = wrap.querySelector('#crp-ig-s-vision-quick-out');
-        if (outEl) { outEl.textContent = 'Testing Gemma 4 Vision (red square with "7")...'; outEl.style.color = '#a8a8a8'; }
+        const startedAt = Date.now();
+        let stageLabel = 'Starting Vision';
+        const tick = () => {
+            if (outEl) {
+                outEl.textContent = `Testing Vision (${Math.floor((Date.now() - startedAt) / 1000)}s · ${stageLabel})...`;
+                outEl.style.color = '#a8a8a8';
+            }
+        };
+        tick();
+        const timer = setInterval(tick, 1000);
         try {
             const testImg = createVisionDiagnosticImageDataUrl();
             const reply = await callLLM(
-                '[VISION DIAGNOSTIC] Look ONLY at the attached image pixels and answer in ONE short sentence. If no image is attached or visible to you, reply ONLY with: NO_IMAGE_VISIBLE',
+                '[VISION DIAGNOSTIC] Look ONLY at the attached image pixels and answer in ONE short sentence immediately (no reasoning). If no image is attached or visible to you, reply ONLY with: NO_IMAGE_VISIBLE',
                 'What background color is the square in this image, and what single digit is drawn in the center?',
                 80,
-                { preferPresetSandwich: true, strictJson: false, includeRecentChat: false, imageDataUrl: testImg, requireVision: true },
+                {
+                    preferPresetSandwich: true,
+                    strictJson: false,
+                    includeRecentChat: false,
+                    imageDataUrl: testImg,
+                    requireVision: true,
+                    fastVision: true,
+                    visionTimeoutMs: 30000,
+                    onVisionProgress: (stg) => { stageLabel = stg; tick(); },
+                },
             );
+            clearInterval(timer);
             renderPresetDiag();
+            const secs = Math.max(1, Math.round((Date.now() - startedAt) / 1000));
             const matched = /(red|crimson|merah)/i.test(reply) && /(7|seven|tujuh)/i.test(reply);
             if (outEl) {
                 outEl.textContent = matched
-                    ? `👁️ WORKING (${state.lastPresetRun?.path || 'active'}): "${reply.slice(0, 95)}"`
-                    : `👁️ Replied via ${state.lastPresetRun?.path || 'active'}: "${reply.slice(0, 95)}"`;
+                    ? `👁️ WORKING (${secs}s · ${state.lastPresetRun?.path || 'active'}): "${reply.slice(0, 95)}"`
+                    : `👁️ Replied in ${secs}s via ${state.lastPresetRun?.path || 'active'}: "${reply.slice(0, 95)}"`;
                 outEl.style.color = matched ? '#7ee2a8' : '#f5b971';
             }
         } catch (err) {
+            clearInterval(timer);
             if (outEl) {
                 outEl.textContent = `❌ ${err.message}`;
                 outEl.style.color = '#ff8e99';
