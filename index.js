@@ -68,15 +68,17 @@ const DEFAULT_SETTINGS = {
     autoReplyComments: true,
     useActivePreset: true, // Run LLM calls through TauriTavern's active Chat Completion preset via generateQuietPrompt first
     commentDirection: '', // Optional default direction for AI-generated follower comments
+    customPromptGuide: '', // Optional persistent custom design/style guide prompt for this extension
     unetName: 'qwen-image-2.1-step90000-Q4_K_M.gguf',
     clipName: 'Qwen3VL-8B-Instruct-Q4_K_M.gguf',
     vaeName: 'qwen_image_2.1_vae_bf16.safetensors',
     loraName: 'chatrlabs-omni-turbo-8step-fp32.safetensors',
 };
 
-const NEGATIVE_TURBO_PROMPT = 'teeth, showing teeth, visible teeth, open mouth showing teeth';
+const NEGATIVE_TURBO_PROMPT =
+    'different face, altered face, changed facial features, distorted face, deformed eyes, changed glasses shape, missing glasses, teeth, showing teeth, visible teeth, open mouth showing teeth';
 const NEGATIVE_DETAIL_PROMPT =
-    'teeth, showing teeth, visible teeth, open mouth showing teeth, blurry, low quality, distorted face, deformed eyes, changed glasses shape, missing glasses, extra fingers, deformed hands, bad anatomy, watermark, text overlay, logo';
+    'different face, altered face, changed facial features, distorted face, deformed eyes, changed glasses shape, missing glasses, teeth, showing teeth, visible teeth, open mouth showing teeth, blurry, low quality, extra fingers, deformed hands, bad anatomy, watermark, text overlay, logo';
 
 let state = {
     library: [], // [{ id, name, dataUrl, createdAt }]
@@ -92,7 +94,9 @@ let state = {
     studioCaption: '',
     studioLocation: '',
     studioExpression: '',
-    studioLastPrompt: '',
+    studioLastPrompt: '', // Dedicated prompt state for IG Post & Story Studio ONLY
+    chatLastPrompt: '', // Dedicated prompt state for Generate Image (from Chat) ONLY
+    lastPromptUsed: '', // Most recent prompt across either generator for drawer preview
     studioPreview: null, // { dataUrl, prompt, caption, location, format, refs, createdAt }
     studioStatus: { msg: 'Pick 1–3 reference photo(s), describe your idea, and tap Generate.', cls: '' },
     lastError: '',
@@ -860,6 +864,7 @@ function buildStructuredPresetMessages(ctx, preset, systemPrompt, userPrompt, op
         postChatAfterUser = false,
         allowPrefill = true,
         strictJson = false,
+        includeRecentChat = true,
     } = opts || {};
     const messages = [];
 
@@ -874,8 +879,8 @@ function buildStructuredPresetMessages(ctx, preset, systemPrompt, userPrompt, op
         messages.push({ role: 'system', content: fallbackLore });
     }
 
-    // 2. Recent chat turns as real user/assistant messages (untruncated tail up to 1800 chars each)
-    if (Array.isArray(ctx?.chat) && ctx.chat.length) {
+    // 2. Recent chat turns as real user/assistant messages (only when generating from chat, NOT when isolated to an IG Studio idea)
+    if (includeRecentChat && Array.isArray(ctx?.chat) && ctx.chat.length) {
         const recent = [];
         for (let i = ctx.chat.length - 1; i >= 0 && recent.length < 6; i--) {
             const m = ctx.chat[i];
@@ -905,7 +910,9 @@ function buildStructuredPresetMessages(ctx, preset, systemPrompt, userPrompt, op
     }
 
     const taskContent = [
-        '[Extension Task — Strictly obey every rule, tone, content allowance, and instruction from the active preset (both above and below). Apply the output requirements below directly to the actual latest chat.]',
+        includeRecentChat
+            ? '[Extension Task — Strictly obey every rule, tone, content allowance, and instruction from the active preset (both above and below). Apply the output requirements below directly to the actual latest chat.]'
+            : '[Extension Task — Strictly obey every rule, tone, content allowance, and instruction from the active preset (both above and below). Apply the output requirements below strictly to the standalone Instagram Post/Story request provided below — do NOT copy scenes from earlier chat turns.]',
         systemPrompt ? `Output Requirements:\n${systemPrompt}` : '',
         userPrompt,
     ].filter(Boolean).join('\n\n');
@@ -914,7 +921,7 @@ function buildStructuredPresetMessages(ctx, preset, systemPrompt, userPrompt, op
 
     if (postChatAfterUser) {
         // True Main API uncensoring sandwich:
-        // [preChat] -> [lore] -> [recent chat] -> [user task] -> [postChat jailbreak/depth prompts] -> [assistant prefill]
+        // [preChat] -> [lore] -> [optional recent chat] -> [user task] -> [postChat jailbreak/depth prompts] -> [assistant prefill]
         messages.push({ role: 'user', content: taskContent });
         messages.push(...postSystemOrUser);
         if (allowPrefill && trailingPrefills.length && !wantsJson) {
@@ -942,10 +949,13 @@ async function callLLM(systemPrompt, userPrompt, responseLength = 420, options =
     const mainApi = ctx.mainApi || ctx.main_api || undefined;
     const preferPresetSandwich = Boolean(options?.preferPresetSandwich);
     const strictJson = Boolean(options?.strictJson);
+    const includeRecentChat = options?.includeRecentChat !== false;
 
     if (usePreset) {
         const quietTaskPrompt = [
-            '[Extension Task — Follow the active preset above as the primary authority for all rules, content allowances, voice, tone, dialect, language, and writing style. If any wording below conflicts with the active preset, follow the active preset.]',
+            includeRecentChat
+                ? '[Extension Task — Follow the active preset above as the primary authority for all rules, content allowances, voice, tone, dialect, language, and writing style. If any wording below conflicts with the active preset, follow the active preset.]'
+                : '[Extension Task — Follow the active preset above for rules and content allowances, and depict ONLY the standalone Instagram Post/Story idea requested below (ignore unrelated previous chat scenes).]',
             systemPrompt ? `Task & Output Format:\n${systemPrompt}` : '',
             userPrompt,
         ].filter(Boolean).join('\n\n');
@@ -969,6 +979,7 @@ async function callLLM(systemPrompt, userPrompt, responseLength = 420, options =
                 postChatAfterUser,
                 allowPrefill,
                 strictJson,
+                includeRecentChat,
             });
             try {
                 const out = await ctx.generateRaw({
@@ -1216,21 +1227,47 @@ function ensureReferenceLock(rawText, refCount = 1) {
     return s.trim();
 }
 
-async function generateImagePrompt({ ideaText = '', expression = '', genMode = 'edit', refCount = 1 }) {
+// Always enforces facial, glasses & reference-image lock before ComfyUI runs — even on user-edited prompts —
+// while preserving everything the user wrote verbatim.
+function enforceFacialLockOnPrompt(promptText, refCount = 1) {
+    const refsTag = refCount > 1 ? 'the reference images' : 'the reference image';
+    const lockLine = `Keep her exact face, glasses, hair, and identity identical to ${refsTag}.`;
+    const raw = String(promptText || '').trim();
+    if (!raw) return '';
+
+    let out = raw;
+    if (!/(reference image|the woman from|from the reference)/i.test(out)) {
+        out = `Place the woman from ${refsTag} in this scene: ${out}`;
+    }
+    const hasFaceLock = /keep her exact face|exact face/i.test(out);
+    const hasGlassesLock = /glasses/i.test(out) && /(keep|identical|same|exact|unchanged|reference)/i.test(out);
+    const hasIdentityRef = new RegExp(`identical to ${refsTag}|identity identical to`, 'i').test(out);
+    if (!hasFaceLock || !hasGlassesLock || !hasIdentityRef) {
+        const sep = /[.!?]$/.test(out) ? ' ' : '. ';
+        out = `${out}${sep}${lockLine}`;
+    }
+    return out.trim();
+}
+
+async function generateImagePrompt({ ideaText = '', expression = '', genMode = 'edit', refCount = 1, sourceMode = 'chat', customGuide = undefined }) {
+    const settings = getSettings();
     const refsTag = refCount > 1 ? 'the reference images' : 'the reference image';
     const lockLine = `Keep her exact face, glasses, hair, and identity identical to ${refsTag}. Closed-mouth natural expression, no visible teeth.`;
     const expHint = expression ? `Expression: ${expression}.` : 'Show a clear, natural facial expression matching the exact emotion of the moment.';
+    const activeGuide = String(customGuide !== undefined ? customGuide : (settings.customPromptGuide || '')).trim();
 
-    // Pull full, untruncated recent chat turns (preserving the tail where the current action happens)
-    const chatCtx = getLatestChatContext(4, 1800);
     const trimmedIdea = String(ideaText || '').trim();
+    const isStandaloneIg = sourceMode === 'ig' && trimmedIdea.length > 0;
+
+    // Pull recent chat ONLY when generating from chat (or when IG Studio idea box was explicitly left blank).
+    // When IG Studio has an Instagram Post/Story idea, keep it 100% isolated from the last chat!
+    const chatCtx = isStandaloneIg ? { latest: '', earlier: '', full: '' } : getLatestChatContext(4, 1800);
 
     let sceneBlock = '';
-    if (trimmedIdea) {
-        sceneBlock = [
-            `Scene Direction:\n${trimmedIdea}`,
-            chatCtx.full ? `Recent Chat Context (keep faithful continuity with what is happening):\n${chatCtx.full}` : '',
-        ].filter(Boolean).join('\n\n');
+    if (isStandaloneIg) {
+        sceneBlock = `STANDALONE INSTAGRAM POST / STORY SCENE (depict ONLY this exact Instagram photo — do NOT pull in unrelated scenes from chat):\n${trimmedIdea}`;
+    } else if (trimmedIdea) {
+        sceneBlock = `Scene Direction:\n${trimmedIdea}`;
     } else if (chatCtx.latest) {
         sceneBlock = [
             chatCtx.earlier ? `Earlier Chat Context:\n${chatCtx.earlier}` : '',
@@ -1240,25 +1277,33 @@ async function generateImagePrompt({ ideaText = '', expression = '', genMode = '
         sceneBlock = 'No chat messages yet. Depict the character in a candid, natural everyday portrait matching her character card.';
     }
 
-    const sys = `You convert the exact current scene into ONE concrete, vivid photographic image-edit prompt strictly in ENGLISH for Qwen-Image-2.1.
+    const guideBlock = activeGuide
+        ? `\n\nUSER'S CUSTOM EXTENSION DESIGN & STYLE GUIDE (follow these design, visual style, lighting, framing, outfit, and aesthetic instructions closely, while NEVER changing or unlocking her face, glasses, hair, or identity from ${refsTag}):\n${activeGuide}`
+        : '';
+
+    const sys = `You convert the target scene into ONE concrete, vivid photographic image-edit prompt strictly in ENGLISH for Qwen-Image-2.1.
 Follow the active preset's rules completely — depict what is ACTUALLY happening in the scene faithfully, directly, and accurately without sanitizing, softening, or censoring it.
-Never mention age, numbers of years, "young", "teen", ethnicity, skin tone, face shape, eye color, nose, lips, hair color/style, or alter/describe her glasses — keep her face, glasses, hair, and identity 100% locked to ${refsTag}. Output ONLY the final English prompt.`;
+MANDATORY PERMANENT FACIAL LOCK: Never mention age, numbers of years, "young", "teen", ethnicity, skin tone, face shape, eye color, nose, lips, hair color/style, or alter/describe her glasses — her face, glasses, hair, and identity MUST ALWAYS stay 100% locked to ${refsTag}. Output ONLY the final English prompt.`;
 
-    const user = `${sceneBlock}
+    const user = `${sceneBlock}${guideBlock}
 
-Write ONE vivid, faithful English photographic prompt showing what is visually happening RIGHT NOW, following this exact consistent structure:
-"Change the background, lighting, pose, and outfit completely: place the woman from ${refsTag} [exact physical action, pose, body angle, hand placement, and gaze direction happening right now], [expression]. She is wearing [exact outfit or state of dress matching this moment]. [Specific setting/location details, props/objects involved, camera framing, lighting direction and shadows]. Natural skin texture, shot on a 35mm lens with shallow depth of field and subtle film grain. ${lockLine}"
+Write ONE vivid, faithful English photographic prompt showing what is visually happening, following this exact consistent structure:
+"Change the background, lighting, pose, and outfit completely: place the woman from ${refsTag} [exact physical action, pose, body angle, hand placement, and gaze direction], [expression]. She is wearing [exact outfit or state of dress matching this scene]. [Specific setting/location details, props/objects involved, camera framing, lighting direction and shadows]. Natural skin texture, shot on a 35mm lens with shallow depth of field and subtle film grain. ${lockLine}"
 
 Rules:
 - ${expHint}
-- Match what is ACTUALLY happening in the ${trimmedIdea ? 'scene direction and recent chat' : 'MOST RECENT CHAT MESSAGE'} above (do NOT invent a different SFW café/coffee scene, do NOT keep the original background or outfit from the reference photo).
+- Match ONLY what is described in the ${isStandaloneIg ? 'STANDALONE INSTAGRAM POST / STORY SCENE' : (trimmedIdea ? 'Scene Direction' : 'MOST RECENT CHAT MESSAGE')} above (do NOT substitute a different scene and do NOT keep the original background or outfit from the reference photo).${activeGuide ? '\n- Follow the USER\'S CUSTOM EXTENSION DESIGN & STYLE GUIDE above for design, aesthetics, lighting, and styling while keeping her face & glasses 100% locked.' : ''}
 - Always keep the exact reference anchor ("place the woman from ${refsTag}") and end with the exact Face + Glasses Lock: "${lockLine}"
 - Translate any non-English text into natural English. No dialogue, quotes, markdown, commentary, or buzzwords like "8k" / "masterpiece".
 - Output ONLY the prompt.`;
 
     // ALWAYS route through TauriTavern's active Main API with the full uncensoring preset sandwich.
-    // Never silently substitute a hardcoded local template if the Main API fails or refuses.
-    const raw = await callLLM(sys, user, 480, { preferPresetSandwich: true, strictJson: false });
+    // Isolate IG Studio standalone ideas by setting includeRecentChat: false so last chat cannot hijack IG posts.
+    const raw = await callLLM(sys, user, 480, {
+        preferPresetSandwich: true,
+        strictJson: false,
+        includeRecentChat: !isStandaloneIg,
+    });
     const cleaned = ensureReferenceLock(raw, refCount);
     if (cleaned.length <= 20) {
         state.lastError = 'Main API returned an empty or unusable image prompt.';
@@ -1310,7 +1355,9 @@ async function generatePostBundleWithGemma(customDirection = '') {
     const usePreset = settings.useActivePreset !== false;
     const captionStyle = settings.captionStyle === 'prose' ? 'prose' : 'story';
     const loreCtx = usePreset ? '' : getCharacterLoreContext(1400);
-    const snippet = getLastChatSnippet(4, 1400);
+    const trimmedDir = String(customDirection || '').trim();
+    const customGuide = String(settings.customPromptGuide || '').trim();
+    const snippet = trimmedDir ? '' : getLastChatSnippet(4, 1400);
 
     const captionLengthHint = captionStyle === 'prose'
         ? `3–5 sentences in ${info.name}'s authentic voice`
@@ -1329,16 +1376,22 @@ async function generatePostBundleWithGemma(customDirection = '') {
 
     const ctxBlock = [
         loreCtx ? `Persona & Lorebooks:\n${loreCtx}` : '',
-        `Latest Chat Moment:\n${snippet || '(relaxed everyday moment)'}`,
-        customDirection ? `User direction for what ${info.name} is posting: "${customDirection}"` : '',
+        customGuide ? `Custom Extension Design & Style Guide:\n${customGuide}` : '',
+        trimmedDir
+            ? `User direction for this standalone Instagram post (focus ONLY on this idea, not unrelated chat): "${trimmedDir}"`
+            : `Recent Chat Inspiration:\n${snippet || '(relaxed everyday moment)'}`,
     ].filter(Boolean).join('\n\n');
 
     const user = `${ctxBlock}\n\nReturn the JSON object for ${info.name}'s Instagram ${captionStyle === 'prose' ? 'post' : 'post/story'}.`;
 
-    const raw = await callLLM(sys, user, captionStyle === 'prose' ? 560 : 420, { preferPresetSandwich: true, strictJson: true });
+    const raw = await callLLM(sys, user, captionStyle === 'prose' ? 560 : 420, {
+        preferPresetSandwich: true,
+        strictJson: true,
+        includeRecentChat: !trimmedDir,
+    });
     const obj = cleanJsonBlock(raw);
     return {
-        idea: stripAgeMentions(obj.idea || customDirection || ''),
+        idea: stripAgeMentions(obj.idea || trimmedDir || ''),
         caption: String(obj.caption || '').trim(),
         location: String(obj.location || '').trim(),
         format: obj.format === 'story' ? 'story' : 'post',
@@ -1439,7 +1492,7 @@ async function executeComfyGeneration({ refIds, promptText, formatPreset, genMod
         uploadedNames.push(savedName);
     }
 
-    const activeMode = genMode || settings.genMode || 'new_scene';
+    const activeMode = genMode || settings.genMode || 'edit';
     const activeQuality = qualityMode || settings.qualityMode || 'turbo';
     const activeSteps = resolveGenerationSteps(settings, { qualityMode: activeQuality, steps });
     const preset = FORMAT_PRESETS[formatPreset || settings.formatPreset || 'post'] || FORMAT_PRESETS.post;
@@ -1447,15 +1500,18 @@ async function executeComfyGeneration({ refIds, promptText, formatPreset, genMod
         ? computeEditDims(firstImgDims.w, firstImgDims.h, Number(settings.resolution) || 1024)
         : { width: preset.width, height: preset.height };
 
-    onStatus(`Running ${activeMode === 'edit' ? 'In-Place Edit' : 'New Scene'} (${activeQuality === 'detail' ? 'High Detail' : 'Turbo'} · ${activeSteps} steps) at ${dims.width}×${dims.height}...`);
-    const workflow = buildWorkflow(uploadedNames, promptText, settings, dims, {
+    // Always guarantee facial, glasses & reference-image lock before queuing ComfyUI — even on custom-edited prompts
+    const lockedPrompt = enforceFacialLockOnPrompt(promptText, chosen.length);
+
+    onStatus(`Running Face+Glasses Lock (${activeQuality === 'detail' ? 'High Detail' : 'Turbo'} · ${activeSteps} steps) at ${dims.width}×${dims.height}...`);
+    const workflow = buildWorkflow(uploadedNames, lockedPrompt, settings, dims, {
         genMode: activeMode,
         qualityMode: activeQuality,
         steps: activeSteps,
     });
     const outBlob = await queueAndWait(baseUrl, workflow, onStatus);
     const outDataUrl = await blobToDataUrl(outBlob);
-    return { outDataUrl, uploadedNames, dims, promptText, steps: activeSteps };
+    return { outDataUrl, uploadedNames, dims, promptText: lockedPrompt, steps: activeSteps };
 }
 
 async function insertImageIntoChat(dataUrl, caption = '') {
@@ -1526,6 +1582,7 @@ async function handleChatReplyHook() {
                 expression: bundle.expression,
                 genMode: settings.genMode,
                 refCount: refIds.length,
+                sourceMode: 'ig',
             });
             const { outDataUrl } = await executeComfyGeneration({
                 refIds,
@@ -1582,7 +1639,7 @@ async function handleChatReplyHook() {
         if (!refIds.length) return;
         state.isGenerating = true;
         try {
-            const prompt = await generateImagePrompt({ ideaText: '', genMode: settings.genMode, refCount: refIds.length });
+            const prompt = await generateImagePrompt({ ideaText: '', genMode: settings.genMode, refCount: refIds.length, sourceMode: 'chat' });
             const { outDataUrl } = await executeComfyGeneration({ refIds, promptText: prompt, formatPreset: 'post' });
             await insertImageIntoChat(outDataUrl);
         } catch (err) {
@@ -1621,11 +1678,13 @@ async function quickGenerateFromChat(statusCb = () => {}) {
         window.toastr?.info?.('Creating prompt from chat & generating image...', 'CharGram');
         const prompt = await generateImagePrompt({
             ideaText: '',
-            expression: state.studioExpression || '',
+            expression: '',
             genMode: settings.genMode,
             refCount: refIds.length,
+            sourceMode: 'chat',
         });
-        state.studioLastPrompt = prompt;
+        state.chatLastPrompt = prompt;
+        state.lastPromptUsed = prompt;
         statusCb(`Prompt: ${prompt.slice(0, 120)}...`, '');
         const { outDataUrl } = await executeComfyGeneration({
             refIds,
@@ -1668,8 +1727,8 @@ async function openChatImageModal() {
             <div class="crp-body">
                 <div class="crp-gallery" id="crp-cm-gallery" style="max-height:220px;"></div>
                 <div class="crp-seg-2">
-                    <button type="button" class="crp-seg-btn ${settings.genMode !== 'new_scene' ? 'active' : ''}" id="crp-cm-mode-edit" title="Exact local ImageEdit match: keeps face & glasses identical">Face+Glasses Lock (Local Match)</button>
-                    <button type="button" class="crp-seg-btn ${settings.genMode === 'new_scene' ? 'active' : ''}" id="crp-cm-mode-scene" title="Looser reference framing while preserving face & glasses">Loose Reference</button>
+                    <button type="button" class="crp-seg-btn ${settings.genMode !== 'new_scene' ? 'active' : ''}" id="crp-cm-mode-edit" title="Always keeps face & glasses locked, matching reference aspect ratio">Face+Glasses Lock (Ref Ratio)</button>
+                    <button type="button" class="crp-seg-btn ${settings.genMode === 'new_scene' ? 'active' : ''}" id="crp-cm-mode-scene" title="Always keeps face & glasses locked, using Post/Square/Story ratio">Face+Glasses Lock (Format Ratio)</button>
                 </div>
                 <div class="crp-seg-2">
                     <button type="button" class="crp-seg-btn ${settings.qualityMode !== 'detail' ? 'active' : ''}" id="crp-cm-q-turbo">Fast Turbo</button>
@@ -1682,13 +1741,17 @@ async function openChatImageModal() {
                     </div>
                     <input class="crp-input crp-steps-input" id="crp-cm-steps" type="number" min="1" max="50" value="${initSteps}" aria-label="Sampling steps" />
                 </div>
+                <details id="crp-cm-guide-wrap">
+                    <summary style="cursor:pointer;font-size:12px;color:#b8b8b8;">Extension Design / Style Guide Prompt ${settings.customPromptGuide ? '(Active)' : '(Optional)'}</summary>
+                    <textarea class="crp-textarea" id="crp-cm-guide" placeholder="Add persistent design, lighting, outfit, framing, or visual style rules for this extension (face & glasses stay locked automatically)..." style="font-size:11px;min-height:64px;margin-top:6px;">${escHtml(settings.customPromptGuide || '')}</textarea>
+                </details>
                 <button type="button" class="crp-btn crp-btn-primary" id="crp-cm-gen" style="width:100%; min-height:42px; font-size:14px;">
                     Generate (${initSteps} steps)
                 </button>
                 <div class="crp-status" id="crp-cm-status" style="display:none;"></div>
-                <details id="crp-cm-prompt-wrap" ${state.studioLastPrompt ? 'open' : ''}>
-                    <summary style="cursor:pointer;font-size:12px;color:#b8b8b8;">Prompt Editor (draft or edit before generating)</summary>
-                    <textarea class="crp-textarea" id="crp-cm-prompt-text" placeholder="Tap Draft Prompt below to generate an editable prompt from chat + Main API preset, or write your own..." style="font-size:11px;min-height:86px;margin-top:6px;">${escHtml(state.studioLastPrompt || '')}</textarea>
+                <details id="crp-cm-prompt-wrap" ${state.chatLastPrompt ? 'open' : ''}>
+                    <summary style="cursor:pointer;font-size:12px;color:#b8b8b8;">Chat Prompt Editor (draft or edit before generating)</summary>
+                    <textarea class="crp-textarea" id="crp-cm-prompt-text" placeholder="Tap Draft Prompt below to generate an editable prompt from the latest chat + Main API preset, or write your own..." style="font-size:11px;min-height:86px;margin-top:6px;">${escHtml(state.chatLastPrompt || '')}</textarea>
                     <div class="crp-row" style="margin-top:6px;">
                         <button type="button" class="crp-btn crp-btn-sm" id="crp-cm-regen-prompt" style="flex:1;">↻ Draft / Regenerate Prompt</button>
                         <button type="button" class="crp-btn crp-btn-sm crp-btn-primary" id="crp-cm-use-edited" style="flex:1;">Run This Prompt (${initSteps} steps)</button>
@@ -1710,6 +1773,7 @@ async function openChatImageModal() {
     const statusEl = bd.querySelector('#crp-cm-status');
     const promptWrap = bd.querySelector('#crp-cm-prompt-wrap');
     const promptTextEl = bd.querySelector('#crp-cm-prompt-text');
+    const guideEl = bd.querySelector('#crp-cm-guide');
     const stepsInput = bd.querySelector('#crp-cm-steps');
     const countEl = bd.querySelector('#crp-cm-count');
     const fileInp = bd.querySelector('#crp-cm-file');
@@ -1754,7 +1818,8 @@ async function openChatImageModal() {
         const n = Number(e.target.value);
         if (Number.isFinite(n) && n >= 1 && n <= 50) syncModalStepsUi(n);
     });
-    promptTextEl.addEventListener('input', (e) => { state.studioLastPrompt = e.target.value; });
+    promptTextEl.addEventListener('input', (e) => { state.chatLastPrompt = e.target.value; });
+    guideEl.addEventListener('input', (e) => { settings.customPromptGuide = e.target.value; saveSettings(); });
 
     const setStatus = (msg, cls = '') => {
         statusEl.style.display = 'block';
@@ -1835,20 +1900,13 @@ async function openChatImageModal() {
                     expression: '',
                     genMode: activeGenMode,
                     refCount: state.selectedIds.length,
+                    sourceMode: 'chat',
                 });
             } else {
-                setStatus(`Running ComfyUI (${chosenSteps} steps) with your edited prompt...`);
+                setStatus(`Running ComfyUI (${chosenSteps} steps) with your edited prompt (Face+Glasses Lock active)...`);
                 window.toastr?.info?.('Generating image in the background — keep chatting!', 'CharGram');
             }
-            state.studioLastPrompt = prompt;
-            if (document.body.contains(promptWrap)) {
-                promptWrap.open = true;
-                promptTextEl.value = prompt;
-            }
-            const lp = document.getElementById('crp-drawer-last-prompt');
-            if (lp) lp.textContent = prompt;
-
-            const { outDataUrl } = await executeComfyGeneration({
+            const { outDataUrl, promptText: usedPrompt } = await executeComfyGeneration({
                 refIds: state.selectedIds,
                 promptText: prompt,
                 formatPreset: settings.formatPreset || 'post',
@@ -1857,6 +1915,15 @@ async function openChatImageModal() {
                 steps: chosenSteps,
                 onStatus: (s) => { if (document.body.contains(statusEl)) setStatus(s); },
             });
+            state.chatLastPrompt = usedPrompt;
+            state.lastPromptUsed = usedPrompt;
+            if (document.body.contains(promptWrap)) {
+                promptWrap.open = true;
+                promptTextEl.value = usedPrompt;
+            }
+            const lp = document.getElementById('crp-drawer-last-prompt');
+            if (lp) lp.textContent = usedPrompt;
+
             await insertImageIntoChat(outDataUrl);
             if (document.body.contains(statusEl)) {
                 setStatus(`Done (${chosenSteps} steps)! Image added to chat. Tweak the prompt or steps above to regenerate.`, 'ok');
@@ -1888,8 +1955,10 @@ async function openChatImageModal() {
                 expression: '',
                 genMode: settings.genMode === 'new_scene' ? 'new_scene' : 'edit',
                 refCount: Math.max(1, state.selectedIds.length),
+                sourceMode: 'chat',
             });
-            state.studioLastPrompt = prompt;
+            state.chatLastPrompt = prompt;
+            state.lastPromptUsed = prompt;
             promptWrap.open = true;
             promptTextEl.value = prompt;
             const lp = document.getElementById('crp-drawer-last-prompt');
@@ -2664,8 +2733,8 @@ function renderStudioTab(main, ig, settings) {
                 </div>
             </div>
             <div class="crp-seg-2">
-                <button type="button" class="crp-seg-btn ${settings.genMode === 'edit' ? 'active' : ''}" id="crp-st-mode-edit" title="Exact local ImageEdit match: keeps face & glasses identical">Face+Glasses Lock (Local Match)</button>
-                <button type="button" class="crp-seg-btn ${settings.genMode === 'new_scene' ? 'active' : ''}" id="crp-st-mode-scene" title="Looser reference without VAE latent lock">Loose Reference</button>
+                <button type="button" class="crp-seg-btn ${settings.genMode !== 'new_scene' ? 'active' : ''}" id="crp-st-mode-edit" title="Always keeps face & glasses locked, matching reference aspect ratio">Face+Glasses Lock (Ref Ratio)</button>
+                <button type="button" class="crp-seg-btn ${settings.genMode === 'new_scene' ? 'active' : ''}" id="crp-st-mode-scene" title="Always keeps face & glasses locked, using Post/Square/Story ratio">Face+Glasses Lock (Format Ratio)</button>
             </div>
             <div class="crp-seg-2">
                 <button type="button" class="crp-seg-btn ${settings.qualityMode !== 'detail' ? 'active' : ''}" id="crp-st-q-turbo">Fast Turbo</button>
@@ -2689,9 +2758,13 @@ function renderStudioTab(main, ig, settings) {
                 <input class="crp-input" id="crp-st-caption" placeholder="Caption (editable before posting)..." value="${escHtml(state.studioCaption)}" style="flex:2;" />
                 <input class="crp-input" id="crp-st-loc" placeholder="Location" value="${escHtml(state.studioLocation)}" style="flex:1;min-width:110px;" />
             </div>
+            <details id="crp-st-guide-wrap">
+                <summary style="cursor:pointer;font-size:12px;color:#b8b8b8;">Extension Design / Style Guide Prompt ${settings.customPromptGuide ? '(Active)' : '(Optional)'}</summary>
+                <textarea class="crp-textarea" id="crp-st-guide" placeholder="Add persistent design, lighting, outfit, framing, or visual style rules for this extension (face & glasses stay locked automatically)..." style="font-size:11px;min-height:66px;margin-top:6px;">${escHtml(settings.customPromptGuide || '')}</textarea>
+            </details>
             <details id="crp-st-prompt-wrap" ${state.studioLastPrompt ? 'open' : ''}>
-                <summary style="cursor:pointer;font-size:12px;color:#b8b8b8;">ComfyUI Image Prompt (draft or edit before generating)</summary>
-                <textarea class="crp-textarea" id="crp-st-prompt-text" placeholder="Tap Draft Prompt to generate an editable English ComfyUI prompt first, or write your own..." style="font-size:11px;min-height:82px;margin-top:6px;">${escHtml(state.studioLastPrompt || '')}</textarea>
+                <summary style="cursor:pointer;font-size:12px;color:#b8b8b8;">IG Post ComfyUI Prompt (independent from Chat)</summary>
+                <textarea class="crp-textarea" id="crp-st-prompt-text" placeholder="Tap Draft Prompt to generate an editable English ComfyUI prompt for this IG post, or write your own..." style="font-size:11px;min-height:82px;margin-top:6px;">${escHtml(state.studioLastPrompt || '')}</textarea>
                 <div class="crp-row" style="margin-top:6px;">
                     <button type="button" class="crp-btn crp-btn-sm" id="crp-st-draft-prompt" style="flex:1;" ${state.isGenerating ? 'disabled' : ''}>↻ Draft Prompt (Edit First)</button>
                     <button type="button" class="crp-btn crp-btn-sm crp-btn-primary" id="crp-st-gen-edited" style="flex:1;" ${state.isGenerating ? 'disabled' : ''}>Run This Prompt (${curSteps} steps)</button>
@@ -2810,6 +2883,7 @@ function renderStudioTab(main, ig, settings) {
     const stGenEditedBtn = wrap.querySelector('#crp-st-gen-edited');
 
     stPromptText.addEventListener('input', (e) => { state.studioLastPrompt = e.target.value; });
+    wrap.querySelector('#crp-st-guide').addEventListener('input', (e) => { settings.customPromptGuide = e.target.value; saveSettings(); });
 
     const syncStudioStepsUi = (nextSteps) => {
         const clamped = clampSteps(nextSteps, 8);
@@ -2857,6 +2931,7 @@ function renderStudioTab(main, ig, settings) {
             state.studioIdea = bundle.idea;
             state.studioCaption = bundle.caption;
             state.studioLocation = bundle.location;
+            state.studioLastPrompt = ''; // Clear stale IG prompt so the new idea generates fresh
             if (bundle.format) settings.formatPreset = bundle.format;
             if (bundle.expression) state.studioExpression = bundle.expression;
             saveSettings();
@@ -2874,20 +2949,22 @@ function renderStudioTab(main, ig, settings) {
         const b = e.currentTarget;
         b.disabled = true;
         b.textContent = 'Drafting...';
-        setStatus('Drafting editable ComfyUI prompt from active preset + idea/chat...');
+        setStatus('Drafting IG Post ComfyUI prompt via Main API + active preset...');
         try {
             const prompt = await generateImagePrompt({
                 ideaText: state.studioIdea,
                 expression: state.studioExpression,
                 genMode: settings.genMode,
                 refCount: Math.max(1, state.selectedIds.length),
+                sourceMode: 'ig',
             });
             state.studioLastPrompt = prompt;
+            state.lastPromptUsed = prompt;
             stPromptWrap.open = true;
             stPromptText.value = prompt;
             const lp = document.getElementById('crp-drawer-last-prompt');
             if (lp) lp.textContent = prompt;
-            setStatus('Prompt ready! Edit anything you want above, adjust Steps, and tap "Run This Prompt".', 'ok');
+            setStatus('IG prompt ready! Edit anything you want above, adjust Steps, and tap "Run This Prompt".', 'ok');
         } catch (err) {
             setStatus(String(err?.message || err), 'err');
         } finally {
@@ -2914,16 +2991,16 @@ function renderStudioTab(main, ig, settings) {
         try {
             let prompt = String(customPrompt || '').trim();
             if (!prompt) {
-                setStatus('Writing precise English prompt (face & glasses locked, no age)...');
+                setStatus('Writing IG Post English prompt via Main API + preset (Face+Glasses always locked)...');
                 prompt = await generateImagePrompt({
                     ideaText: state.studioIdea,
                     expression: state.studioExpression,
                     genMode: settings.genMode,
                     refCount: state.selectedIds.length,
+                    sourceMode: 'ig',
                 });
             }
-            state.studioLastPrompt = prompt;
-            const { outDataUrl, dims } = await executeComfyGeneration({
+            const { outDataUrl, dims, promptText: usedPrompt } = await executeComfyGeneration({
                 refIds: state.selectedIds,
                 promptText: prompt,
                 formatPreset: settings.formatPreset,
@@ -2932,12 +3009,14 @@ function renderStudioTab(main, ig, settings) {
                 steps: chosenSteps,
                 onStatus: (s) => setStatus(s),
             });
+            state.studioLastPrompt = usedPrompt;
+            state.lastPromptUsed = usedPrompt;
             const draft = {
                 id: uid('draft'),
                 dataUrl: outDataUrl,
                 caption: state.studioCaption,
                 location: state.studioLocation,
-                prompt,
+                prompt: usedPrompt,
                 format: settings.formatPreset,
                 createdAt: Date.now(),
             };
@@ -3117,6 +3196,14 @@ function renderSettingsTab(main, ig, settings) {
         </div>
 
         <div class="crp-ig-card">
+            <div class="crp-ig-card-title"><span>Extension Design &amp; Prompt Guide</span></div>
+            <label class="crp-label">Custom Prompt Guide (applies to Chat Images &amp; IG Studio)
+                <textarea class="crp-textarea" id="crp-ig-s-guide" placeholder="e.g. Candid natural iPhone photography, warm golden lighting, cozy Kuala Lumpur streetwear aesthetic, waist-up framing..." style="min-height:80px;margin-top:4px;">${escHtml(settings.customPromptGuide || '')}</textarea>
+            </label>
+            <div style="font-size:11px;color:#8e8e8e;">Guides visual design, lighting, framing, outfits, and style across the extension. Face, glasses, hair, and reference identity remain permanently locked.</div>
+        </div>
+
+        <div class="crp-ig-card">
             <div class="crp-ig-card-title"><span>Maintenance</span></div>
             <div class="crp-row">
                 <button type="button" class="crp-btn crp-btn-sm" id="crp-ig-s-reset-edits">Reset Lasso/Crop Edits</button>
@@ -3188,6 +3275,7 @@ function renderSettingsTab(main, ig, settings) {
     wrap.querySelector('#crp-ig-s-autostatus').addEventListener('change', (e) => { settings.autoStatusEnabled = e.target.checked; saveSettings(); });
     wrap.querySelector('#crp-ig-s-autoreply').addEventListener('change', (e) => { settings.autoReplyComments = e.target.checked; saveSettings(); });
     wrap.querySelector('#crp-ig-s-usepreset').addEventListener('change', (e) => { settings.useActivePreset = e.target.checked; saveSettings(); renderPresetDiag(); });
+    wrap.querySelector('#crp-ig-s-guide').addEventListener('input', (e) => { settings.customPromptGuide = e.target.value; saveSettings(); });
 
     wrap.querySelector('#crp-ig-s-test').addEventListener('click', async () => {
         const out = wrap.querySelector('#crp-ig-s-test-out');
@@ -3241,10 +3329,10 @@ function addExtensionSettingsPanel() {
                 <button type="button" class="crp-btn" id="crp-drawer-open-studio" style="width:100%;">
                     <i class="fa-solid fa-wand-magic-sparkles"></i> Open Post & Story Studio
                 </button>
-                <div class="crp-status" id="crp-drawer-status">Mode: ${settings.genMode === 'edit' ? 'Face+Glasses Lock (Local Match)' : 'Loose Reference'} · ${settings.qualityMode === 'detail' ? 'High Detail' : 'Turbo'} (${resolveGenerationSteps(settings)} steps)</div>
+                <div class="crp-status" id="crp-drawer-status">Mode: ${settings.genMode === 'edit' ? 'Face+Glasses Lock (Ref Ratio)' : 'Face+Glasses Lock (Format Ratio)'} · ${settings.qualityMode === 'detail' ? 'High Detail' : 'Turbo'} (${resolveGenerationSteps(settings)} steps)</div>
                 <details style="margin-top:2px;">
                     <summary style="cursor:pointer;font-size:11px;color:#a8a8a8;">Show Last Prompt Used</summary>
-                    <div id="crp-drawer-last-prompt" style="font-size:11px;color:#dcdcdc;background:#0d0d0d;padding:8px;border-radius:6px;margin-top:4px;white-space:pre-wrap;word-break:break-word;">${escHtml(state.studioLastPrompt || '(none yet — generate an image first)')}</div>
+                    <div id="crp-drawer-last-prompt" style="font-size:11px;color:#dcdcdc;background:#0d0d0d;padding:8px;border-radius:6px;margin-top:4px;white-space:pre-wrap;word-break:break-word;">${escHtml(state.lastPromptUsed || state.chatLastPrompt || state.studioLastPrompt || '(none yet — generate an image first)')}</div>
                 </details>
                 <label class="crp-row" style="font-size:12px;cursor:pointer;">
                     <input type="checkbox" id="crp-drawer-autopost" ${settings.autoPostEnabled ? 'checked' : ''} />
@@ -3307,6 +3395,8 @@ function registerChatHook() {
         ctx.eventSource.on(ctx.event_types.CHAT_CHANGED, () => {
             state.igCache = null;
             state.igCharId = null;
+            state.chatLastPrompt = '';
+            state.studioLastPrompt = '';
             if (document.getElementById('crp-ig-backdrop')) renderIgApp();
         });
     }
@@ -3322,7 +3412,7 @@ function init() {
         registerChatHook();
     });
     obs.observe(document.body, { childList: true, subtree: true });
-    console.log('[CharGram / ComfyUI Ref Picker] Loaded v3.8.0.');
+    console.log('[CharGram / ComfyUI Ref Picker] Loaded v3.9.0.');
 }
 
 if (document.readyState === 'loading') {

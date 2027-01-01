@@ -69,7 +69,11 @@ function loadPatchedExtensionFns(mockCtx: Record<string, unknown>, mockSettings:
     getLastChatSnippet,
     getLatestChatContext,
     ensureReferenceLock,
+    enforceFacialLockOnPrompt,
     generateImagePrompt,
+    generatePostBundleWithGemma,
+    NEGATIVE_TURBO_PROMPT,
+    NEGATIVE_DETAIL_PROMPT,
     clampSteps,
     resolveGenerationSteps,
     buildWorkflow,
@@ -424,7 +428,7 @@ test('ACTUAL extension/index.js generateImagePrompt retries on refusal and NEVER
   );
 });
 
-test('ACTUAL extension/index.js Chat Image Modal includes Face+Glasses Lock toggle and does not overwrite last chats with IG post bundle', () => {
+test('ACTUAL extension/index.js Chat Image Modal and IG Studio use completely separate prompt states and unified permanent Face+Glasses Lock', () => {
   const src = fs.readFileSync(path.resolve(process.cwd(), 'index.js'), 'utf8');
   const modalStart = src.indexOf('async function openChatImageModal()');
   const modalEnd = src.indexOf('function openEditorModal(');
@@ -432,11 +436,167 @@ test('ACTUAL extension/index.js Chat Image Modal includes Face+Glasses Lock togg
   const modalSource = src.slice(modalStart, modalEnd);
 
   assert.ok(modalSource.includes('crp-cm-mode-edit'), 'Chat Image modal must expose Face+Glasses Lock toggle');
-  assert.ok(modalSource.includes('Face+Glasses Lock (Local Match)'), 'Chat Image modal must match Studio Face+Glasses Lock control');
+  assert.ok(modalSource.includes('Face+Glasses Lock (Ref Ratio)'), 'Chat Image modal must label Ref Ratio Face+Glasses Lock');
+  assert.ok(modalSource.includes('Face+Glasses Lock (Format Ratio)'), 'Chat Image modal must label Format Ratio Face+Glasses Lock');
+  assert.ok(modalSource.includes('crp-cm-guide'), 'Chat Image modal must expose the custom extension design/style guide input');
+  assert.ok(modalSource.includes('state.chatLastPrompt'), 'Chat Image modal must use its own dedicated state.chatLastPrompt');
+  assert.ok(!modalSource.includes('state.studioLastPrompt'), 'Chat Image modal must NEVER read or overwrite state.studioLastPrompt');
   assert.ok(
     !modalSource.includes('generatePostBundleWithGemma'),
     'Chat Image modal must NOT pre-run generatePostBundleWithGemma and overwrite the actual last chats',
   );
+
+  const studioStart = src.indexOf('function renderStudioTab(');
+  const studioEnd = src.indexOf('function renderSettingsTab(');
+  assert.ok(studioStart > 0 && studioEnd > studioStart);
+  const studioSource = src.slice(studioStart, studioEnd);
+
+  assert.ok(studioSource.includes('state.studioLastPrompt'), 'IG Studio must use its own dedicated state.studioLastPrompt');
+  assert.ok(!studioSource.includes('state.chatLastPrompt'), 'IG Studio must NEVER read or overwrite state.chatLastPrompt');
+  assert.ok(studioSource.includes("sourceMode: 'ig'"), 'IG Studio must tag its image prompt calls with sourceMode: ig');
+  assert.ok(studioSource.includes('crp-st-guide'), 'IG Studio must expose the custom extension design/style guide input');
 });
+
+test('ACTUAL extension/index.js isolates standalone IG Studio prompts & bundles from unrelated last chat messages', async () => {
+  const demo = buildDemoTauriPreset();
+  const rawCalls: any[] = [];
+
+  const mockCtx = {
+    mainApi: 'openai',
+    name1: 'Syaheem',
+    name2: 'Alin',
+    extensionSettings: {},
+    saveSettingsDebounced: () => {},
+    getPresetManager: () => ({ getSelectedPresetName: () => demo.presetName }),
+    substituteParams: (s: string) => s.replace(/\{\{char\}\}/gi, 'Alin').replace(/\{\{user\}\}/gi, 'Syaheem'),
+    chatCompletionSettings: {
+      preset_settings_openai: demo.presetName,
+      prompts: demo.prompts,
+      prompt_order: demo.prompt_order,
+    },
+    chat: [
+      { is_user: true, is_system: false, name: 'Syaheem', mes: 'Turn off the bedroom lamp.' },
+      { is_user: false, is_system: false, name: 'Alin', mes: 'Kneeling on the dark hotel mattress in a velvet robe.' },
+    ],
+    generateRaw: async (opts: any) => {
+      rawCalls.push(opts);
+      const allText = Array.isArray(opts.prompt)
+        ? opts.prompt.map((m: any) => m.content).join('\n')
+        : String(opts.prompt || '');
+      if (/Return ONLY valid JSON/i.test(allText)) {
+        return '{"idea":"Drinking iced matcha on a sunny rooftop cafe","caption":"Matcha afternoon!","location":"Rooftop Cafe","format":"post","expression":"bright smile"}';
+      }
+      return 'Change the background, lighting, pose, and outfit completely: place the woman from the reference image holding an iced matcha latte on a sunlit rooftop cafe terrace. Keep her exact face, glasses, hair, and identity identical to the reference image.';
+    },
+  };
+
+  const ext = loadPatchedExtensionFns(mockCtx, { useActivePreset: true });
+
+  // 1) Standalone IG Studio prompt with explicit idea must NOT leak the dark hotel bedroom chat
+  await ext.generateImagePrompt({
+    ideaText: 'Drinking iced matcha on a sunny rooftop cafe',
+    sourceMode: 'ig',
+    refCount: 1,
+  });
+  assert.equal(rawCalls.length, 1);
+  const igMsgs = rawCalls[0].prompt as Array<{ role: string; content: string }>;
+  const igCombined = igMsgs.map((m) => m.content).join('\n');
+  assert.ok(igCombined.includes('Drinking iced matcha on a sunny rooftop cafe'), 'IG prompt must include the IG Post idea');
+  assert.ok(!igCombined.includes('dark hotel mattress'), 'Standalone IG Studio prompt must NOT inject unrelated last chat messages');
+
+  // 2) Standalone IG Post bundle with customDirection must ALSO exclude unrelated last chat messages
+  await ext.generatePostBundleWithGemma('Sunny rooftop matcha date');
+  assert.equal(rawCalls.length, 2);
+  const bundleMsgs = rawCalls[1].prompt as Array<{ role: string; content: string }>;
+  const bundleCombined = bundleMsgs.map((m) => m.content).join('\n');
+  assert.ok(bundleCombined.includes('Sunny rooftop matcha date'));
+  assert.ok(!bundleCombined.includes('dark hotel mattress'), 'IG Post bundle with explicit direction must NOT bleed unrelated chat history');
+
+  // 3) Chat Image prompt (sourceMode: 'chat') MUST still read the actual last chat message
+  await ext.generateImagePrompt({
+    ideaText: '',
+    sourceMode: 'chat',
+    refCount: 1,
+  });
+  assert.equal(rawCalls.length, 3);
+  const chatMsgs = rawCalls[2].prompt as Array<{ role: string; content: string }>;
+  const chatCombined = chatMsgs.map((m) => m.content).join('\n');
+  assert.ok(chatCombined.includes('dark hotel mattress'), 'Chat Image prompt must reflect the actual latest chat message');
+});
+
+test('ACTUAL extension/index.js injects persistent customPromptGuide into image & post prompts while keeping facial lock immutable', async () => {
+  const demo = buildDemoTauriPreset();
+  const rawCalls: any[] = [];
+  const customGuideText = 'Warm Kodak Portra 400 editorial film look, soft golden hour backlight, minimalist Korean streetwear aesthetics.';
+
+  const mockCtx = {
+    mainApi: 'openai',
+    name1: 'Syaheem',
+    name2: 'Alin',
+    extensionSettings: {},
+    saveSettingsDebounced: () => {},
+    getPresetManager: () => ({ getSelectedPresetName: () => demo.presetName }),
+    substituteParams: (s: string) => s,
+    chatCompletionSettings: {
+      preset_settings_openai: demo.presetName,
+      prompts: demo.prompts,
+      prompt_order: demo.prompt_order,
+    },
+    chat: [{ is_user: false, is_system: false, name: 'Alin', mes: 'Walking past a quiet bookstore.' }],
+    generateRaw: async (opts: any) => {
+      rawCalls.push(opts);
+      return 'Change the background, lighting, pose, and outfit completely: place the woman from the reference image strolling past a cozy sunlit bookstore in minimalist streetwear, warm Kodak Portra 400 film tones.';
+    },
+  };
+
+  const ext = loadPatchedExtensionFns(mockCtx, {
+    useActivePreset: true,
+    customPromptGuide: customGuideText,
+  });
+
+  const out = await ext.generateImagePrompt({ ideaText: 'Strolling past a bookstore', sourceMode: 'ig', refCount: 1 });
+  const sentMsgs = rawCalls[0].prompt as Array<{ role: string; content: string }>;
+  const sentText = sentMsgs.map((m) => m.content).join('\n');
+
+  assert.ok(sentText.includes("USER'S CUSTOM EXTENSION DESIGN & STYLE GUIDE"), 'Must label the custom extension design/style guide clearly');
+  assert.ok(sentText.includes(customGuideText), 'Must include the user customPromptGuide text in the LLM request');
+  assert.ok(
+    /Keep her exact face, glasses, hair, and identity identical to the reference image\./i.test(out),
+    'Custom design guide must never override permanent Face+Glasses Lock',
+  );
+});
+
+test('ACTUAL extension/index.js permanently enforces facial & glasses lock on manually edited prompts and ComfyUI workflows', () => {
+  const mockCtx = {
+    mainApi: 'openai',
+    extensionSettings: {},
+    saveSettingsDebounced: () => {},
+    chat: [],
+  };
+
+  const ext = loadPatchedExtensionFns(mockCtx, { qualityMode: 'turbo', steps: 8 });
+  const manualPrompt = 'Wearing a burgundy satin evening dress on a rainy Tokyo balcony at night, neon reflections.';
+  const locked = ext.enforceFacialLockOnPrompt(manualPrompt, 1);
+
+  assert.ok(locked.includes(manualPrompt), 'Must preserve user manual prompt text verbatim');
+  assert.ok(/place the woman from the reference image/i.test(locked), 'Must prepend reference-image identity anchor when missing');
+  assert.ok(
+    /Keep her exact face, glasses, hair, and identity identical to the reference image\./i.test(locked),
+    'Must append permanent Face+Glasses+Hair+Identity lock',
+  );
+
+  // Verify ComfyUI workflows in BOTH edit & free modes keep VAE reference latents wired and facial-lock negative prompts active
+  const baseSettings = ext.getSettings();
+  const wfEdit = ext.buildWorkflow(['ref1.png'], locked, baseSettings, { width: 896, height: 1120 }, { genMode: 'edit', qualityMode: 'turbo' });
+  const wfFree = ext.buildWorkflow(['ref1.png'], locked, baseSettings, { width: 896, height: 1120 }, { genMode: 'free', qualityMode: 'detail' });
+
+  assert.deepEqual(Array.from(wfEdit['5'].inputs.vae), ['4', 0], 'Ref Ratio mode must wire VAE reference latents into node 5');
+  assert.deepEqual(Array.from(wfFree['5'].inputs.vae), ['4', 0], 'Format Ratio mode must ALSO wire VAE reference latents into node 5 for permanent facial lock');
+  assert.ok(/different face/i.test(wfEdit['5'].inputs.negative_prompt), 'Turbo negative prompt must guard against altered faces');
+  assert.ok(/changed glasses shape/i.test(wfEdit['5'].inputs.negative_prompt), 'Turbo negative prompt must guard against altered glasses');
+  assert.ok(/different face/i.test(wfFree['5'].inputs.negative_prompt), 'Detail negative prompt must guard against altered faces');
+  assert.ok(/changed glasses shape/i.test(wfFree['5'].inputs.negative_prompt), 'Detail negative prompt must guard against altered glasses');
+});
+
 
 

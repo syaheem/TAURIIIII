@@ -47,6 +47,12 @@ const ROOT_CAUSES = [
     before: 'Chat Image modal ran an Instagram post bundle first (discarding last chats), chopped messages at 350 chars, lacked the Face+Glasses Lock toggle, and silently fell back to a local template on LLM errors.',
     after: 'Sends untruncated latest chat messages directly through the active Main API wrapped in your full uncensoring preset sandwich (pre-chat → chat → task → post-history/jailbreak → prefill), enforces Face+Glasses+Reference lock everywhere, and surfaces real API errors.',
   },
+  {
+    index: '07',
+    title: 'Isolated Chat vs IG Studio prompts, Custom Design Guide & Permanent Facial Lock',
+    before: 'Chat Image and IG Studio shared a single state.studioLastPrompt buffer and injected recent chat turns into IG Post ideas, causing Instagram posts to show the last chat image; users had no persistent extension-wide design guide prompt.',
+    after: 'Splits state.chatLastPrompt and state.studioLastPrompt completely, isolates standalone IG ideas from chat history, adds a synced Custom Extension Design & Style Guide prompt across Settings/Studio/Chat Modal, and permanently enforces Face+Glasses+Reference lock on every ComfyUI generation.',
+  },
 ];
 
 export function OverviewTab({

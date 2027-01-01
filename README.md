@@ -2,6 +2,11 @@
 
 Turn your character into a living **Instagram-style feed (`CharGram`)** powered by **Gemma 4** (or any active TauriTavern LLM) + **ComfyUI Qwen-Image-2.1**, with a persistent reference photo library and Lasso/Crop/Resize editor.
 
+## What's New in v3.9.0
+- **Chat Image & IG Studio fully decoupled:** **Generate Image (from Chat)** (`state.chatLastPrompt`) and **IG Post & Story Studio** (`state.studioLastPrompt`) now keep completely separate prompt editors and pipelines—prompting an Instagram Post/Story in Studio no longer inherits the last chat prompt or pulls unrelated chat scenes into your IG post.
+- **Custom Extension Design / Style Guide Prompt:** Add a persistent custom prompt guide (in **Settings**, **IG Studio**, or the **Chat Image Modal**) to steer visual design, lighting, outfits, framing, and aesthetics across all generations.
+- **Permanent Facial & Glasses Lock:** Facial, glasses, hair, and reference-image locking is now enforced at every layer—inside drafted prompts, inside `executeComfyGeneration` (even when you manually edit a prompt before clicking **Run This Prompt**), inside ComfyUI `vae` reference latents, and in both Turbo and High Detail negative prompts.
+
 ## What's New in v3.8.0
 - **True Main API + Active Uncensoring Preset routing for image prompts:** Image prompt generation now always routes through TauriTavern's active Main API (`ctx.mainApi`) with the full active preset sandwich (`pre-chat` → character/lore → untruncated recent chat → user request → post-history/jailbreak/uncensoring prompts → assistant prefill), and no longer silently substitutes a hardcoded local template if the Main API fails or refuses.
 - **Actual latest chat messages (no IG bundle overwrite or 350-char cutoff):** **Generate Image (from Chat)** and **Draft / Regenerate Prompt** now read the actual latest chat messages directly (stripping `<think>` reasoning blocks and preserving up to 1,800 chars at the tail of long messages) instead of pre-running an Instagram post bundle that overwrote the chat scene.
