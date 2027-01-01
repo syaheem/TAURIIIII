@@ -166,6 +166,74 @@ function getCharInfo() {
     return { id: String(rawId), name, handle: safeHandle, builtinAvatar, charObj };
 }
 
+function getUserInfo() {
+    const ctx = getCtx();
+    const name = String(ctx?.name1 || 'You').trim() || 'You';
+    const handle = name.toLowerCase().replace(/[^a-z0-9._]+/g, '').slice(0, 20) || 'you';
+    const persona = String(ctx?.powerUserSettings?.persona_description || ctx?.persona_description || '').trim();
+    return { name, handle, persona };
+}
+
+function createTextCardDataUrl(text, themeIdx = 0, aspect = 'story') {
+    const themes = [
+        ['#1e1b4b', '#831843', '#db2777'],
+        ['#0f172a', '#1e3a8a', '#2563eb'],
+        ['#064e3b', '#0f766e', '#14b8a6'],
+        ['#451a03', '#9a3412', '#f97316'],
+        ['#18181b', '#3f3f46', '#71717a'],
+    ];
+    const [c1, c2, c3] = themes[Math.abs(Number(themeIdx) || 0) % themes.length];
+    const w = aspect === 'story' ? 720 : 900;
+    const h = aspect === 'story' ? 1280 : 900;
+    if (typeof document === 'undefined' || typeof document.createElement !== 'function') {
+        return 'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==';
+    }
+    const canvas = document.createElement('canvas');
+    canvas.width = w;
+    canvas.height = h;
+    const ctx2d = canvas.getContext?.('2d');
+    if (!ctx2d) {
+        return 'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==';
+    }
+    const grad = ctx2d.createLinearGradient(0, 0, w, h);
+    grad.addColorStop(0, c1);
+    grad.addColorStop(0.55, c2);
+    grad.addColorStop(1, c3);
+    ctx2d.fillStyle = grad;
+    ctx2d.fillRect(0, 0, w, h);
+
+    const body = String(text || '').trim() || 'New moment';
+    ctx2d.fillStyle = '#ffffff';
+    ctx2d.textAlign = 'center';
+    ctx2d.textBaseline = 'middle';
+    const fontSize = body.length > 120 ? 34 : body.length > 60 ? 42 : 50;
+    ctx2d.font = `600 ${fontSize}px -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif`;
+
+    const maxWidth = w - 120;
+    const words = body.split(/\s+/);
+    const lines = [];
+    let cur = '';
+    for (const word of words) {
+        const test = cur ? `${cur} ${word}` : word;
+        if (ctx2d.measureText(test).width > maxWidth && cur) {
+            lines.push(cur);
+            cur = word;
+        } else {
+            cur = test;
+        }
+    }
+    if (cur) lines.push(cur);
+    const clipped = lines.slice(0, 10);
+    const lineH = Math.round(fontSize * 1.38);
+    const startY = h / 2 - ((clipped.length - 1) * lineH) / 2;
+    ctx2d.shadowColor = 'rgba(0,0,0,0.45)';
+    ctx2d.shadowBlur = 12;
+    clipped.forEach((line, i) => {
+        ctx2d.fillText(line, w / 2, startY + i * lineH, maxWidth);
+    });
+    return canvas.toDataURL('image/jpeg', 0.9);
+}
+
 function timeAgo(ts) {
     const diff = Math.max(0, Math.floor((Date.now() - (ts || Date.now())) / 1000));
     if (diff < 60) return `${diff}s ago`;
@@ -1313,16 +1381,17 @@ Rules:
     return cleaned;
 }
 
-function getCharacterLoreContext(maxChars = 1400) {
+function getCharacterLoreContext(maxChars = 3200) {
     const info = getCharInfo();
     const ctx = getCtx();
     const parts = [];
     const c = info.charObj;
     const data = c?.data || c || {};
 
-    if (data.description) parts.push(`Character Description: ${String(data.description).trim().slice(0, 450)}`);
-    if (data.personality) parts.push(`Personality: ${String(data.personality).trim().slice(0, 260)}`);
-    if (data.scenario) parts.push(`Scenario: ${String(data.scenario).trim().slice(0, 260)}`);
+    if (data.description) parts.push(`Character Description (includes job, role, background & appearance):\n${String(data.description).trim().slice(0, 1600)}`);
+    if (data.personality) parts.push(`Personality & Persona:\n${String(data.personality).trim().slice(0, 600)}`);
+    if (data.scenario) parts.push(`Scenario & Current Life Context:\n${String(data.scenario).trim().slice(0, 500)}`);
+    if (data.mes_example) parts.push(`Example Speech / Voice Style:\n${String(data.mes_example).trim().slice(0, 350)}`);
 
     // Collect enabled entries from Character Book (embedded lorebook)
     const bookEntries = data?.character_book?.entries;
@@ -1330,8 +1399,8 @@ function getCharacterLoreContext(maxChars = 1400) {
         const list = Array.isArray(bookEntries) ? bookEntries : Object.values(bookEntries);
         const texts = list
             .filter((e) => e && e.enabled !== false && e.disable !== true && (e.content || e.entry))
-            .slice(0, 8)
-            .map((e) => String(e.content || e.entry).trim().slice(0, 220));
+            .slice(0, 10)
+            .map((e) => String(e.content || e.entry).trim().slice(0, 260));
         if (texts.length) parts.push(`Lorebook:\n- ${texts.join('\n- ')}`);
     }
 
@@ -1342,11 +1411,11 @@ function getCharacterLoreContext(maxChars = 1400) {
         const wiTexts = entries
             .filter((e) => e && !e.disable && e.content)
             .slice(0, 6)
-            .map((e) => String(e.content).trim().slice(0, 200));
+            .map((e) => String(e.content).trim().slice(0, 220));
         if (wiTexts.length) parts.push(`World Info:\n- ${wiTexts.join('\n- ')}`);
     }
 
-    return parts.join('\n').slice(0, maxChars);
+    return parts.join('\n\n').slice(0, maxChars);
 }
 
 async function generatePostBundleWithGemma(customDirection = '') {
@@ -1354,35 +1423,38 @@ async function generatePostBundleWithGemma(customDirection = '') {
     const settings = getSettings();
     const usePreset = settings.useActivePreset !== false;
     const captionStyle = settings.captionStyle === 'prose' ? 'prose' : 'story';
-    const loreCtx = usePreset ? '' : getCharacterLoreContext(1400);
+    // Always pass full character job, persona, and lorebook details so captions never become generic
+    const loreCtx = getCharacterLoreContext(2600);
     const trimmedDir = String(customDirection || '').trim();
     const customGuide = String(settings.customPromptGuide || '').trim();
     const snippet = trimmedDir ? '' : getLastChatSnippet(4, 1400);
 
     const captionLengthHint = captionStyle === 'prose'
         ? `3–5 sentences in ${info.name}'s authentic voice`
-        : `1–2 short casual sentences in ${info.name}'s authentic voice (optional 1–3 hashtags)`;
+        : `1–2 short casual sentences in ${info.name}'s authentic voice (optional 1–3 relevant hashtags)`;
+
+    const jobPersonaRule = `The caption MUST clearly reflect ${info.name}'s real job/occupation, workplace/daily routine, personality traits, hobbies, and persona from her Character Card & Lorebooks (weave in genuine work/life details and her exact mannerisms — never write generic bland Instagram clichés).`;
 
     const voiceRule = usePreset
         ? `Strictly follow the active preset's rules for voice, tone, content allowances, language, dialect, and writing style. Keep "idea" and "expression" strictly in ENGLISH for image generation.`
         : `Write the "caption" in ${info.name}'s exact natural language, slang, dialect, and speech style from her lorebooks and character persona. Keep "idea" and "expression" strictly in ENGLISH for image generation.`;
 
     const sys = `Generate one Instagram post/story bundle for ${info.name}. Return ONLY valid JSON (no markdown, no explanation) with keys:
-- "idea": concrete visual scene idea in ENGLISH for a realistic photo (pose, expression, outfit, location, lighting; NO age or facial/glasses feature descriptions).
-- "caption": ${captionLengthHint}. ${voiceRule}
-- "location": short realistic location label (2-4 words).
+- "idea": concrete visual scene idea in ENGLISH for a realistic photo reflecting her job, lifestyle, or requested scene (pose, expression, outfit, location, lighting; NO age or facial/glasses feature descriptions).
+- "caption": ${captionLengthHint}. ${jobPersonaRule} ${voiceRule}
+- "location": short realistic location label (2-4 words) fitting her world/job/scene.
 - "format": either "post" or "story".
 - "expression": short exact facial expression description in English.`;
 
     const ctxBlock = [
-        loreCtx ? `Persona & Lorebooks:\n${loreCtx}` : '',
+        loreCtx ? `Character Card — Job, Occupation, Persona & Lorebooks (MUST shape her caption & vibe):\n${loreCtx}` : '',
         customGuide ? `Custom Extension Design & Style Guide:\n${customGuide}` : '',
         trimmedDir
             ? `User direction for this standalone Instagram post (focus ONLY on this idea, not unrelated chat): "${trimmedDir}"`
-            : `Recent Chat Inspiration:\n${snippet || '(relaxed everyday moment)'}`,
+            : `Recent Chat Inspiration:\n${snippet || '(everyday life reflecting her job and persona)'}`,
     ].filter(Boolean).join('\n\n');
 
-    const user = `${ctxBlock}\n\nReturn the JSON object for ${info.name}'s Instagram ${captionStyle === 'prose' ? 'post' : 'post/story'}.`;
+    const user = `${ctxBlock}\n\nReturn the JSON object for ${info.name}'s Instagram ${captionStyle === 'prose' ? 'post' : 'post/story'}, making sure the caption unmistakably reflects her job/occupation and persona.`;
 
     const raw = await callLLM(sys, user, captionStyle === 'prose' ? 560 : 420, {
         preferPresetSandwich: true,
@@ -1399,67 +1471,337 @@ async function generatePostBundleWithGemma(customDirection = '') {
     };
 }
 
-async function generateStatusNoteWithGemma() {
+async function generateCaptionForScene(sceneIdea = '', format = 'post') {
     const info = getCharInfo();
     const settings = getSettings();
-    const usePreset = settings.useActivePreset !== false;
-    const loreCtx = usePreset ? '' : getCharacterLoreContext(500);
+    const captionStyle = settings.captionStyle === 'prose' ? 'prose' : 'story';
+    const loreCtx = getCharacterLoreContext(2400);
+    const trimmedIdea = String(sceneIdea || '').trim();
+    const snippet = trimmedIdea ? '' : getLastChatSnippet(3, 1200);
+
+    const captionLengthHint = captionStyle === 'prose'
+        ? `3–5 evocative natural sentences in ${info.name}'s authentic voice`
+        : `1–2 short casual Instagram sentences in ${info.name}'s authentic voice (optional 1–3 relevant hashtags)`;
+
+    const sys = `Write ONE Instagram ${format === 'story' ? 'story' : 'post'} caption for ${info.name}.
+- Length: ${captionLengthHint}.
+- MUST genuinely reflect ${info.name}'s actual job/occupation, work life, personality traits, and persona from her Character Card & Lorebooks.
+- Strictly follow the active preset's language, dialect, tone, content allowances, and writing style.
+- Output ONLY the caption text (no quotes, no JSON, no preamble).`;
+
+    const user = [
+        loreCtx ? `Character Card — Job, Occupation, Persona & Lorebooks:\n${loreCtx}` : '',
+        trimmedIdea ? `Photo / Scene being posted:\n${trimmedIdea}` : (snippet ? `Current Moment:\n${snippet}` : ''),
+        `Write ${info.name}'s caption now.`,
+    ].filter(Boolean).join('\n\n');
+
+    const raw = await callLLM(sys, user, captionStyle === 'prose' ? 360 : 220, {
+        preferPresetSandwich: true,
+        strictJson: false,
+        includeRecentChat: !trimmedIdea,
+    });
+    return stripReasoningBlocks(raw).replace(/^["'`]+|["'`]+$/g, '').trim();
+}
+
+async function generateStatusNoteWithGemma() {
+    const info = getCharInfo();
+    const loreCtx = getCharacterLoreContext(1800);
     const snippet = getLastChatSnippet(3);
-    const sys = `Write a very short Instagram Note status bubble for ${info.name} (max 55 characters, 0-1 emoji) strictly following the active preset's voice, language, and style. Output ONLY the note text, no quotes.`;
-    const user = `${loreCtx ? `Persona/Lore:\n${loreCtx}\n\n` : ''}Current moment:\n${snippet || '(chill everyday mood)'}`;
+    const sys = `Write a very short Instagram Note status bubble for ${info.name} (max 55 characters, 0-1 emoji) reflecting her job/occupation, daily mood, and persona, strictly following the active preset's voice, language, and style. Output ONLY the note text, no quotes.`;
+    const user = `${loreCtx ? `Character Job, Persona & Lore:\n${loreCtx}\n\n` : ''}Current moment:\n${snippet || '(everyday work/life mood)'}`;
     const raw = await callLLM(sys, user, 80);
     return String(raw || '').replace(/^["'`]+|["'`]+$/g, '').trim().slice(0, 60);
 }
 
 async function generateBioWithGemma() {
     const info = getCharInfo();
-    const settings = getSettings();
-    const usePreset = settings.useActivePreset !== false;
-    const loreCtx = usePreset ? '' : getCharacterLoreContext(700);
-    const sys = `Write a short, authentic Instagram bio for ${info.name} (1-2 short lines, max 120 chars) strictly following the active preset's voice, language, and style. Output ONLY the bio text.`;
+    const loreCtx = getCharacterLoreContext(2000);
+    const sys = `Write a short, authentic Instagram bio for ${info.name} (1-2 short lines, max 120 chars) reflecting her real job/occupation, personality, and persona, strictly following the active preset's voice, language, and style. Output ONLY the bio text.`;
     const raw = await callLLM(sys, `Character: ${info.name}\n${loreCtx ? `${loreCtx}\n` : ''}Recent context:\n${getLastChatSnippet(2) || '(everyday lifestyle)'}`, 120);
     return String(raw || '').replace(/^["'`]+|["'`]+$/g, '').trim().slice(0, 150);
 }
 
+function isCommentByChar(comment, igProfile, charInfo = getCharInfo()) {
+    if (!comment) return false;
+    if (comment.isChar === true) return true;
+    const auth = String(comment.author || '').trim().replace(/^@/, '').toLowerCase();
+    const handles = [
+        igProfile?.handle,
+        igProfile?.displayName,
+        charInfo?.handle,
+        charInfo?.name,
+    ].filter(Boolean).map((h) => String(h).trim().replace(/^@/, '').toLowerCase());
+    return handles.includes(auth);
+}
+
 async function generateAiCommentsForPost(post, userComment = '', commentDirection = '') {
     const info = getCharInfo();
-    const ctx = getCtx();
+    const userInfo = getUserInfo();
     const settings = getSettings();
-    const usePreset = settings.useActivePreset !== false;
-    const userName = ctx?.name1 || 'You';
-    const userPersona = ctx?.powerUserSettings?.persona_description || ctx?.persona_description || '';
-    const loreCtx = usePreset ? '' : getCharacterLoreContext(900);
+    const loreCtx = getCharacterLoreContext(1800);
     const chatHist = getLastChatSnippet(6);
     const existingComments = (post.comments || [])
-        .slice(-6)
+        .slice(-8)
         .map((c) => `${c.author}: ${c.text}`)
         .join('\n');
     const dir = String(commentDirection || settings.commentDirection || '').trim();
+    const isUserPost = post?.authorType === 'user';
+    const postOwnerHandle = isUserPost ? (post.authorHandle || userInfo.handle) : (post.authorHandle || info.handle);
+    const postOwnerName = isUserPost ? (post.authorName || userInfo.name) : info.name;
 
-    const sys = `Generate realistic Instagram comments strictly as a JSON object: {"comments": [{"author": "handle", "text": "comment"}]}. Follow the active preset's language, dialect, tone, and world rules first. Keep comments short, casual, and authentic to the character's world (followers/mutuals may refer to her naturally by her nickname if it fits her card/preset, such as "Kaklin" or "Alin").`;
+    const sys = `Generate realistic Instagram comments strictly as a JSON object: {"comments": [{"author": "handle", "text": "comment"}]}. Follow the active preset's language, dialect, tone, and world rules first. Keep comments short, casual, and authentic to ${info.name}'s world, job/occupation, and persona (followers/coworkers/mutuals may refer to her naturally by her nickname if it fits her card/preset).`;
 
     const user = userComment
         ? [
-            loreCtx ? `Character Persona & Lorebooks:\n${loreCtx}` : '',
-            userPersona ? `Who the commenter (${userName}) is:\n${String(userPersona).trim().slice(0, 400)}` : `Commenter name: ${userName}`,
+            loreCtx ? `Character Job, Persona & Lorebooks:\n${loreCtx}` : '',
+            userInfo.persona ? `Who the commenter (${userInfo.name}) is:\n${userInfo.persona.slice(0, 400)}` : `Commenter name: ${userInfo.name}`,
             chatHist ? `Recent Chat Context:\n${chatHist}` : '',
-            `Post caption: "${post.caption}" (location: "${post.location || ''}")`,
+            `Post by @${postOwnerHandle} (${postOwnerName}) — caption: "${post.caption || ''}" (location: "${post.location || ''}")`,
             existingComments ? `Other comments on this post:\n${existingComments}` : '',
-            `${userName} just commented: "${userComment}"`,
-            `Write 1 short, natural in-character reply from "${info.handle}" remembering ${userName} and the recent chat.`,
+            `${userInfo.name} (@${userInfo.handle}) just commented: "${userComment}"`,
+            `Write 1 short, natural in-character reply from "${info.handle}" remembering ${userInfo.name}, her own job/persona, and the recent chat.`,
         ].filter(Boolean).join('\n\n')
         : [
-            loreCtx ? `Character Persona & Lorebooks:\n${loreCtx}` : '',
+            loreCtx ? `Character Job, Persona & Lorebooks:\n${loreCtx}` : '',
+            isUserPost && userInfo.persona ? `Post author (${userInfo.name}) persona:\n${userInfo.persona.slice(0, 400)}` : '',
             chatHist ? `Recent Chat Context:\n${chatHist}` : '',
-            `Post by ${info.name} (@${info.handle}) at "${post.location || 'nearby'}" with caption: "${post.caption}".`,
+            `Post by ${postOwnerName} (@${postOwnerHandle}) at "${post.location || 'nearby'}" with caption: "${post.caption || ''}".`,
             dir ? `User comment direction: "${dir}"` : '',
             existingComments ? `Already commented:\n${existingComments}` : '',
-            `Write 3 to 4 realistic, varied comments mixing people from her world/lorebooks (if any) and everyday followers with realistic lowercase handles.${dir ? ' Follow the user comment direction above closely.' : ''}`,
+            isUserPost
+                ? `Write 3 to 4 realistic, varied comments on ${userInfo.name}'s post — include 1 personal comment from ${info.name} (author: "${info.handle}") reflecting her job/persona/relationship with ${userInfo.name}, plus 2 to 3 everyday followers/mutuals with realistic lowercase handles.${dir ? ' Follow the user comment direction above closely.' : ''}`
+                : `Write 3 to 4 realistic, varied comments on ${info.name}'s post mixing people from her world/workplace/lorebooks (if any) and random everyday followers with realistic lowercase handles.${dir ? ' Follow the user comment direction above closely.' : ''}`,
         ].filter(Boolean).join('\n\n');
 
-    const raw = await callLLM(sys, user, 320);
+    const raw = await callLLM(sys, user, 360, { preferPresetSandwich: true, strictJson: true });
     const obj = cleanJsonBlock(raw);
     return Array.isArray(obj.comments) ? obj.comments.filter((c) => c && c.text) : [];
+}
+
+async function generateCharReplyToComment(post, targetComment, igProfile = null) {
+    const info = getCharInfo();
+    const userInfo = getUserInfo();
+    const charHandle = igProfile?.handle || info.handle;
+    const loreCtx = getCharacterLoreContext(2000);
+    const chatHist = getLastChatSnippet(5);
+    const isUserPost = post?.authorType === 'user';
+    const commenterHandle = String(targetComment?.author || 'follower').replace(/^@/, '');
+    const isTargetUser = Boolean(targetComment?.isUser) || commenterHandle.toLowerCase() === userInfo.handle.toLowerCase();
+
+    const existingComments = (post?.comments || [])
+        .slice(-8)
+        .map((c) => `@${String(c.author || '').replace(/^@/, '')}: ${c.text}`)
+        .join('\n');
+
+    const sys = `Write ONE short, natural Instagram comment reply from ${info.name} (@${charHandle}) replying directly to @${commenterHandle}.
+Return ONLY valid JSON: {"reply": "text"}.
+- Stay 100% in character reflecting ${info.name}'s real job/occupation, personality, and persona from her Character Card & Lorebooks.
+- Strictly follow the active preset's language, dialect, tone, and content rules.
+- Start the reply with "@${commenterHandle} " so it reads like a real Instagram reply.`;
+
+    const user = [
+        loreCtx ? `Character Job, Persona & Lorebooks:\n${loreCtx}` : '',
+        isTargetUser && userInfo.persona ? `About @${commenterHandle} (${userInfo.name}):\n${userInfo.persona.slice(0, 400)}` : '',
+        chatHist ? `Recent Chat Context:\n${chatHist}` : '',
+        `Post owner: ${isUserPost ? `${userInfo.name} (@${post.authorHandle || userInfo.handle})` : `${info.name} (@${charHandle})`}`,
+        `Post caption: "${post?.caption || ''}"${post?.location ? ` · Location: "${post.location}"` : ''}`,
+        existingComments ? `Comment thread so far:\n${existingComments}` : '',
+        `Target comment to reply to (${isTargetUser ? `from ${userInfo.name}` : 'from a random follower/mutual'}):\n@${commenterHandle}: "${targetComment?.text || ''}"`,
+        `Write ${info.name}'s natural reply to @${commenterHandle} now.`,
+    ].filter(Boolean).join('\n\n');
+
+    const raw = await callLLM(sys, user, 220, { preferPresetSandwich: true, strictJson: true });
+    let text = '';
+    try {
+        const obj = cleanJsonBlock(raw);
+        text = String(obj.reply || obj.text || obj.comment || obj.comments?.[0]?.text || '').trim();
+    } catch (_) {
+        text = stripReasoningBlocks(raw).replace(/^["'`]+|["'`]+$/g, '').trim();
+    }
+    if (!text) return '';
+    if (!new RegExp(`^@${commenterHandle.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}\\b`, 'i').test(text)) {
+        text = `@${commenterHandle} ${text}`;
+    }
+    return text;
+}
+
+async function generateCharRepliesBatch(post, igProfile = null, maxReplies = 2) {
+    const info = getCharInfo();
+    const userInfo = getUserInfo();
+    const charHandle = igProfile?.handle || info.handle;
+    const allComments = Array.isArray(post?.comments) ? post.comments : [];
+
+    // Find comments from random followers or the user that haven't been replied to by the character yet
+    const unanswered = [];
+    for (let i = 0; i < allComments.length; i++) {
+        const c = allComments[i];
+        if (!c || !c.text || isCommentByChar(c, igProfile, info)) continue;
+        if (c.repliedByChar) continue;
+        const handleLower = String(c.author || '').replace(/^@/, '').toLowerCase();
+        const alreadyMentionedLater = allComments.slice(i + 1).some((later) =>
+            isCommentByChar(later, igProfile, info) &&
+            (later.replyToId === c.id || String(later.text || '').toLowerCase().includes(`@${handleLower}`))
+        );
+        if (!alreadyMentionedLater) unanswered.push(c);
+    }
+
+    // If this is the user's own post and there are no comments yet (or no character comment yet), have her react directly to the user's post!
+    if (!unanswered.length) {
+        if (post?.authorType === 'user') {
+            const reacted = await generateReactionsToUserPost(post, igProfile, { includeFollowers: false });
+            return reacted.map((r) => ({ replyToId: null, replyToAuthor: post.authorHandle || userInfo.handle, text: r.text }));
+        }
+        return [];
+    }
+
+    const targets = unanswered.slice(-Math.max(1, Math.min(3, maxReplies)));
+    const loreCtx = getCharacterLoreContext(2000);
+    const chatHist = getLastChatSnippet(4);
+    const isUserPost = post?.authorType === 'user';
+
+    const sys = `Write natural, short Instagram comment replies from ${info.name} (@${charHandle}) replying to commenters (including random followers/mutuals and/or ${userInfo.name}).
+Return ONLY valid JSON: {"replies": [{"to": "commenter_handle", "text": "@commenter_handle your reply"}]}.
+- Reflect ${info.name}'s real job/occupation, personality, and persona from her Character Card & Lorebooks.
+- Strictly follow the active preset's language, dialect, tone, and content rules.
+- Reply warmly, playfully, or authentically as ${info.name} would on her own Instagram (or on ${userInfo.name}'s post).`;
+
+    const targetLines = targets.map((c) => {
+        const h = String(c.author || 'follower').replace(/^@/, '');
+        const tag = c.isUser ? `(this is ${userInfo.name})` : '(random follower/mutual)';
+        return `- @${h} ${tag}: "${c.text}"`;
+    }).join('\n');
+
+    const user = [
+        loreCtx ? `Character Job, Persona & Lorebooks:\n${loreCtx}` : '',
+        chatHist ? `Recent Chat Context:\n${chatHist}` : '',
+        `Post by ${isUserPost ? `${userInfo.name} (@${post.authorHandle || userInfo.handle})` : `${info.name} (@${charHandle})`}: "${post?.caption || ''}"${post?.location ? ` (${post.location})` : ''}`,
+        `Comments for ${info.name} to reply to:\n${targetLines}`,
+        `Write 1 reply from ${info.name} for each comment listed above (total ${targets.length}).`,
+    ].filter(Boolean).join('\n\n');
+
+    const raw = await callLLM(sys, user, 340, { preferPresetSandwich: true, strictJson: true });
+    const obj = cleanJsonBlock(raw);
+    const list = Array.isArray(obj.replies) ? obj.replies : (Array.isArray(obj.comments) ? obj.comments : []);
+    const results = [];
+    for (let i = 0; i < list.length && i < targets.length; i++) {
+        const item = list[i];
+        const txt = String(item?.text || item?.reply || '').trim();
+        if (!txt) continue;
+        const matchedTarget = targets.find((t) =>
+            String(t.author || '').replace(/^@/, '').toLowerCase() === String(item?.to || '').replace(/^@/, '').toLowerCase()
+        ) || targets[i];
+        const handle = String(matchedTarget?.author || item?.to || '').replace(/^@/, '');
+        const formatted = handle && !new RegExp(`^@${handle.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}\\b`, 'i').test(txt)
+            ? `@${handle} ${txt}`
+            : txt;
+        results.push({ replyToId: matchedTarget?.id || null, replyToAuthor: handle, text: formatted });
+    }
+    return results;
+}
+
+async function generateReactionsToUserPost(post, igProfile = null, opts = {}) {
+    const { includeFollowers = true } = opts || {};
+    const info = getCharInfo();
+    const userInfo = getUserInfo();
+    const charHandle = igProfile?.handle || info.handle;
+    const loreCtx = getCharacterLoreContext(2000);
+    const chatHist = getLastChatSnippet(5);
+
+    const sys = `Generate realistic Instagram comments reacting to a post made by ${userInfo.name} (@${post?.authorHandle || userInfo.handle}).
+Return ONLY valid JSON: {"comments": [{"author": "handle", "text": "comment", "isChar": true|false}]}.
+- Follow the active preset's language, dialect, tone, and world rules first.
+- The FIRST comment MUST be from ${info.name} (author: "${charHandle}", isChar: true), reacting personally to ${userInfo.name}'s post in her authentic voice reflecting her job/occupation, persona, and relationship with ${userInfo.name}.${includeFollowers ? '\n- Also include 2 realistic comments from random everyday followers/mutuals (isChar: false) with realistic lowercase handles.' : '\n- Return ONLY that 1 comment from ' + info.name + '.'}`;
+
+    const user = [
+        loreCtx ? `Character Job, Persona & Lorebooks:\n${loreCtx}` : '',
+        userInfo.persona ? `About ${userInfo.name} (post author):\n${userInfo.persona.slice(0, 400)}` : '',
+        chatHist ? `Recent Chat Context:\n${chatHist}` : '',
+        `${userInfo.name} (@${post?.authorHandle || userInfo.handle}) just posted on Instagram!`,
+        `Caption: "${post?.caption || '(photo post)'}"`,
+        post?.location ? `Location: "${post.location}"` : '',
+        `Generate ${includeFollowers ? `${info.name}'s reaction + 2 random follower comments` : `${info.name}'s reaction comment`} now.`,
+    ].filter(Boolean).join('\n\n');
+
+    const raw = await callLLM(sys, user, 340, { preferPresetSandwich: true, strictJson: true });
+    const obj = cleanJsonBlock(raw);
+    const list = Array.isArray(obj.comments) ? obj.comments : [];
+    return list
+        .filter((c) => c && c.text)
+        .map((c, idx) => {
+            const isChar = c.isChar === true || idx === 0 || String(c.author || '').replace(/^@/, '').toLowerCase() === charHandle.toLowerCase();
+            return {
+                author: isChar ? charHandle : String(c.author || 'follower').replace(/^@/, ''),
+                text: String(c.text).trim(),
+                isChar,
+            };
+        });
+}
+
+async function generateStoryReplies(story, igProfile = null, userReplyText = '', targetReply = null) {
+    const info = getCharInfo();
+    const userInfo = getUserInfo();
+    const charHandle = igProfile?.handle || info.handle;
+    const loreCtx = getCharacterLoreContext(2000);
+    const chatHist = getLastChatSnippet(4);
+    const isUserStory = story?.authorType === 'user';
+    const existing = (story?.replies || []).slice(-6).map((r) => `@${String(r.author || '').replace(/^@/, '')}: ${r.text}`).join('\n');
+
+    const sys = `Generate realistic, short Instagram Story replies strictly as valid JSON: {"replies": [{"author": "handle", "text": "reply", "isChar": true|false}]}.
+- Reflect ${info.name}'s real job/occupation, personality, and persona from her Character Card & Lorebooks.
+- Strictly follow the active preset's language, dialect, tone, and content rules.
+- Keep each story reply punchy and natural (1-2 short sentences, like real IG story DM replies).`;
+
+    let promptBody = '';
+    if (targetReply) {
+        const th = String(targetReply.author || 'follower').replace(/^@/, '');
+        promptBody = [
+            `Story by ${isUserStory ? `${userInfo.name} (@${story.authorHandle || userInfo.handle})` : `${info.name} (@${charHandle})`}: "${story?.caption || '(photo story)'}"`,
+            existing ? `Story replies so far:\n${existing}` : '',
+            `@${th} replied to the story: "${targetReply.text}"`,
+            `Write 1 natural in-character reply from ${info.name} (author: "${charHandle}", isChar: true) replying directly to @${th} (start with "@${th} ").`,
+        ].filter(Boolean).join('\n\n');
+    } else if (userReplyText) {
+        promptBody = [
+            `${info.name}'s Story caption: "${story?.caption || '(photo story)'}"`,
+            existing ? `Earlier story replies:\n${existing}` : '',
+            `${userInfo.name} (@${userInfo.handle}) just replied to ${info.name}'s story: "${userReplyText}"`,
+            `Write 1 personal, natural in-character reply from ${info.name} (author: "${charHandle}", isChar: true) reacting to ${userInfo.name}'s story reply.`,
+        ].filter(Boolean).join('\n\n');
+    } else if (isUserStory) {
+        promptBody = [
+            `${userInfo.name} (@${story.authorHandle || userInfo.handle}) just posted an Instagram Story!`,
+            `Story text/caption: "${story?.caption || '(photo story)'}"${story?.location ? ` · Location: "${story.location}"` : ''}`,
+            existing ? `Existing story replies:\n${existing}` : '',
+            `Write 3 realistic story replies: the FIRST MUST be from ${info.name} (author: "${charHandle}", isChar: true) reacting personally to ${userInfo.name}'s story in her authentic job/persona voice, followed by 2 short reactions from random followers/mutuals (isChar: false).`,
+        ].filter(Boolean).join('\n\n');
+    } else {
+        promptBody = [
+            `${info.name} (@${charHandle}) posted an Instagram Story: "${story?.caption || '(photo story)'}"`,
+            existing ? `Existing story replies:\n${existing}` : '',
+            `Write 3 realistic story replies: 2 short reactions from random followers/mutuals/coworkers (isChar: false), AND 1 natural reply from ${info.name} (author: "${charHandle}", isChar: true) replying directly to one of those random followers with "@handle ...".`,
+        ].filter(Boolean).join('\n\n');
+    }
+
+    const user = [
+        loreCtx ? `Character Job, Persona & Lorebooks:\n${loreCtx}` : '',
+        userInfo.persona ? `About ${userInfo.name}:\n${userInfo.persona.slice(0, 350)}` : '',
+        chatHist ? `Recent Chat Context:\n${chatHist}` : '',
+        promptBody,
+    ].filter(Boolean).join('\n\n');
+
+    const raw = await callLLM(sys, user, 320, { preferPresetSandwich: true, strictJson: true });
+    const obj = cleanJsonBlock(raw);
+    const list = Array.isArray(obj.replies) ? obj.replies : (Array.isArray(obj.comments) ? obj.comments : []);
+    return list
+        .filter((r) => r && r.text)
+        .map((r) => {
+            const isChar = r.isChar === true || String(r.author || '').replace(/^@/, '').toLowerCase() === charHandle.toLowerCase();
+            return {
+                author: isChar ? charHandle : String(r.author || 'follower').replace(/^@/, ''),
+                text: String(r.text).trim(),
+                isChar,
+            };
+        });
 }
 
 // --- Core ComfyUI Generation Pipeline ---
@@ -2168,36 +2510,57 @@ function openEditorModal(item, onDone) {
     });
 }
 
-// --- Fullscreen Story Viewer ---
-function openStoryViewer(ig, startIdx = 0) {
-    if (!ig.stories.length) return;
+// --- Fullscreen Story Viewer (supports Character Stories & Your Stories + Replies) ---
+function openStoryViewer(ig, startIdx = 0, storyFilter = 'all') {
+    const getVisibleStories = () => {
+        const all = Array.isArray(ig.stories) ? ig.stories : [];
+        if (storyFilter === 'char') return all.filter((s) => s.authorType !== 'user');
+        if (storyFilter === 'user') return all.filter((s) => s.authorType === 'user');
+        return all;
+    };
+    if (!getVisibleStories().length) return;
     document.getElementById('crp-story-viewer')?.remove();
-    let idx = Math.max(0, Math.min(ig.stories.length - 1, startIdx));
+    let idx = Math.max(0, Math.min(getVisibleStories().length - 1, startIdx));
     const avatarSrc = resolveProfileAvatar(ig);
+    const info = getCharInfo();
+    const userInfo = getUserInfo();
 
     const viewer = document.createElement('div');
     viewer.id = 'crp-story-viewer';
     document.body.appendChild(viewer);
 
     const render = () => {
-        const st = ig.stories[idx];
+        const list = getVisibleStories();
+        if (!list.length) { viewer.remove(); return; }
+        idx = Math.max(0, Math.min(list.length - 1, idx));
+        const st = list[idx];
         if (!st) { viewer.remove(); return; }
+        st.replies = Array.isArray(st.replies) ? st.replies : [];
+        const isUserStory = st.authorType === 'user';
+        const ownerHandle = isUserStory ? (st.authorHandle || userInfo.handle) : ig.profile.handle;
+        const ownerDisplay = isUserStory ? (st.authorName || userInfo.name) : ig.profile.displayName;
+        const ownerAvatar = isUserStory ? '' : avatarSrc;
+
         viewer.innerHTML = `
             <div class="crp-sv-frame">
                 <img class="crp-sv-img" src="${st.dataUrl}" alt="story" />
                 <div class="crp-sv-top">
                     <div class="crp-sv-bars">
-                        ${ig.stories.map((_, i) => `<div class="crp-sv-bar"><i style="width:${i <= idx ? '100%' : '0%'}"></i></div>`).join('')}
+                        ${list.map((_, i) => `<div class="crp-sv-bar"><i style="width:${i <= idx ? '100%' : '0%'}"></i></div>`).join('')}
                     </div>
                     <div class="crp-row-between">
                         <div class="crp-row">
-                            ${avatarHtml(avatarSrc, ig.profile.displayName, 'crp-ig-post-avatar')}
+                            ${avatarHtml(ownerAvatar, ownerDisplay, 'crp-ig-post-avatar')}
                             <div>
-                                <div class="crp-ig-post-handle">${escHtml(ig.profile.handle)}</div>
-                                <div class="crp-ig-post-loc">${timeAgo(st.createdAt)}</div>
+                                <div class="crp-ig-post-handle">
+                                    ${escHtml(ownerHandle)}
+                                    ${isUserStory ? `<span class="crp-ig-you-badge">Your Story</span>` : ''}
+                                </div>
+                                <div class="crp-ig-post-loc">${timeAgo(st.createdAt)}${st.location ? ` · ${escHtml(st.location)}` : ''}</div>
                             </div>
                         </div>
                         <div class="crp-row">
+                            <button class="crp-btn crp-btn-sm" id="crp-sv-gen-replies" title="Generate replies from ${escHtml(info.name)} & followers" style="padding:4px 8px;font-size:11px;">✨ Replies</button>
                             <button class="crp-ig-icon-btn" id="crp-sv-del" title="Delete story"><i class="fa-solid fa-trash"></i></button>
                             <button class="crp-ig-icon-btn" id="crp-sv-close">&times;</button>
                         </div>
@@ -2207,45 +2570,332 @@ function openStoryViewer(ig, startIdx = 0) {
                 <div class="crp-sv-tap-right" id="crp-sv-next"></div>
                 <div class="crp-sv-bottom">
                     ${st.caption ? `<div class="crp-sv-caption">${escHtml(st.caption)}</div>` : ''}
+                    ${st.replies.length ? `
+                        <div class="crp-sv-replies">
+                            ${st.replies.map((r) => {
+                                const byChar = isCommentByChar(r, ig.profile, info);
+                                return `
+                                    <div class="crp-sv-reply-item ${byChar ? 'is-char' : ''}">
+                                        <span class="crp-sv-reply-text"><b>${escHtml(r.author)}</b> ${escHtml(r.text)}</span>
+                                        <div class="crp-sv-reply-acts">
+                                            ${!byChar ? `<button type="button" class="crp-ig-reply-btn" data-sv-char-reply="${escHtml(r.id)}" title="Make ${escHtml(info.name)} reply to @${escHtml(r.author)}">Reply</button>` : ''}
+                                            <button type="button" class="crp-ig-comment-del" data-sv-del-reply="${escHtml(r.id)}" title="Delete">&times;</button>
+                                        </div>
+                                    </div>
+                                `;
+                            }).join('')}
+                        </div>
+                    ` : ''}
                     <div class="crp-row">
-                        <input class="crp-input" id="crp-sv-reply" placeholder="Reply to story (sends to chat)..." style="flex:1; border-radius:999px; background:rgba(0,0,0,0.6);" />
+                        <input class="crp-input" id="crp-sv-reply" placeholder="${isUserStory ? 'Add a reply to your story...' : 'Reply to story...'}" style="flex:1; border-radius:999px; background:rgba(0,0,0,0.65);" />
                         <button class="crp-btn crp-btn-primary crp-btn-sm" id="crp-sv-send">Send</button>
                     </div>
+                    <label style="display:flex;align-items:center;gap:6px;font-size:11px;color:#d4d4d4;cursor:pointer;">
+                        <input type="checkbox" id="crp-sv-to-chat" ${isUserStory ? '' : 'checked'} />
+                        Also send my reply to TauriTavern chat
+                    </label>
                 </div>
             </div>
         `;
+
         viewer.querySelector('#crp-sv-close').addEventListener('click', () => viewer.remove());
         viewer.querySelector('#crp-sv-prev').addEventListener('click', () => { if (idx > 0) { idx--; render(); } });
-        viewer.querySelector('#crp-sv-next').addEventListener('click', () => { if (idx < ig.stories.length - 1) { idx++; render(); } else viewer.remove(); });
+        viewer.querySelector('#crp-sv-next').addEventListener('click', () => { if (idx < list.length - 1) { idx++; render(); } else viewer.remove(); });
         viewer.querySelector('#crp-sv-del').addEventListener('click', async () => {
-            ig.stories.splice(idx, 1);
+            ig.stories = ig.stories.filter((s) => s.id !== st.id);
             await saveIgData(ig);
-            if (!ig.stories.length) { viewer.remove(); renderIgApp(); return; }
-            idx = Math.min(idx, ig.stories.length - 1);
+            if (!getVisibleStories().length) { viewer.remove(); renderIgApp(); return; }
+            idx = Math.min(idx, getVisibleStories().length - 1);
             render();
             renderIgApp();
         });
-        viewer.querySelector('#crp-sv-send').addEventListener('click', async () => {
-            const val = viewer.querySelector('#crp-sv-reply').value.trim();
-            if (!val) return;
-            const ctx = getCtx();
-            if (ctx?.chat) {
-                const msg = {
-                    name: ctx.name1 || 'You',
-                    is_user: true,
-                    is_system: false,
-                    send_date: new Date().toISOString(),
-                    mes: `[Replied to ${ig.profile.handle}'s Story${st.caption ? ` "${st.caption}"` : ''}:] ${val}`,
-                };
-                ctx.chat.push(msg);
-                ctx.addOneMessage?.(msg);
-                await ctx.saveChat?.();
-                window.toastr?.success?.('Sent story reply to chat!', 'CharGram');
-                viewer.remove();
+
+        viewer.querySelector('#crp-sv-gen-replies').addEventListener('click', async (e) => {
+            const b = e.currentTarget;
+            b.disabled = true;
+            b.textContent = '...';
+            try {
+                const replies = await generateStoryReplies(st, ig.profile);
+                for (const r of replies) {
+                    st.replies.push({ id: uid('sr'), author: r.author, text: r.text, isChar: r.isChar, isUser: false, createdAt: Date.now() });
+                }
+                await saveIgData(ig);
+                render();
+                renderIgApp();
+            } catch (err) {
+                window.toastr?.error?.(err.message, 'CharGram');
+                b.disabled = false;
+                b.textContent = '✨ Replies';
             }
         });
+
+        viewer.querySelectorAll('[data-sv-char-reply]').forEach((btn) => {
+            btn.addEventListener('click', async () => {
+                const rid = btn.dataset.svCharReply;
+                const target = st.replies.find((r) => r.id === rid);
+                if (!target) return;
+                btn.disabled = true;
+                btn.textContent = '...';
+                try {
+                    const replies = await generateStoryReplies(st, ig.profile, '', target);
+                    if (replies.length) {
+                        st.replies.push({ id: uid('sr'), author: ig.profile.handle, text: replies[0].text, isChar: true, isUser: false, replyToId: target.id, createdAt: Date.now() });
+                        await saveIgData(ig);
+                        render();
+                        renderIgApp();
+                    }
+                } catch (err) {
+                    window.toastr?.error?.(err.message, 'CharGram');
+                    btn.disabled = false;
+                    btn.textContent = 'Reply';
+                }
+            });
+        });
+
+        viewer.querySelectorAll('[data-sv-del-reply]').forEach((btn) => {
+            btn.addEventListener('click', async () => {
+                const rid = btn.dataset.svDelReply;
+                st.replies = st.replies.filter((r) => r.id !== rid);
+                await saveIgData(ig);
+                render();
+            });
+        });
+
+        const sendStoryReply = async () => {
+            const inp = viewer.querySelector('#crp-sv-reply');
+            const val = inp.value.trim();
+            if (!val) return;
+            const toChat = viewer.querySelector('#crp-sv-to-chat')?.checked;
+            const userRep = { id: uid('sr'), author: userInfo.handle, text: val, isUser: true, isChar: false, createdAt: Date.now() };
+            st.replies.push(userRep);
+            inp.value = '';
+            await saveIgData(ig);
+            render();
+
+            if (toChat) {
+                const ctx = getCtx();
+                if (ctx?.chat) {
+                    const msg = {
+                        name: userInfo.name,
+                        is_user: true,
+                        is_system: false,
+                        send_date: new Date().toISOString(),
+                        mes: `[Replied to ${ownerHandle}'s Story${st.caption ? ` "${st.caption}"` : ''}:] ${val}`,
+                    };
+                    ctx.chat.push(msg);
+                    ctx.addOneMessage?.(msg);
+                    await ctx.saveChat?.();
+                    window.toastr?.success?.('Sent story reply to chat!', 'CharGram');
+                }
+            }
+
+            if (getSettings().autoReplyComments) {
+                try {
+                    const replies = await generateStoryReplies(st, ig.profile, isUserStory ? '' : val, isUserStory ? userRep : null);
+                    if (replies.length) {
+                        st.replies.push({ id: uid('sr'), author: ig.profile.handle, text: replies[0].text, isChar: true, isUser: false, replyToId: userRep.id, createdAt: Date.now() });
+                        await saveIgData(ig);
+                        render();
+                        renderIgApp();
+                    }
+                } catch (_) {}
+            }
+        };
+
+        viewer.querySelector('#crp-sv-send').addEventListener('click', sendStoryReply);
+        viewer.querySelector('#crp-sv-reply').addEventListener('keydown', (e) => { if (e.key === 'Enter') sendStoryReply(); });
     };
     render();
+}
+
+// --- User ("Me") Create Post / Story Modal ---
+function openUserPostModal(ig, defaultFormat = 'post') {
+    document.getElementById('crp-modal-backdrop')?.remove();
+    const info = getCharInfo();
+    const userInfo = getUserInfo();
+    let chosenFormat = defaultFormat === 'story' ? 'story' : 'post';
+    let uploadedDataUrl = '';
+    let themeIdx = 0;
+
+    const backdrop = document.createElement('div');
+    backdrop.id = 'crp-modal-backdrop';
+    backdrop.innerHTML = `
+        <div id="crp-modal">
+            <div class="crp-header">
+                <h3>Post as @${escHtml(userInfo.handle)} (You)</h3>
+                <button class="crp-close" id="crp-up-close">&times;</button>
+            </div>
+            <div class="crp-body">
+                <div class="crp-seg-2">
+                    <button type="button" class="crp-seg-btn ${chosenFormat === 'post' ? 'active' : ''}" id="crp-up-fmt-post">My Feed Post</button>
+                    <button type="button" class="crp-seg-btn ${chosenFormat === 'story' ? 'active' : ''}" id="crp-up-fmt-story">My Story</button>
+                </div>
+                <div class="crp-row-between">
+                    <span class="crp-label" style="margin:0;">Photo (optional — or auto-create a text card)</span>
+                    <div class="crp-row">
+                        <input type="file" id="crp-up-file" accept="image/*" style="display:none;" />
+                        <button type="button" class="crp-btn crp-btn-sm" id="crp-up-pick">Upload Photo</button>
+                        <button type="button" class="crp-btn crp-btn-sm" id="crp-up-clear" style="display:none;">Clear</button>
+                    </div>
+                </div>
+                <div id="crp-up-preview" class="crp-preview" style="display:none;"></div>
+                <div id="crp-up-themes-wrap">
+                    <span class="crp-label">Text Card Theme (used when no photo is uploaded)</span>
+                    <div class="crp-row" id="crp-up-themes">
+                        <button type="button" class="crp-swatch active" data-t="0" style="background:linear-gradient(135deg,#1e1b4b,#db2777);" title="Sunset"></button>
+                        <button type="button" class="crp-swatch" data-t="1" style="background:linear-gradient(135deg,#0f172a,#2563eb);" title="Midnight"></button>
+                        <button type="button" class="crp-swatch" data-t="2" style="background:linear-gradient(135deg,#064e3b,#14b8a6);" title="Emerald"></button>
+                        <button type="button" class="crp-swatch" data-t="3" style="background:linear-gradient(135deg,#451a03,#f97316);" title="Amber"></button>
+                        <button type="button" class="crp-swatch" data-t="4" style="background:linear-gradient(135deg,#18181b,#71717a);" title="Noir"></button>
+                    </div>
+                </div>
+                <label class="crp-label">Caption / Story Text
+                    <textarea class="crp-textarea" id="crp-up-caption" placeholder="What are you posting? ${escHtml(info.name)} and followers will react to this..."></textarea>
+                </label>
+                <label class="crp-label">Location (optional)
+                    <input class="crp-input" id="crp-up-loc" placeholder="e.g. Kuala Lumpur, Office, Home..." />
+                </label>
+                <label style="display:flex;align-items:center;gap:8px;font-size:12px;color:#e0e0e0;cursor:pointer;">
+                    <input type="checkbox" id="crp-up-auto" checked />
+                    Auto-get reply from <b>${escHtml(info.name)}</b> &amp; random followers right away
+                </label>
+                <div class="crp-status" id="crp-up-status"></div>
+                <button type="button" class="crp-btn crp-btn-ig" id="crp-up-pub" style="width:100%;">
+                    Publish ${chosenFormat === 'story' ? 'My Story' : 'My Post'}
+                </button>
+            </div>
+        </div>
+    `;
+    document.body.appendChild(backdrop);
+
+    const fmtPostBtn = backdrop.querySelector('#crp-up-fmt-post');
+    const fmtStoryBtn = backdrop.querySelector('#crp-up-fmt-story');
+    const pubBtn = backdrop.querySelector('#crp-up-pub');
+    const fileInp = backdrop.querySelector('#crp-up-file');
+    const previewEl = backdrop.querySelector('#crp-up-preview');
+    const clearBtn = backdrop.querySelector('#crp-up-clear');
+    const themesWrap = backdrop.querySelector('#crp-up-themes-wrap');
+    const statusEl = backdrop.querySelector('#crp-up-status');
+
+    const syncFmt = (nextFmt) => {
+        chosenFormat = nextFmt;
+        fmtPostBtn.classList.toggle('active', chosenFormat === 'post');
+        fmtStoryBtn.classList.toggle('active', chosenFormat === 'story');
+        pubBtn.textContent = chosenFormat === 'story' ? 'Publish My Story' : 'Publish My Post';
+    };
+    fmtPostBtn.addEventListener('click', () => syncFmt('post'));
+    fmtStoryBtn.addEventListener('click', () => syncFmt('story'));
+
+    backdrop.querySelector('#crp-up-close').addEventListener('click', () => backdrop.remove());
+    backdrop.addEventListener('click', (e) => { if (e.target === backdrop) backdrop.remove(); });
+    backdrop.querySelector('#crp-up-pick').addEventListener('click', () => fileInp.click());
+    clearBtn.addEventListener('click', () => {
+        uploadedDataUrl = '';
+        fileInp.value = '';
+        previewEl.style.display = 'none';
+        previewEl.innerHTML = '';
+        clearBtn.style.display = 'none';
+        themesWrap.style.display = '';
+    });
+    fileInp.addEventListener('change', async () => {
+        const f = fileInp.files?.[0];
+        if (!f) return;
+        uploadedDataUrl = await fileToDataUrl(f);
+        previewEl.innerHTML = `<img src="${uploadedDataUrl}" alt="preview" />`;
+        previewEl.style.display = '';
+        clearBtn.style.display = '';
+        themesWrap.style.display = 'none';
+    });
+    backdrop.querySelectorAll('#crp-up-themes .crp-swatch').forEach((s) => {
+        s.addEventListener('click', () => {
+            themeIdx = Number(s.dataset.t) || 0;
+            backdrop.querySelectorAll('#crp-up-themes .crp-swatch').forEach((x) => x.classList.toggle('active', x === s));
+        });
+    });
+
+    pubBtn.addEventListener('click', async () => {
+        const caption = backdrop.querySelector('#crp-up-caption').value.trim();
+        const location = backdrop.querySelector('#crp-up-loc').value.trim();
+        const autoReact = backdrop.querySelector('#crp-up-auto').checked;
+        if (!uploadedDataUrl && !caption) {
+            statusEl.textContent = 'Upload a photo or write a caption/text first.';
+            statusEl.className = 'crp-status err';
+            return;
+        }
+        pubBtn.disabled = true;
+        const mediaUrl = uploadedDataUrl || createTextCardDataUrl(caption, themeIdx, chosenFormat);
+        try {
+            if (chosenFormat === 'story') {
+                const newStory = {
+                    id: uid('story'),
+                    authorType: 'user',
+                    authorName: userInfo.name,
+                    authorHandle: userInfo.handle,
+                    dataUrl: mediaUrl,
+                    caption,
+                    location,
+                    prompt: '',
+                    replies: [],
+                    createdAt: Date.now(),
+                };
+                ig.stories.unshift(newStory);
+                await saveIgData(ig);
+                if (autoReact) {
+                    statusEl.textContent = `Posted! Waiting for ${info.name} & followers to reply...`;
+                    statusEl.className = 'crp-status';
+                    try {
+                        const replies = await generateStoryReplies(newStory, ig.profile);
+                        for (const r of replies) {
+                            newStory.replies.push({ id: uid('sr'), author: r.author, text: r.text, isChar: r.isChar, isUser: false, createdAt: Date.now() });
+                        }
+                        await saveIgData(ig);
+                    } catch (err) {
+                        window.toastr?.error?.(`Story posted, but replies failed: ${err.message}`, 'CharGram');
+                    }
+                }
+                backdrop.remove();
+                state.activeTab = 'feed';
+                renderIgApp();
+                openStoryViewer(ig, 0, 'user');
+            } else {
+                const newPost = {
+                    id: uid('post'),
+                    authorType: 'user',
+                    authorName: userInfo.name,
+                    authorHandle: userInfo.handle,
+                    dataUrl: mediaUrl,
+                    caption,
+                    location,
+                    prompt: '',
+                    likes: Math.floor(8 + Math.random() * 45),
+                    liked: false,
+                    createdAt: Date.now(),
+                    comments: [],
+                };
+                ig.posts.unshift(newPost);
+                await saveIgData(ig);
+                if (autoReact) {
+                    statusEl.textContent = `Posted! Getting ${info.name}'s comment & follower reactions...`;
+                    statusEl.className = 'crp-status';
+                    try {
+                        const reactions = await generateReactionsToUserPost(newPost, ig.profile, { includeFollowers: true });
+                        for (const c of reactions) {
+                            newPost.comments.push({ id: uid('c'), author: c.author, text: c.text, isChar: c.isChar, isUser: false, createdAt: Date.now() });
+                        }
+                        await saveIgData(ig);
+                    } catch (err) {
+                        window.toastr?.error?.(`Post published, but reactions failed: ${err.message}`, 'CharGram');
+                    }
+                }
+                backdrop.remove();
+                state.activeTab = 'feed';
+                renderIgApp();
+                window.toastr?.success?.('Published your post to CharGram!', 'CharGram');
+            }
+        } finally {
+            pubBtn.disabled = false;
+        }
+    });
 }
 
 // --- Post Detail Modal (from Profile Grid) ---
@@ -2358,7 +3008,12 @@ function openEditProfileModal(ig) {
 
 // --- Post Card Component ---
 function buildPostCardElement(ig, post, onUpdate) {
-    const avatarSrc = resolveProfileAvatar(ig);
+    const info = getCharInfo();
+    const userInfo = getUserInfo();
+    const isUserPost = post.authorType === 'user';
+    const postHandle = isUserPost ? (post.authorHandle || userInfo.handle) : ig.profile.handle;
+    const postDisplay = isUserPost ? (post.authorName || userInfo.name) : ig.profile.displayName;
+    const avatarSrc = isUserPost ? '' : resolveProfileAvatar(ig);
     const el = document.createElement('div');
     el.className = 'crp-ig-post';
     const comments = Array.isArray(post.comments) ? post.comments : [];
@@ -2366,9 +3021,12 @@ function buildPostCardElement(ig, post, onUpdate) {
     el.innerHTML = `
         <div class="crp-ig-post-hdr">
             <div class="crp-ig-post-user" data-act="profile">
-                ${avatarHtml(avatarSrc, ig.profile.displayName, 'crp-ig-post-avatar')}
+                ${avatarHtml(avatarSrc, postDisplay, 'crp-ig-post-avatar')}
                 <div>
-                    <div class="crp-ig-post-handle">${escHtml(ig.profile.handle)}</div>
+                    <div class="crp-ig-post-handle">
+                        ${escHtml(postHandle)}
+                        ${isUserPost ? `<span class="crp-ig-you-badge">You</span>` : ''}
+                    </div>
                     ${post.location ? `<div class="crp-ig-post-loc">${escHtml(post.location)}</div>` : ''}
                 </div>
             </div>
@@ -2398,29 +3056,38 @@ function buildPostCardElement(ig, post, onUpdate) {
         </div>
         <div class="crp-ig-post-meta">
             <div class="crp-ig-likes">${Number(post.likes) || 0} likes</div>
-            ${post.caption ? `<div class="crp-ig-caption"><b>${escHtml(ig.profile.handle)}</b>${escHtml(post.caption)}</div>` : ''}
+            ${post.caption ? `<div class="crp-ig-caption"><b>${escHtml(postHandle)}</b>${escHtml(post.caption)}</div>` : ''}
             <div class="crp-ig-comments">
-                ${comments.map((c) => `
-                    <div class="crp-ig-comment">
-                        <span><b>${escHtml(c.author)}</b>${escHtml(c.text)}</span>
-                        <button class="crp-ig-comment-del" data-cid="${escHtml(c.id)}" title="Delete">&times;</button>
-                    </div>
-                `).join('')}
+                ${comments.map((c) => {
+                    const byChar = isCommentByChar(c, ig.profile, info);
+                    return `
+                        <div class="crp-ig-comment ${byChar ? 'is-char-reply' : ''}">
+                            <span><b>${escHtml(c.author)}</b>${escHtml(c.text)}</span>
+                            <div class="crp-ig-comment-acts">
+                                ${!byChar ? `<button type="button" class="crp-ig-reply-btn" data-act="reply-char" data-cid="${escHtml(c.id)}" title="Make ${escHtml(info.name)} reply to @${escHtml(c.author)}">Reply</button>` : ''}
+                                <button class="crp-ig-comment-del" data-cid="${escHtml(c.id)}" title="Delete">&times;</button>
+                            </div>
+                        </div>
+                    `;
+                }).join('')}
             </div>
             <div class="crp-ig-time">${timeAgo(post.createdAt)}</div>
             ${post.prompt ? `<details style="margin-top:4px;"><summary style="font-size:10px;color:#777;cursor:pointer;">Show prompt used</summary><div style="font-size:11px;color:#cfcfcf;background:#0d0d0d;padding:6px 8px;border-radius:6px;margin-top:3px;white-space:pre-wrap;word-break:break-word;">${escHtml(post.prompt)}</div></details>` : ''}
             <div class="crp-ig-comment-form" style="margin-top:6px;">
-                <input type="text" data-act="ai-comment-dir" placeholder="Type of comments to generate (optional, e.g. teasing / hype / asking location)..." style="font-size:11px; color:#bdbdbd;" />
+                <input type="text" data-act="ai-comment-dir" placeholder="Comment vibe (optional, e.g. teasing / hype / work banter)..." style="font-size:11px; color:#bdbdbd;" />
                 <button type="button" class="crp-btn crp-btn-sm" data-act="ai-comments-gen" title="Generate follower comments matching your direction">✨ Comments</button>
+                <button type="button" class="crp-btn crp-btn-sm" data-act="ai-char-reply" title="Make ${escHtml(info.name)} reply to unanswered random & user comments">💬 ${escHtml(info.name)} Reply</button>
             </div>
             <div class="crp-ig-comment-form">
-                <input type="text" data-act="comment-input" placeholder="Add a comment..." />
+                <input type="text" data-act="comment-input" placeholder="Add a comment as @${escHtml(userInfo.handle)}..." />
                 <button type="button" class="crp-btn crp-btn-sm" data-act="comment-send">Post</button>
             </div>
         </div>
     `;
 
-    el.querySelector('[data-act="profile"]')?.addEventListener('click', () => { state.activeTab = 'profile'; renderIgApp(); });
+    el.querySelector('[data-act="profile"]')?.addEventListener('click', () => {
+        if (!isUserPost) { state.activeTab = 'profile'; renderIgApp(); }
+    });
     el.querySelector('[data-act="like"]')?.addEventListener('click', async () => {
         post.liked = !post.liked;
         post.likes = Math.max(0, (Number(post.likes) || 0) + (post.liked ? 1 : -1));
@@ -2428,7 +3095,18 @@ function buildPostCardElement(ig, post, onUpdate) {
         onUpdate?.();
     });
     el.querySelector('[data-act="to-story"]')?.addEventListener('click', async () => {
-        ig.stories.unshift({ id: uid('story'), dataUrl: post.dataUrl, caption: post.caption, prompt: post.prompt, createdAt: Date.now() });
+        ig.stories.unshift({
+            id: uid('story'),
+            authorType: post.authorType || 'char',
+            authorName: post.authorName || ig.profile.displayName,
+            authorHandle: post.authorHandle || ig.profile.handle,
+            dataUrl: post.dataUrl,
+            caption: post.caption,
+            location: post.location || '',
+            prompt: post.prompt,
+            replies: [],
+            createdAt: Date.now(),
+        });
         await saveIgData(ig);
         window.toastr?.success?.('Added to active Story!', 'CharGram');
         onUpdate?.();
@@ -2439,27 +3117,130 @@ function buildPostCardElement(ig, post, onUpdate) {
         onUpdate?.();
     });
     el.querySelector('[data-act="share-chat"]')?.addEventListener('click', async () => {
-        await insertImageIntoChat(post.dataUrl, `[Shared IG Post — ${ig.profile.handle}: ${post.caption || ''}]`);
+        await insertImageIntoChat(post.dataUrl, `[Shared IG Post — ${postHandle}: ${post.caption || ''}]`);
         window.toastr?.success?.('Shared post to chat!', 'CharGram');
     });
     const runAiComments = async (btn) => {
         const dirInp = el.querySelector('[data-act="ai-comment-dir"]');
         const dir = dirInp ? dirInp.value.trim() : '';
-        if (btn) btn.style.opacity = '0.4';
+        if (btn) { btn.disabled = true; btn.style.opacity = '0.5'; }
         try {
             const newComments = await generateAiCommentsForPost(post, '', dir);
-            post.comments = [...comments, ...newComments.map((c) => ({ id: uid('c'), author: c.author || 'friend', text: c.text, isUser: false, createdAt: Date.now() }))];
+            const added = newComments.map((c) => ({
+                id: uid('c'),
+                author: String(c.author || 'friend').replace(/^@/, ''),
+                text: c.text,
+                isChar: isCommentByChar(c, ig.profile, info),
+                isUser: false,
+                createdAt: Date.now(),
+            }));
+            post.comments = [...(post.comments || []), ...added];
+            await saveIgData(ig);
+            onUpdate?.();
+
+            // Automatically let the character reply to 1-2 of those random follower comments too!
+            if (getSettings().autoReplyComments && added.some((c) => !c.isChar)) {
+                try {
+                    const batchReplies = await generateCharRepliesBatch(post, ig.profile, 2);
+                    if (batchReplies.length) {
+                        for (const r of batchReplies) {
+                            post.comments.push({
+                                id: uid('c'),
+                                author: ig.profile.handle,
+                                text: r.text,
+                                isChar: true,
+                                isUser: false,
+                                replyToId: r.replyToId,
+                                createdAt: Date.now(),
+                            });
+                            if (r.replyToId) {
+                                const orig = post.comments.find((x) => x.id === r.replyToId);
+                                if (orig) orig.repliedByChar = true;
+                            }
+                        }
+                        await saveIgData(ig);
+                        onUpdate?.();
+                    }
+                } catch (_) {}
+            }
+        } catch (err) {
+            window.toastr?.error?.(err.message, 'CharGram');
+        } finally {
+            if (btn) { btn.disabled = false; btn.style.opacity = '1'; }
+        }
+    };
+
+    const runCharBatchReply = async (btn) => {
+        if (btn) { btn.disabled = true; btn.textContent = '...'; }
+        try {
+            const replies = await generateCharRepliesBatch(post, ig.profile, 2);
+            if (!replies.length) {
+                window.toastr?.info?.(`All comments already have replies from ${info.name}.`, 'CharGram');
+                return;
+            }
+            post.comments = post.comments || [];
+            for (const r of replies) {
+                post.comments.push({
+                    id: uid('c'),
+                    author: ig.profile.handle,
+                    text: r.text,
+                    isChar: true,
+                    isUser: false,
+                    replyToId: r.replyToId,
+                    createdAt: Date.now(),
+                });
+                if (r.replyToId) {
+                    const orig = post.comments.find((x) => x.id === r.replyToId);
+                    if (orig) orig.repliedByChar = true;
+                }
+            }
             await saveIgData(ig);
             onUpdate?.();
         } catch (err) {
             window.toastr?.error?.(err.message, 'CharGram');
         } finally {
-            if (btn) btn.style.opacity = '1';
+            if (btn) { btn.disabled = false; btn.textContent = `💬 ${info.name} Reply`; }
         }
     };
+
     el.querySelector('[data-act="ai-comments"]')?.addEventListener('click', (e) => runAiComments(e.currentTarget));
     el.querySelector('[data-act="ai-comments-gen"]')?.addEventListener('click', (e) => runAiComments(e.currentTarget));
+    el.querySelector('[data-act="ai-char-reply"]')?.addEventListener('click', (e) => runCharBatchReply(e.currentTarget));
     el.querySelector('[data-act="ai-comment-dir"]')?.addEventListener('keydown', (e) => { if (e.key === 'Enter') runAiComments(null); });
+
+    // Per-comment Reply button (works for random followers AND user comments!)
+    el.querySelectorAll('[data-act="reply-char"]').forEach((b) => {
+        b.addEventListener('click', async () => {
+            const cid = b.dataset.cid;
+            const target = (post.comments || []).find((c) => c.id === cid);
+            if (!target) return;
+            b.disabled = true;
+            b.textContent = '...';
+            try {
+                const replyText = await generateCharReplyToComment(post, target, ig.profile);
+                if (replyText) {
+                    post.comments = post.comments || [];
+                    post.comments.push({
+                        id: uid('c'),
+                        author: ig.profile.handle,
+                        text: replyText,
+                        isChar: true,
+                        isUser: false,
+                        replyToId: target.id,
+                        createdAt: Date.now(),
+                    });
+                    target.repliedByChar = true;
+                    await saveIgData(ig);
+                    onUpdate?.();
+                }
+            } catch (err) {
+                window.toastr?.error?.(err.message, 'CharGram');
+                b.disabled = false;
+                b.textContent = 'Reply';
+            }
+        });
+    });
+
     el.querySelectorAll('.crp-ig-comment-del').forEach((b) => {
         b.addEventListener('click', async () => {
             const cid = b.dataset.cid;
@@ -2468,21 +3249,31 @@ function buildPostCardElement(ig, post, onUpdate) {
             onUpdate?.();
         });
     });
+
     const sendComment = async () => {
         const inp = el.querySelector('[data-act="comment-input"]');
         const txt = inp.value.trim();
         if (!txt) return;
-        const ctx = getCtx();
         post.comments = post.comments || [];
-        post.comments.push({ id: uid('c'), author: ctx?.name1 || 'you', text: txt, isUser: true, createdAt: Date.now() });
+        const userCom = { id: uid('c'), author: userInfo.handle, text: txt, isUser: true, isChar: false, createdAt: Date.now() };
+        post.comments.push(userCom);
         inp.value = '';
         await saveIgData(ig);
         onUpdate?.();
         if (getSettings().autoReplyComments) {
             try {
-                const replies = await generateAiCommentsForPost(post, txt);
-                if (replies.length) {
-                    post.comments.push({ id: uid('c'), author: ig.profile.handle, text: replies[0].text, isUser: false, createdAt: Date.now() });
+                const replyText = await generateCharReplyToComment(post, userCom, ig.profile);
+                if (replyText) {
+                    post.comments.push({
+                        id: uid('c'),
+                        author: ig.profile.handle,
+                        text: replyText,
+                        isChar: true,
+                        isUser: false,
+                        replyToId: userCom.id,
+                        createdAt: Date.now(),
+                    });
+                    userCom.repliedByChar = true;
                     await saveIgData(ig);
                     onUpdate?.();
                 }
@@ -2566,6 +3357,10 @@ async function renderIgApp() {
 }
 
 function renderFeedTab(main, ig, avatarSrc) {
+    const userInfo = getUserInfo();
+    const charStories = (ig.stories || []).filter((s) => s.authorType !== 'user');
+    const userStories = (ig.stories || []).filter((s) => s.authorType === 'user');
+
     const tray = document.createElement('div');
     tray.className = 'crp-ig-stories-tray';
 
@@ -2573,17 +3368,43 @@ function renderFeedTab(main, ig, avatarSrc) {
     charStoryChip.className = 'crp-ig-story-chip';
     charStoryChip.innerHTML = `
         ${ig.profile.statusNote ? `<div class="crp-ig-note-pill">${escHtml(ig.profile.statusNote)}</div>` : ''}
-        <div class="crp-ig-avatar-ring ${ig.stories.length ? 'has-story' : ''}">
+        <div class="crp-ig-avatar-ring ${charStories.length ? 'has-story' : ''}">
             ${avatarHtml(avatarSrc, ig.profile.displayName, '')}
-            ${!ig.stories.length ? `<span class="crp-ig-story-plus">+</span>` : ''}
+            ${!charStories.length ? `<span class="crp-ig-story-plus">+</span>` : ''}
         </div>
         <div class="crp-ig-story-name">${escHtml(ig.profile.handle)}</div>
     `;
     charStoryChip.addEventListener('click', () => {
-        if (ig.stories.length) openStoryViewer(ig, 0);
+        if (charStories.length) openStoryViewer(ig, 0, 'char');
         else { state.activeTab = 'studio'; renderIgApp(); }
     });
     tray.appendChild(charStoryChip);
+
+    const userStoryChip = document.createElement('div');
+    userStoryChip.className = 'crp-ig-story-chip';
+    userStoryChip.innerHTML = `
+        <div class="crp-ig-avatar-ring ${userStories.length ? 'has-story' : ''}">
+            ${avatarHtml('', userInfo.name, '')}
+            ${!userStories.length ? `<span class="crp-ig-story-plus">+</span>` : ''}
+        </div>
+        <div class="crp-ig-story-name">Your Story</div>
+    `;
+    userStoryChip.addEventListener('click', () => {
+        if (userStories.length) openStoryViewer(ig, 0, 'user');
+        else openUserPostModal(ig, 'story');
+    });
+    tray.appendChild(userStoryChip);
+
+    const myPostChip = document.createElement('div');
+    myPostChip.className = 'crp-ig-story-chip';
+    myPostChip.innerHTML = `
+        <div class="crp-ig-avatar-ring" style="background:#1c1c1c;border:1px dashed #ec4899;">
+            <i class="fa-solid fa-pen-to-square" style="font-size:18px;color:#f472b6;"></i>
+        </div>
+        <div class="crp-ig-story-name">My Post</div>
+    `;
+    myPostChip.addEventListener('click', () => openUserPostModal(ig, 'post'));
+    tray.appendChild(myPostChip);
 
     const newStoryChip = document.createElement('div');
     newStoryChip.className = 'crp-ig-story-chip';
@@ -2591,7 +3412,7 @@ function renderFeedTab(main, ig, avatarSrc) {
         <div class="crp-ig-avatar-ring" style="background:#1c1c1c;border:1px dashed #444;">
             <i class="fa-solid fa-plus" style="font-size:20px;color:#0095f6;"></i>
         </div>
-        <div class="crp-ig-story-name">New Post</div>
+        <div class="crp-ig-story-name">Char Post</div>
     `;
     newStoryChip.addEventListener('click', () => { state.activeTab = 'studio'; renderIgApp(); });
     tray.appendChild(newStoryChip);
@@ -2604,9 +3425,13 @@ function renderFeedTab(main, ig, avatarSrc) {
         empty.innerHTML = `
             <i class="fa-brands fa-instagram" style="font-size:44px; opacity:0.4;"></i>
             <div style="font-size:14px;">No posts yet for <b>@${escHtml(ig.profile.handle)}</b>.</div>
-            <button class="crp-btn crp-btn-ig" id="crp-empty-create">Create First Post or Story</button>
+            <div class="crp-row" style="justify-content:center;">
+                <button class="crp-btn crp-btn-ig" id="crp-empty-create">Create Character Post</button>
+                <button class="crp-btn" id="crp-empty-my-post">+ Post as Me</button>
+            </div>
         `;
         empty.querySelector('#crp-empty-create').addEventListener('click', () => { state.activeTab = 'studio'; renderIgApp(); });
+        empty.querySelector('#crp-empty-my-post').addEventListener('click', () => openUserPostModal(ig, 'post'));
         main.appendChild(empty);
         return;
     }
@@ -2617,17 +3442,19 @@ function renderFeedTab(main, ig, avatarSrc) {
 }
 
 function renderProfileTab(main, ig, avatarSrc) {
+    const charPosts = (ig.posts || []).filter((p) => p.authorType !== 'user');
+    const charStories = (ig.stories || []).filter((s) => s.authorType !== 'user');
     const wrap = document.createElement('div');
     wrap.className = 'crp-ig-profile-wrap';
     wrap.innerHTML = `
         <div class="crp-ig-profile-top">
             <div class="crp-ig-profile-avatar-box" id="crp-pf-avatar">
-                <div class="crp-ig-avatar-ring ${ig.stories.length ? 'has-story' : ''}">
+                <div class="crp-ig-avatar-ring ${charStories.length ? 'has-story' : ''}">
                     ${avatarHtml(avatarSrc, ig.profile.displayName, '')}
                 </div>
             </div>
             <div class="crp-ig-stats">
-                <div class="crp-ig-stat"><b>${ig.posts.length.toLocaleString()}</b><span>Posts</span></div>
+                <div class="crp-ig-stat"><b>${charPosts.length.toLocaleString()}</b><span>Posts</span></div>
                 <div class="crp-ig-stat"><b>${(Number(ig.profile.followers) || 0).toLocaleString()}</b><span>Followers</span></div>
                 <div class="crp-ig-stat"><b>${(Number(ig.profile.following) || 0).toLocaleString()}</b><span>Following</span></div>
             </div>
@@ -2646,7 +3473,8 @@ function renderProfileTab(main, ig, avatarSrc) {
         </div>
         <div class="crp-row">
             <button class="crp-btn" style="flex:1;" id="crp-pf-edit">Edit Profile</button>
-            <button class="crp-btn crp-btn-ig" style="flex:1;" id="crp-pf-new">Create Post / Story</button>
+            <button class="crp-btn crp-btn-ig" style="flex:1;" id="crp-pf-new">Char Post</button>
+            <button class="crp-btn" style="flex:1;" id="crp-pf-my-post">+ My Post</button>
         </div>
         <div style="font-size:11px;color:#8e8e8e;border-top:1px solid #222;padding-top:10px;text-transform:uppercase;letter-spacing:0.6px;">
             Posts Grid (${ig.posts.length}) · Stories (${ig.stories.length})
@@ -2656,11 +3484,12 @@ function renderProfileTab(main, ig, avatarSrc) {
     main.appendChild(wrap);
 
     wrap.querySelector('#crp-pf-avatar').addEventListener('click', () => {
-        if (ig.stories.length) openStoryViewer(ig, 0);
+        if (charStories.length) openStoryViewer(ig, 0, 'char');
         else openEditProfileModal(ig);
     });
     wrap.querySelector('#crp-pf-edit').addEventListener('click', () => openEditProfileModal(ig));
     wrap.querySelector('#crp-pf-new').addEventListener('click', () => { state.activeTab = 'studio'; renderIgApp(); });
+    wrap.querySelector('#crp-pf-my-post').addEventListener('click', () => openUserPostModal(ig, 'post'));
     wrap.querySelector('#crp-pf-refresh-note').addEventListener('click', async (e) => {
         const b = e.currentTarget;
         b.disabled = true; b.textContent = '...';
@@ -2684,15 +3513,15 @@ function renderProfileTab(main, ig, avatarSrc) {
     ig.posts.forEach((p) => {
         const tile = document.createElement('div');
         tile.className = 'crp-ig-grid-tile';
-        tile.innerHTML = `<img src="${p.dataUrl}" />`;
+        tile.innerHTML = `<img src="${p.dataUrl}" />${p.authorType === 'user' ? `<span class="crp-ig-grid-badge">You</span>` : ''}`;
         tile.addEventListener('click', () => openPostDetailModal(ig, p.id));
         grid.appendChild(tile);
     });
     ig.stories.forEach((s, i) => {
         const tile = document.createElement('div');
         tile.className = 'crp-ig-grid-tile';
-        tile.innerHTML = `<img src="${s.dataUrl}" /><span class="crp-ig-grid-badge">Story</span>`;
-        tile.addEventListener('click', () => openStoryViewer(ig, i));
+        tile.innerHTML = `<img src="${s.dataUrl}" /><span class="crp-ig-grid-badge">${s.authorType === 'user' ? 'Your Story' : 'Story'}</span>`;
+        tile.addEventListener('click', () => openStoryViewer(ig, i, 'all'));
         grid.appendChild(tile);
     });
 }
@@ -2748,7 +3577,7 @@ function renderStudioTab(main, ig, settings) {
                 <input class="crp-input crp-steps-input" id="crp-st-steps" type="number" min="1" max="50" value="${curSteps}" aria-label="Sampling steps" />
             </div>
             <div>
-                <span class="crp-label">Caption Style (follows active preset + chat)</span>
+                <span class="crp-label">Caption Style (reflects her job, persona &amp; active preset)</span>
                 <div class="crp-seg-2">
                     <button type="button" class="crp-seg-btn ${settings.captionStyle !== 'prose' ? 'active' : ''}" id="crp-st-cap-story">Story (Short IG)</button>
                     <button type="button" class="crp-seg-btn ${settings.captionStyle === 'prose' ? 'active' : ''}" id="crp-st-cap-prose">Prose (Narrative)</button>
@@ -2756,7 +3585,8 @@ function renderStudioTab(main, ig, settings) {
             </div>
             <div class="crp-row">
                 <input class="crp-input" id="crp-st-caption" placeholder="Caption (editable before posting)..." value="${escHtml(state.studioCaption)}" style="flex:2;" />
-                <input class="crp-input" id="crp-st-loc" placeholder="Location" value="${escHtml(state.studioLocation)}" style="flex:1;min-width:110px;" />
+                <button type="button" class="crp-btn crp-btn-sm" id="crp-st-ai-cap" title="Generate a job & persona caption matching your scene idea">✨ Caption</button>
+                <input class="crp-input" id="crp-st-loc" placeholder="Location" value="${escHtml(state.studioLocation)}" style="flex:1;min-width:100px;" />
             </div>
             <details id="crp-st-guide-wrap">
                 <summary style="cursor:pointer;font-size:12px;color:#b8b8b8;">Extension Design / Style Guide Prompt ${settings.customPromptGuide ? '(Active)' : '(Optional)'}</summary>
@@ -2941,6 +3771,27 @@ function renderStudioTab(main, ig, settings) {
             setStatus(String(err?.message || err), 'err');
         } finally {
             b.disabled = false;
+        }
+    });
+
+    // AI Caption Only (reflects her job & persona for the current scene idea)
+    wrap.querySelector('#crp-st-ai-cap').addEventListener('click', async (e) => {
+        const b = e.currentTarget;
+        b.disabled = true;
+        b.textContent = '...';
+        setStatus('Writing caption reflecting her job, persona, and active preset...');
+        try {
+            const cap = await generateCaptionForScene(state.studioIdea, settings.formatPreset);
+            if (cap) {
+                state.studioCaption = cap;
+                wrap.querySelector('#crp-st-caption').value = cap;
+                setStatus('Caption updated to match her job & persona!', 'ok');
+            }
+        } catch (err) {
+            setStatus(String(err?.message || err), 'err');
+        } finally {
+            b.disabled = false;
+            b.textContent = '✨ Caption';
         }
     });
 
@@ -3412,7 +4263,7 @@ function init() {
         registerChatHook();
     });
     obs.observe(document.body, { childList: true, subtree: true });
-    console.log('[CharGram / ComfyUI Ref Picker] Loaded v3.9.0.');
+    console.log('[CharGram / ComfyUI Ref Picker] Loaded v3.10.0.');
 }
 
 if (document.readyState === 'loading') {

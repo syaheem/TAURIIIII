@@ -68,10 +68,18 @@ function loadPatchedExtensionFns(mockCtx: Record<string, unknown>, mockSettings:
     detectReasoningEnabled,
     getLastChatSnippet,
     getLatestChatContext,
+    getCharacterLoreContext,
+    getUserInfo,
+    isCommentByChar,
     ensureReferenceLock,
     enforceFacialLockOnPrompt,
     generateImagePrompt,
     generatePostBundleWithGemma,
+    generateCaptionForScene,
+    generateCharReplyToComment,
+    generateCharRepliesBatch,
+    generateReactionsToUserPost,
+    generateStoryReplies,
     NEGATIVE_TURBO_PROMPT,
     NEGATIVE_DETAIL_PROMPT,
     clampSteps,
@@ -597,6 +605,225 @@ test('ACTUAL extension/index.js permanently enforces facial & glasses lock on ma
   assert.ok(/different face/i.test(wfFree['5'].inputs.negative_prompt), 'Detail negative prompt must guard against altered faces');
   assert.ok(/changed glasses shape/i.test(wfFree['5'].inputs.negative_prompt), 'Detail negative prompt must guard against altered glasses');
 });
+
+test('ACTUAL extension/index.js captions always include full Character Card job/occupation & persona even when useActivePreset is enabled', async () => {
+  const demo = buildDemoTauriPreset();
+  const rawCalls: any[] = [];
+  const longBioIntro = 'Background details about her hometown, family, and apartment layout. '.repeat(9); // >550 chars before job!
+  const jobDetails = 'Occupation: Senior Pastry Chef & Bakery Owner at Kopi & Crumb in Penang, famous for pandan croissants.';
+  const personaDetails = 'Warm, cheeky, obsessive about sourdough fermentation, always joking about 4 AM baking shifts.';
+
+  const mockCtx = {
+    mainApi: 'openai',
+    name1: 'Syaheem',
+    name2: 'Malang',
+    characterId: 0,
+    characters: [
+      {
+        name: 'Malang',
+        avatar: 'malang.png',
+        data: {
+          description: `${longBioIntro}${jobDetails}`,
+          personality: personaDetails,
+          scenario: 'Running morning rush at Kopi & Crumb bakery.',
+          mes_example: '<START>\nMalang: "Eh jangan kacau my croissants lah, still proofing!"',
+        },
+      },
+    ],
+    extensionSettings: {},
+    saveSettingsDebounced: () => {},
+    getPresetManager: () => ({ getSelectedPresetName: () => demo.presetName }),
+    substituteParams: (s: string) => s,
+    chatCompletionSettings: {
+      preset_settings_openai: demo.presetName,
+      prompts: demo.prompts,
+      prompt_order: demo.prompt_order,
+    },
+    chat: [],
+    generateRaw: async (opts: any) => {
+      rawCalls.push(opts);
+      const allText = Array.isArray(opts.prompt)
+        ? opts.prompt.map((m: any) => m.content).join('\n')
+        : String(opts.prompt || '');
+      if (/Return ONLY valid JSON/i.test(allText)) {
+        return '{"idea":"Dusting flour off her apron behind the pastry counter","caption":"4 AM shift survived — fresh pandan croissants just came out of the oven lah! #bakerylife","location":"Kopi & Crumb, Penang","format":"post","expression":"proud tired smile"}';
+      }
+      return '4 AM shift survived — fresh pandan croissants out of the oven!';
+    },
+  };
+
+  const ext = loadPatchedExtensionFns(mockCtx, { useActivePreset: true });
+
+  const lore = ext.getCharacterLoreContext();
+  assert.ok(lore.includes('Senior Pastry Chef & Bakery Owner'), 'getCharacterLoreContext must NOT truncate job details past 450 chars');
+  assert.ok(lore.includes('obsessive about sourdough fermentation'), 'getCharacterLoreContext must include personality & persona');
+  assert.ok(lore.includes('still proofing'), 'getCharacterLoreContext must include mes_example voice sample');
+
+  const bundle = await ext.generatePostBundleWithGemma('Behind the counter after morning bake');
+  assert.ok(bundle.caption.includes('pandan croissants'));
+  const bundleSent = (rawCalls[0].prompt as Array<{ content: string }>).map((m) => m.content).join('\n');
+  assert.ok(bundleSent.includes('Senior Pastry Chef & Bakery Owner'), 'generatePostBundleWithGemma must inject job & persona EVEN when useActivePreset is true');
+  assert.ok(bundleSent.includes('MUST clearly reflect'), 'generatePostBundleWithGemma must instruct caption to reflect job & persona');
+
+  const cap = await ext.generateCaptionForScene('Holding a tray of warm croissants', 'post');
+  assert.ok(cap.includes('pandan croissants'));
+  const capSent = (rawCalls[1].prompt as Array<{ content: string }>).map((m) => m.content).join('\n');
+  assert.ok(capSent.includes('Senior Pastry Chef & Bakery Owner'), 'generateCaptionForScene must inject job & persona');
+});
+
+test('ACTUAL extension/index.js lets the character reply directly to random people comments (single & batch)', async () => {
+  const demo = buildDemoTauriPreset();
+  const rawCalls: any[] = [];
+
+  const mockCtx = {
+    mainApi: 'openai',
+    name1: 'Syaheem',
+    name2: 'Malang',
+    characterId: 0,
+    characters: [
+      {
+        name: 'Malang',
+        avatar: 'malang.png',
+        data: {
+          description: 'Occupation: Architect at a boutique KL studio.',
+          personality: 'Witty, friendly with followers, loves coffee and brutalist design.',
+        },
+      },
+    ],
+    extensionSettings: {},
+    saveSettingsDebounced: () => {},
+    getPresetManager: () => ({ getSelectedPresetName: () => demo.presetName }),
+    substituteParams: (s: string) => s,
+    chatCompletionSettings: {
+      preset_settings_openai: demo.presetName,
+      prompts: demo.prompts,
+      prompt_order: demo.prompt_order,
+    },
+    chat: [],
+    generateRaw: async (opts: any) => {
+      rawCalls.push(opts);
+      const joined = (opts.prompt as Array<{ content: string }>).map((m) => m.content).join('\n');
+      if (joined.includes('{"replies":')) {
+        return '{"replies":[{"to":"farah_kl","text":"Haha thank you! Just finished site visit today"},{"to":"danial.shots","text":"@danial.shots come drop by the studio for kopi!"}]}';
+      }
+      return '{"reply":"Haha appreciate it! Site visits all week!"}';
+    },
+  };
+
+  const ext = loadPatchedExtensionFns(mockCtx, { useActivePreset: true });
+  const post = {
+    id: 'p1',
+    caption: 'Late afternoon site inspection',
+    location: 'KL Sentral',
+    comments: [
+      { id: 'c1', author: 'farah_kl', text: 'Wah architect vibes strong today!', isUser: false, isChar: false },
+      { id: 'c2', author: 'danial.shots', text: 'Love the lighting here!', isUser: false, isChar: false },
+    ],
+  };
+
+  // Single reply to a random follower automatically ensures @handle prefix
+  const singleReply = await ext.generateCharReplyToComment(post, post.comments[0], { handle: 'malang' });
+  assert.ok(singleReply.startsWith('@farah_kl '), `Expected @farah_kl prefix, got: ${singleReply}`);
+  const singlePrompt = (rawCalls[0].prompt as Array<{ content: string }>).map((m) => m.content).join('\n');
+  assert.ok(singlePrompt.includes('from a random follower/mutual'));
+  assert.ok(singlePrompt.includes('Architect at a boutique KL studio'));
+
+  // Batch replies to unanswered random followers
+  const batch = await ext.generateCharRepliesBatch(post, { handle: 'malang' }, 2);
+  assert.equal(batch.length, 2);
+  assert.equal(batch[0].replyToId, 'c1');
+  assert.ok(batch[0].text.startsWith('@farah_kl '));
+  assert.equal(batch[1].replyToId, 'c2');
+  assert.ok(batch[1].text.startsWith('@danial.shots '));
+});
+
+test('ACTUAL extension/index.js supports User ("Me") Posts & Stories with Character & Random Follower Reactions + UI hooks', async () => {
+  const demo = buildDemoTauriPreset();
+  const rawCalls: any[] = [];
+
+  const mockCtx = {
+    mainApi: 'openai',
+    name1: 'Syaheem',
+    name2: 'Malang',
+    characterId: 0,
+    characters: [
+      {
+        name: 'Malang',
+        avatar: 'malang.png',
+        data: {
+          description: 'Occupation: Indie bookstore owner.',
+          personality: 'Warm, teasing, supportive.',
+        },
+      },
+    ],
+    extensionSettings: {},
+    saveSettingsDebounced: () => {},
+    getPresetManager: () => ({ getSelectedPresetName: () => demo.presetName }),
+    substituteParams: (s: string) => s,
+    chatCompletionSettings: {
+      preset_settings_openai: demo.presetName,
+      prompts: demo.prompts,
+      prompt_order: demo.prompt_order,
+    },
+    chat: [],
+    generateRaw: async (opts: any) => {
+      rawCalls.push(opts);
+      const joined = (opts.prompt as Array<{ content: string }>).map((m) => m.content).join('\n');
+      if (joined.includes('"replies":')) {
+        return '{"replies":[{"author":"malang","text":"Eh why never jio me for supper?!","isChar":true},{"author":"amir_my","text":"Looks so good bro!","isChar":false}]}';
+      }
+      return '{"comments":[{"author":"malang","text":"Leaving me at the bookstore while you makan?!","isChar":true},{"author":"nadia_kl","text":"Where is this place?","isChar":false}]}';
+    },
+  };
+
+  const ext = loadPatchedExtensionFns(mockCtx, { useActivePreset: true });
+
+  // 1) Reactions on User's ("Me") Feed Post
+  const userPost = {
+    id: 'up1',
+    authorType: 'user',
+    authorName: 'Syaheem',
+    authorHandle: 'syaheem',
+    caption: 'Midnight nasi lemak run',
+    location: 'Bangsar',
+    comments: [],
+  };
+  const postReactions = await ext.generateReactionsToUserPost(userPost, { handle: 'malang' });
+  assert.equal(postReactions.length, 2);
+  assert.equal(postReactions[0].isChar, true);
+  assert.equal(postReactions[0].author, 'malang');
+  assert.equal(postReactions[1].isChar, false);
+  const postSent = (rawCalls[0].prompt as Array<{ content: string }>).map((m) => m.content).join('\n');
+  assert.ok(postSent.includes('Syaheem (@syaheem) just posted on Instagram'));
+  assert.ok(postSent.includes('Indie bookstore owner'));
+
+  // 2) Replies on User's ("Me") Story
+  const userStory = {
+    id: 'us1',
+    authorType: 'user',
+    authorName: 'Syaheem',
+    authorHandle: 'syaheem',
+    caption: 'Rainy drive home',
+    replies: [],
+  };
+  const storyReplies = await ext.generateStoryReplies(userStory, { handle: 'malang' });
+  assert.equal(storyReplies.length, 2);
+  assert.equal(storyReplies[0].isChar, true);
+  assert.equal(storyReplies[0].author, 'malang');
+  const storySent = (rawCalls[1].prompt as Array<{ content: string }>).map((m) => m.content).join('\n');
+  assert.ok(storySent.includes('Syaheem (@syaheem) just posted an Instagram Story'));
+
+  // 3) Verify UI hooks in index.js
+  const src = fs.readFileSync(path.resolve(process.cwd(), 'index.js'), 'utf8');
+  assert.ok(src.includes('function openUserPostModal('), 'Must expose User ("Me") Post/Story modal');
+  assert.ok(src.includes('Your Story'), 'Feed tray must expose Your Story chip');
+  assert.ok(src.includes('My Post'), 'Feed tray must expose My Post chip');
+  assert.ok(src.includes('data-act="reply-char"'), 'Each non-character comment must have a per-comment Reply button');
+  assert.ok(src.includes('data-act="ai-char-reply"'), 'Posts must have a batch Character Reply button');
+  assert.ok(src.includes('crp-sv-gen-replies'), 'Story Viewer must expose interactive Replies generation');
+  assert.ok(src.includes('crp-st-ai-cap'), 'Studio must expose dedicated job/persona Caption button');
+});
+
 
 
 

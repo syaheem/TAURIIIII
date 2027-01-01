@@ -53,6 +53,12 @@ const ROOT_CAUSES = [
     before: 'Chat Image and IG Studio shared a single state.studioLastPrompt buffer and injected recent chat turns into IG Post ideas, causing Instagram posts to show the last chat image; users had no persistent extension-wide design guide prompt.',
     after: 'Splits state.chatLastPrompt and state.studioLastPrompt completely, isolates standalone IG ideas from chat history, adds a synced Custom Extension Design & Style Guide prompt across Settings/Studio/Chat Modal, and permanently enforces Face+Glasses+Reference lock on every ComfyUI generation.',
   },
+  {
+    index: '08',
+    title: 'Replies to random followers, User ("Me") Posts/Stories & Job/Persona Captions',
+    before: 'The character could only reply to your own comments, users could not publish their own posts or stories for her to react to, and captions dropped Character Card lore whenever active presets were enabled (or truncated description at 450 chars).',
+    after: 'Adds per-comment and batch character replies to random people and you, adds a My Post / Your Story publisher with automatic character + follower comments and interactive Story Viewer replies, and always passes full Character Card job, occupation, personality, and lorebook details into captions.',
+  },
 ];
 
 export function OverviewTab({

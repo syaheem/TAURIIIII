@@ -2,6 +2,11 @@
 
 Turn your character into a living **Instagram-style feed (`CharGram`)** powered by **Gemma 4** (or any active TauriTavern LLM) + **ComfyUI Qwen-Image-2.1**, with a persistent reference photo library and Lasso/Crop/Resize editor.
 
+## What's New in v3.10.0
+- **Character replies to random people's comments too:** Every random follower comment (and your own comments) now has a **Reply** button so your character can reply directly with `@handle`, plus a one-tap **💬 Character Reply** button for unanswered comments and automatic character replies after generating follower comments.
+- **Create Your Own ("Me") Posts & Stories + Story Replies:** Tap **Your Story** or **My Post** right in the Feed to publish your own photo or styled text-card Post or Story—your character and random followers automatically react and comment on your posts and reply to your stories right inside the upgraded interactive **Story Viewer** (where your character can also reply to random people's story replies!).
+- **Captions that genuinely reflect her job & persona:** Expanded Character Card extraction (`description`, `personality`, `scenario`, `mes_example`, lorebooks, and World Info) is now always included in caption, bio, status note, and comment prompts (even when active presets are on), plus a dedicated **✨ Caption** button in Studio.
+
 ## What's New in v3.9.0
 - **Chat Image & IG Studio fully decoupled:** **Generate Image (from Chat)** (`state.chatLastPrompt`) and **IG Post & Story Studio** (`state.studioLastPrompt`) now keep completely separate prompt editors and pipelines—prompting an Instagram Post/Story in Studio no longer inherits the last chat prompt or pulls unrelated chat scenes into your IG post.
 - **Custom Extension Design / Style Guide Prompt:** Add a persistent custom prompt guide (in **Settings**, **IG Studio**, or the **Chat Image Modal**) to steer visual design, lighting, outfits, framing, and aesthetics across all generations.
