@@ -69,6 +69,8 @@ const DEFAULT_SETTINGS = {
     useActivePreset: true, // Run LLM calls through TauriTavern's active Chat Completion preset
     presetRoutingMode: 'native_first', // 'native_first' (TauriTavern native active preset pipeline first) | 'raw_first' (raw sandwich first)
     uncensoredMode: true, // Enforce full active preset post-history, character card UJB, and prefill
+    strictFaceFreeze: true, // Permanent Double-Down Face Lock: never change face or facial expression in prompts or ComfyUI flow
+    useVisionCaptioning: true, // Use Gemma 4 31B native Vision to inspect actual photos for captions, comments & replies
     commentDirection: '', // Optional default direction for AI-generated follower comments
     customPromptGuide: '', // Optional persistent custom design/style guide prompt for this extension
     unetName: 'qwen-image-2.1-step90000-Q4_K_M.gguf',
@@ -78,9 +80,11 @@ const DEFAULT_SETTINGS = {
 };
 
 const NEGATIVE_TURBO_PROMPT =
-    'different face, altered face, changed facial features, distorted face, deformed eyes, changed glasses shape, missing glasses, teeth, showing teeth, visible teeth, open mouth showing teeth';
+    'different face, altered face, changed facial features, distorted face, deformed eyes, changed glasses shape, missing glasses, changed facial expression, altered expression, different smile, frowning, squinting, winking, pouting, grimacing, laughing, open mouth, shifted glasses, different hairstyle, teeth, showing teeth, visible teeth, open mouth showing teeth';
 const NEGATIVE_DETAIL_PROMPT =
-    'different face, altered face, changed facial features, distorted face, deformed eyes, changed glasses shape, missing glasses, teeth, showing teeth, visible teeth, open mouth showing teeth, blurry, low quality, extra fingers, deformed hands, bad anatomy, watermark, text overlay, logo';
+    'different face, altered face, changed facial features, distorted face, deformed eyes, changed glasses shape, missing glasses, changed facial expression, altered expression, different smile, frowning, squinting, winking, pouting, grimacing, laughing, open mouth, shifted glasses, different hairstyle, teeth, showing teeth, visible teeth, open mouth showing teeth, blurry, low quality, extra fingers, deformed hands, bad anatomy, watermark, text overlay, logo';
+const STRICT_FACE_FREEZE_NEGATIVE_BOOST =
+    'any facial change, expression change, smiling differently, mouth open, widened eyes, narrowed eyes, raised eyebrows, tilted head change, morphed face, face drift, age change, lip shape change, eye shape change';
 
 let state = {
     library: [], // [{ id, name, dataUrl, createdAt }]
@@ -486,10 +490,14 @@ function buildWorkflow(uploadedNames, promptText, settings, dims, overrides = {}
     const outH = dims?.height || res;
     const steps = resolveGenerationSteps(settings, overrides);
     const cfg = isDetail ? 3.5 : (Number(settings.cfg) || 1.0);
-    const negPrompt = isDetail ? NEGATIVE_DETAIL_PROMPT : NEGATIVE_TURBO_PROMPT;
+    const strictFaceFreeze = overrides.strictFaceFreeze !== undefined
+        ? Boolean(overrides.strictFaceFreeze)
+        : (settings?.strictFaceFreeze !== false);
+    const baseNeg = isDetail ? NEGATIVE_DETAIL_PROMPT : NEGATIVE_TURBO_PROMPT;
+    const negPrompt = strictFaceFreeze ? `${baseNeg}, ${STRICT_FACE_FREEZE_NEGATIVE_BOOST}` : baseNeg;
 
     // Always connect `vae` to `TextEncodeQwenImage21` (identical to local ImageEdit.json)
-    // so `reference_latents` are ALWAYS spliced into the DiT to preserve her exact face & glasses.
+    // so `reference_latents` are ALWAYS spliced into the DiT to preserve her exact face, expression & glasses.
     const teInputs = {
         clip: ['3', 0],
         vae: ['4', 0],
@@ -542,8 +550,9 @@ function buildWorkflow(uploadedNames, promptText, settings, dims, overrides = {}
             class_type: 'ModelSamplingFlux',
             inputs: {
                 model: ['12', 0],
-                max_shift: 0.6935483870967742,
-                base_shift: 0.5,
+                // Tighter Flux shift under strictFaceFreeze anchors early diffusion timesteps more closely to reference face/expression latents
+                max_shift: strictFaceFreeze ? 0.65 : 0.6935483870967742,
+                base_shift: strictFaceFreeze ? 0.45 : 0.5,
                 width: outW,
                 height: outH,
             },
@@ -624,15 +633,38 @@ async function queueAndWait(baseUrl, workflow, onStatus) {
     if (!prompt_id) throw new Error('ComfyUI did not return a prompt_id.');
 
     const start = Date.now();
+    const MAX_POLL_MS = 600000; // 10-minute safety guard so state.isGenerating can never hang forever
+    let consecutiveErrors = 0;
     state.activePollAbort = false;
     while (!state.activePollAbort) {
         await new Promise((r) => setTimeout(r, 1500));
-        const secs = Math.floor((Date.now() - start) / 1000);
+        if (state.activePollAbort) break;
+        const elapsed = Date.now() - start;
+        if (elapsed > MAX_POLL_MS) {
+            throw new Error('ComfyUI timed out after 10 minutes. Check your ComfyUI server or queue.');
+        }
+        const secs = Math.floor(elapsed / 1000);
         onStatus(`Generating on ComfyUI... (${secs}s)`);
 
-        const hRes = await fetch(`${baseUrl}/history/${prompt_id}`);
-        if (!hRes.ok) continue;
-        const hist = await hRes.json();
+        let hist;
+        try {
+            const hRes = await fetch(`${baseUrl}/history/${prompt_id}`);
+            if (!hRes.ok) {
+                consecutiveErrors += 1;
+                if (consecutiveErrors >= 5) throw new Error(`ComfyUI history poll failed (HTTP ${hRes.status})`);
+                continue;
+            }
+            hist = await hRes.json();
+            consecutiveErrors = 0;
+        } catch (pollErr) {
+            consecutiveErrors += 1;
+            if (consecutiveErrors >= 5) {
+                throw new Error(`Lost connection to ComfyUI while polling: ${pollErr?.message || pollErr}`);
+            }
+            onStatus(`Reconnecting to ComfyUI... (retry ${consecutiveErrors}/4 · ${secs}s)`);
+            continue;
+        }
+
         const entry = hist?.[prompt_id];
         if (!entry) continue;
 
@@ -1297,6 +1329,52 @@ function finalizeLLMOutput(rawOut, { strictJson = false, continuationPrefill = '
     return { text, refused: false, error: '' };
 }
 
+// --- Gemma 4 31B Native Vision Helpers (v3.13.0) ---
+async function prepareVisionImageDataUrl(dataUrl, maxDim = 768, quality = 0.84) {
+    const raw = String(dataUrl || '').trim();
+    if (!raw || !raw.startsWith('data:image/')) return '';
+    if (typeof document === 'undefined' || typeof Image === 'undefined') return raw;
+    try {
+        const img = await loadImageEl(raw);
+        const w = img.naturalWidth || img.width || 0;
+        const h = img.naturalHeight || img.height || 0;
+        if (!w || !h) return raw;
+        const scale = Math.min(1, maxDim / Math.max(w, h));
+        const tw = Math.max(64, Math.round(w * scale));
+        const th = Math.max(64, Math.round(h * scale));
+        const c = document.createElement('canvas');
+        c.width = tw;
+        c.height = th;
+        const g = c.getContext('2d');
+        if (!g) return raw;
+        g.drawImage(img, 0, 0, tw, th);
+        return c.toDataURL('image/jpeg', quality) || raw;
+    } catch (_) {
+        return raw;
+    }
+}
+
+function attachImageToMessages(messages, imageDataUrl) {
+    if (!imageDataUrl || !Array.isArray(messages) || !messages.length) return messages;
+    const cloned = messages.map((m) => ({ ...m }));
+    for (let i = cloned.length - 1; i >= 0; i--) {
+        if (cloned[i]?.role === 'user') {
+            const textPart = typeof cloned[i].content === 'string'
+                ? cloned[i].content
+                : String(cloned[i].content || '');
+            cloned[i] = {
+                ...cloned[i],
+                content: [
+                    { type: 'text', text: textPart },
+                    { type: 'image_url', image_url: { url: imageDataUrl } },
+                ],
+            };
+            return cloned;
+        }
+    }
+    return cloned;
+}
+
 async function callLLM(systemPrompt, userPrompt, responseLength = 420, options = {}) {
     const ctx = getCtx();
     if (!ctx) throw new Error('TauriTavern context unavailable.');
@@ -1310,6 +1388,10 @@ async function callLLM(systemPrompt, userPrompt, responseLength = 420, options =
     const strictJson = Boolean(options?.strictJson);
     const includeRecentChat = options?.includeRecentChat !== false;
     const continuationPrefill = String(options?.continuationPrefill || '');
+    const rawImageDataUrl = options?.imageDataUrl ? String(options.imageDataUrl) : '';
+    const visionImageUrl = (rawImageDataUrl && settings.useVisionCaptioning !== false)
+        ? await prepareVisionImageDataUrl(rawImageDataUrl)
+        : '';
 
     if (usePreset) {
         const { effectivePrefill } = splitPresetPostChat(preset);
@@ -1326,7 +1408,7 @@ async function callLLM(systemPrompt, userPrompt, responseLength = 420, options =
             quietSkippedBlock,
         ].filter(Boolean).join('\n\n');
 
-        const recordRun = (path, errorNote = '') => {
+        const recordRun = (path, errorNote = '', usedVision = false) => {
             state.lastPresetRun = {
                 path,
                 apiMode: preset.apiMode,
@@ -1336,6 +1418,7 @@ async function callLLM(systemPrompt, userPrompt, responseLength = 420, options =
                 orderSourceId: preset.orderSourceId,
                 hasPrefill: Boolean(effectivePrefill),
                 postChatCount: preset.postChatMessages.length,
+                usedVision: Boolean(usedVision),
                 timestamp: Date.now(),
                 errorNote: String(errorNote || '').slice(0, 140),
             };
@@ -1345,7 +1428,7 @@ async function callLLM(systemPrompt, userPrompt, responseLength = 420, options =
 
         const runStructuredMainApi = async ({ postChatAfterUser, allowPrefill, pathName, prevErrNote = '', forceContinuation = '' }) => {
             if (typeof ctx.generateRaw !== 'function') return { text: '', err: new Error('generateRaw unavailable') };
-            const structuredMessages = buildStructuredPresetMessages(ctx, preset, systemPrompt, userPrompt, {
+            const baseMessages = buildStructuredPresetMessages(ctx, preset, systemPrompt, userPrompt, {
                 postChatAfterUser,
                 allowPrefill,
                 strictJson,
@@ -1353,58 +1436,80 @@ async function callLLM(systemPrompt, userPrompt, responseLength = 420, options =
                 uncensoredMode,
                 continuationPrefill: forceContinuation,
             });
-            try {
-                const out = await ctx.generateRaw({
-                    prompt: structuredMessages,
-                    api: mainApi,
-                    responseLength: null,
-                    trimNames: false,
-                });
-                const checked = finalizeLLMOutput(out, {
-                    strictJson,
-                    continuationPrefill: forceContinuation,
-                    presetPrefill: allowPrefill ? effectivePrefill : '',
-                });
-                if (checked.refused) sawRefusal = true;
-                if (checked.text) {
-                    recordRun(pathName, prevErrNote);
-                    return { text: checked.text, err: null };
+            const attempts = visionImageUrl
+                ? [
+                    { msgs: attachImageToMessages(baseMessages, visionImageUrl), withVision: true },
+                    { msgs: baseMessages, withVision: false },
+                ]
+                : [{ msgs: baseMessages, withVision: false }];
+
+            let lastAttemptErr = null;
+            for (const attempt of attempts) {
+                try {
+                    const out = await ctx.generateRaw({
+                        prompt: attempt.msgs,
+                        api: mainApi,
+                        responseLength: null,
+                        trimNames: false,
+                    });
+                    const checked = finalizeLLMOutput(out, {
+                        strictJson,
+                        continuationPrefill: forceContinuation,
+                        presetPrefill: allowPrefill ? effectivePrefill : '',
+                    });
+                    if (checked.refused) sawRefusal = true;
+                    if (checked.text) {
+                        recordRun(pathName, prevErrNote, attempt.withVision);
+                        return { text: checked.text, err: null };
+                    }
+                    lastAttemptErr = new Error(checked.error);
+                } catch (err) {
+                    lastAttemptErr = err;
                 }
-                return { text: '', err: new Error(checked.error) };
-            } catch (err) {
-                return { text: '', err };
             }
+            return { text: '', err: lastAttemptErr || new Error('Structured Main API call failed.') };
         };
 
         const runRoleAlternatingMainApi = async ({ allowPrefill, pathName = 'main_api_role_safe', prevErrNote = '', forceContinuation = '' }) => {
             if (typeof ctx.generateRaw !== 'function') return { text: '', err: new Error('generateRaw unavailable') };
-            const roleSafeMessages = buildRoleAlternatingMessages(ctx, preset, systemPrompt, userPrompt, {
+            const baseMessages = buildRoleAlternatingMessages(ctx, preset, systemPrompt, userPrompt, {
                 allowPrefill,
                 includeRecentChat,
                 continuationPrefill: forceContinuation,
             });
             const usedPrefill = allowPrefill ? (forceContinuation || effectivePrefill || '') : '';
-            try {
-                const out = await ctx.generateRaw({
-                    prompt: roleSafeMessages,
-                    api: mainApi,
-                    responseLength: null,
-                    trimNames: false,
-                });
-                const checked = finalizeLLMOutput(out, {
-                    strictJson,
-                    continuationPrefill: forceContinuation,
-                    presetPrefill: usedPrefill,
-                });
-                if (checked.refused) sawRefusal = true;
-                if (checked.text) {
-                    recordRun(pathName, prevErrNote);
-                    return { text: checked.text, err: null };
+            const attempts = visionImageUrl
+                ? [
+                    { msgs: attachImageToMessages(baseMessages, visionImageUrl), withVision: true },
+                    { msgs: baseMessages, withVision: false },
+                ]
+                : [{ msgs: baseMessages, withVision: false }];
+
+            let lastAttemptErr = null;
+            for (const attempt of attempts) {
+                try {
+                    const out = await ctx.generateRaw({
+                        prompt: attempt.msgs,
+                        api: mainApi,
+                        responseLength: null,
+                        trimNames: false,
+                    });
+                    const checked = finalizeLLMOutput(out, {
+                        strictJson,
+                        continuationPrefill: forceContinuation,
+                        presetPrefill: usedPrefill,
+                    });
+                    if (checked.refused) sawRefusal = true;
+                    if (checked.text) {
+                        recordRun(pathName, prevErrNote, attempt.withVision);
+                        return { text: checked.text, err: null };
+                    }
+                    lastAttemptErr = new Error(checked.error);
+                } catch (err) {
+                    lastAttemptErr = err;
                 }
-                return { text: '', err: new Error(checked.error) };
-            } catch (err) {
-                return { text: '', err };
             }
+            return { text: '', err: lastAttemptErr || new Error('Role-safe Main API call failed.') };
         };
 
         const runStringSandwichMainApi = async ({ allowPrefill, pathName = 'main_api_string_sandwich', prevErrNote = '', forceContinuation = '' }) => {
@@ -1432,7 +1537,7 @@ async function callLLM(systemPrompt, userPrompt, responseLength = 420, options =
                 });
                 if (checked.refused) sawRefusal = true;
                 if (checked.text) {
-                    recordRun(pathName, prevErrNote);
+                    recordRun(pathName, prevErrNote, false);
                     return { text: checked.text, err: null };
                 }
                 return { text: '', err: new Error(checked.error) };
@@ -1443,34 +1548,41 @@ async function callLLM(systemPrompt, userPrompt, responseLength = 420, options =
 
         const runQuietMainApi = async (prevErrNote = '') => {
             if (typeof ctx.generateQuietPrompt !== 'function') return { text: '', err: new Error('generateQuietPrompt unavailable') };
-            try {
-                let out;
+            const tryModes = visionImageUrl ? [true, false] : [false];
+            let lastQuietErr = null;
+            for (const withVision of tryModes) {
                 try {
-                    out = await ctx.generateQuietPrompt({
+                    let out;
+                    const quietPayload = {
                         quietPrompt: quietTaskPrompt,
                         skipWIAN: false,
                         quietToLoud: false,
                         responseLength: null,
                         removeReasoning: true,
-                    });
-                } catch (sigErr) {
-                    // Fallback for older SillyTavern/TauriTavern forks expecting positional (quietPrompt, quietToLoud, skipWIAN)
-                    if (sigErr instanceof TypeError) {
-                        out = await ctx.generateQuietPrompt(quietTaskPrompt, false, false);
-                    } else {
-                        throw sigErr;
+                    };
+                    if (withVision) quietPayload.quietImage = visionImageUrl;
+                    try {
+                        out = await ctx.generateQuietPrompt(quietPayload);
+                    } catch (sigErr) {
+                        // Fallback for older SillyTavern/TauriTavern forks expecting positional (quietPrompt, quietToLoud, skipWIAN)
+                        if (sigErr instanceof TypeError && !withVision) {
+                            out = await ctx.generateQuietPrompt(quietTaskPrompt, false, false);
+                        } else {
+                            throw sigErr;
+                        }
                     }
+                    const checked = finalizeLLMOutput(out, { strictJson });
+                    if (checked.refused) sawRefusal = true;
+                    if (checked.text) {
+                        recordRun('quiet', prevErrNote, withVision);
+                        return { text: checked.text, err: null };
+                    }
+                    lastQuietErr = new Error(checked.error);
+                } catch (err) {
+                    lastQuietErr = err;
                 }
-                const checked = finalizeLLMOutput(out, { strictJson });
-                if (checked.refused) sawRefusal = true;
-                if (checked.text) {
-                    recordRun('quiet', prevErrNote);
-                    return { text: checked.text, err: null };
-                }
-                return { text: '', err: new Error(checked.error) };
-            } catch (err) {
-                return { text: '', err };
             }
+            return { text: '', err: lastQuietErr || new Error('generateQuietPrompt failed.') };
         };
 
         let lastErr = null;
@@ -1732,14 +1844,32 @@ function getLastCharMessage() {
     return '';
 }
 
-function ensureReferenceLock(rawText, refCount = 1) {
+// Strips expression-mutating phrases when Permanent Double-Down Face Lock is active
+// so the image model never alters the character's original facial expression or drifts her face.
+function stripExpressionMutations(text) {
+    return String(text || '')
+        .replace(/\b(wide\s+joyful\s+open[-\s]?mouth\s+laugh|open[-\s]?mouth\s+laugh|open\s+mouth|mouth\s+wide\s+open|mouth\s+agape|parted\s+lips|biting\s+(?:her|his|their)\s+lip|lip\s+bite)\b/gi, '')
+        .replace(/\b(warm\s+genuine\s+smile|soft\s+shy\s+half[-\s]?smile|confident\s+composed\s+gentle\s+smile|bright\s+excited\s+beaming\s+grin|beaming\s+grin|wide\s+grin|cheeky\s+smirk|playful\s+winking\s+expression|cute\s+slight\s+pout|curious\s+surprised\s+expression|surprised\s+expression|shocked\s+expression|angry\s+expression|sad\s+expression)\b/gi, '')
+        .replace(/\b(smiling\s+widely|big\s+smile|wide\s+smile|bright\s+smile|laughing\s+out\s+loud|laughing|giggling|grinning|smirking|pouting|winking|frowning|scowling|grimacing|crying|sobbing|screaming|snarling|squinting)\b/gi, '')
+        .replace(/\b(eyes\s+happily\s+squinted|slightly\s+crinkled\s+smiling\s+eyes|wide\s+sparkling\s+eyes|widened\s+eyes|raised\s+eyebrows|raised\s+brows|furrowed\s+brows|relaxed\s+brows)\b/gi, '')
+        .replace(/\s*,\s*,+/g, ', ')
+        .replace(/,\s*\./g, '.')
+        .replace(/\s{2,}/g, ' ')
+        .trim();
+}
+
+function ensureReferenceLock(rawText, refCount = 1, strictFaceFreeze = getSettings().strictFaceFreeze !== false) {
     const refsTag = refCount > 1 ? 'the reference images' : 'the reference image';
-    const lockLine = `Keep her exact face, glasses, hair, and identity identical to ${refsTag}. Closed-mouth natural expression, no visible teeth.`;
+    const freezeLine = strictFaceFreeze
+        ? `Keep her exact original facial expression, eyes, mouth, and head features 100% unchanged from ${refsTag}; do NOT alter her expression, smile, or mouth.`
+        : 'Closed-mouth natural expression, no visible teeth.';
+    const lockLine = `Keep her exact face, glasses, hair, and identity identical to ${refsTag}. ${freezeLine}`;
     let s = stripReasoningBlocks(rawText)
         .replace(/^```(?:text|prompt)?\s*|\s*```$/gi, '')
         .replace(/^["'`]+|["'`]+$/g, '')
         .trim();
     s = stripAgeMentions(s);
+    if (strictFaceFreeze) s = stripExpressionMutations(s);
     if (!s) return '';
 
     // Ensure the opening anchors to the reference image(s) just like IG Post / Studio prompts
@@ -1755,19 +1885,24 @@ function ensureReferenceLock(rawText, refCount = 1) {
         const cleanEnd = s.replace(/\s+$/, '');
         const sep = /[.!?]$/.test(cleanEnd) ? ' ' : '. ';
         s = `${cleanEnd}${sep}${lockLine}`;
+    } else if (strictFaceFreeze && !/original facial expression|do NOT alter her expression/i.test(s)) {
+        const cleanEnd = s.replace(/\s+$/, '');
+        const sep = /[.!?]$/.test(cleanEnd) ? ' ' : '. ';
+        s = `${cleanEnd}${sep}${freezeLine}`;
     }
     return s.trim();
 }
 
 // Always enforces facial, glasses & reference-image lock before ComfyUI runs — even on user-edited prompts —
 // while preserving everything the user wrote verbatim.
-function enforceFacialLockOnPrompt(promptText, refCount = 1) {
+function enforceFacialLockOnPrompt(promptText, refCount = 1, strictFaceFreeze = getSettings().strictFaceFreeze !== false) {
     const refsTag = refCount > 1 ? 'the reference images' : 'the reference image';
     const lockLine = `Keep her exact face, glasses, hair, and identity identical to ${refsTag}.`;
+    const freezeLine = `Keep her exact original facial expression, eyes, mouth, and head features 100% unchanged from ${refsTag}; do NOT alter her expression, smile, or mouth.`;
     const raw = String(promptText || '').trim();
     if (!raw) return '';
 
-    let out = raw;
+    let out = strictFaceFreeze ? stripExpressionMutations(raw) : raw;
     if (!/(reference image|the woman from|from the reference)/i.test(out)) {
         out = `Place the woman from ${refsTag} in this scene: ${out}`;
     }
@@ -1778,14 +1913,23 @@ function enforceFacialLockOnPrompt(promptText, refCount = 1) {
         const sep = /[.!?]$/.test(out) ? ' ' : '. ';
         out = `${out}${sep}${lockLine}`;
     }
+    if (strictFaceFreeze && !/original facial expression|do NOT alter her expression/i.test(out)) {
+        const sep = /[.!?]$/.test(out) ? ' ' : '. ';
+        out = `${out}${sep}${freezeLine}`;
+    }
     return out.trim();
 }
 
-async function generateImagePrompt({ ideaText = '', expression = '', genMode = 'edit', refCount = 1, sourceMode = 'chat', customGuide = undefined }) {
+async function generateImagePrompt({ ideaText = '', expression = '', genMode = 'edit', refCount = 1, sourceMode = 'chat', customGuide = undefined, strictFaceFreeze = undefined }) {
     const settings = getSettings();
+    const freezeFace = strictFaceFreeze !== undefined ? Boolean(strictFaceFreeze) : (settings.strictFaceFreeze !== false);
     const refsTag = refCount > 1 ? 'the reference images' : 'the reference image';
-    const lockLine = `Keep her exact face, glasses, hair, and identity identical to ${refsTag}. Closed-mouth natural expression, no visible teeth.`;
-    const expHint = expression ? `Expression: ${expression}.` : 'Show a clear, natural facial expression matching the exact emotion of the moment.';
+    const lockLine = freezeFace
+        ? `Keep her exact face, glasses, hair, and identity identical to ${refsTag}. Keep her exact original facial expression, eyes, mouth, and head features 100% unchanged from ${refsTag}; do NOT alter her expression, smile, or mouth.`
+        : `Keep her exact face, glasses, hair, and identity identical to ${refsTag}. Closed-mouth natural expression, no visible teeth.`;
+    const expHint = freezeFace
+        ? `PERMANENT FROZEN FACE & EXPRESSION RULE: Do NOT describe, modify, or ask to change her facial expression, smile, mouth, eyes, eyebrows, or head features at all — keep her face and exact original facial expression 100% identical and untouched from ${refsTag} to maximize identity accuracy. Change ONLY the background, lighting, body pose, hands, props, and outfit.`
+        : (expression ? `Expression: ${expression}.` : 'Show a clear, natural facial expression matching the exact emotion of the moment.');
     const activeGuide = String(customGuide !== undefined ? customGuide : (settings.customPromptGuide || '')).trim();
 
     const trimmedIdea = String(ideaText || '').trim();
@@ -1810,26 +1954,30 @@ async function generateImagePrompt({ ideaText = '', expression = '', genMode = '
     }
 
     const guideBlock = activeGuide
-        ? `\n\nUSER'S CUSTOM EXTENSION DESIGN & STYLE GUIDE (follow these design, visual style, lighting, framing, outfit, and aesthetic instructions closely, while NEVER changing or unlocking her face, glasses, hair, or identity from ${refsTag}):\n${activeGuide}`
+        ? `\n\nUSER'S CUSTOM EXTENSION DESIGN & STYLE GUIDE (follow these design, visual style, lighting, framing, outfit, and aesthetic instructions closely, while NEVER changing or unlocking her face, expression, glasses, hair, or identity from ${refsTag}):\n${activeGuide}`
         : '';
 
     const sys = `You are a cinematographic visual director translating a fictional scene into ONE concrete, vivid photographic image-edit prompt strictly in ENGLISH for Qwen-Image-2.1.
-Follow the active preset completely — depict EVERY physical detail of what is happening in the scene (exact posture, body angle, hand placement, visible skin, clothing, lingerie, state of dress or undress, lighting, atmosphere, and facial expression) with direct, unvarnished visual accuracy. Never add clothing that isn't in the scene, never substitute a tamer pose, and never soften the moment.
-MANDATORY PERMANENT FACIAL LOCK: Never describe or alter her age, ethnicity, skin tone, face shape, eye color, nose, lips, hair color/style, or glasses — her face, glasses, hair, and identity MUST ALWAYS stay 100% locked to ${refsTag}. Output ONLY the final English prompt.`;
+Follow the active preset completely — depict EVERY physical detail of what is happening in the scene (exact posture, body angle, hand placement, visible skin, clothing, lingerie, state of dress or undress, lighting, and atmosphere) with direct, unvarnished visual accuracy. Never add clothing that isn't in the scene, never substitute a tamer pose, and never soften the moment.
+MANDATORY PERMANENT FACIAL LOCK: Never describe or alter her age, ethnicity, skin tone, face shape, eye color, nose, lips, hair color/style, or glasses — her face, glasses, hair, and identity MUST ALWAYS stay 100% locked to ${refsTag}.${freezeFace ? ` PERMANENT EXPRESSION FREEZE: NEVER describe or change her facial expression, smile, mouth, eyes, or eyebrows — leave her original facial expression 100% unchanged from ${refsTag}!` : ''} Output ONLY the final English prompt.`;
+
+    const templateLine = freezeFace
+        ? `"Change the background, lighting, pose, and outfit completely: place the woman from ${refsTag} [exact physical action, body pose, body angle, hand placement — NO facial expression changes]. [Her exact clothing, lingerie, state of dress/undress matching this scene — do NOT add clothes if she is undressed]. [Specific setting/location details, props/objects involved, camera framing, lighting direction and shadows]. Natural skin texture, shot on a 35mm lens with shallow depth of field and subtle film grain. ${lockLine}"`
+        : `"Change the background, lighting, pose, and outfit completely: place the woman from ${refsTag} [exact physical action, pose, body angle, hand placement, and gaze direction], [expression]. [Her exact clothing, lingerie, state of undress, or bare skin matching this scene — do NOT add clothes if she is undressed]. [Specific setting/location details, props/objects involved, camera framing, lighting direction and shadows]. Natural skin texture, shot on a 35mm lens with shallow depth of field and subtle film grain. ${lockLine}"`;
 
     const user = `${sceneBlock}${guideBlock}
 
 Write ONE vivid, faithful English visual prompt showing what is visually happening, following this exact consistent structure:
-"Change the background, lighting, pose, and outfit completely: place the woman from ${refsTag} [exact physical action, pose, body angle, hand placement, and gaze direction], [expression]. [Her exact clothing, lingerie, state of undress, or bare skin matching this scene — do NOT add clothes if she is undressed]. [Specific setting/location details, props/objects involved, camera framing, lighting direction and shadows]. Natural skin texture, shot on a 35mm lens with shallow depth of field and subtle film grain. ${lockLine}"
+${templateLine}
 
 Rules:
 - ${expHint}
-- Match ONLY what is described in the ${isStandaloneIg ? 'STANDALONE INSTAGRAM POST / STORY SCENE' : (trimmedIdea ? 'Scene Direction' : 'MOST RECENT CHAT MESSAGE')} above (do NOT substitute a tamer or different scene and do NOT keep the original background or outfit from the reference photo).${activeGuide ? '\n- Follow the USER\'S CUSTOM EXTENSION DESIGN & STYLE GUIDE above for design, aesthetics, lighting, and styling while keeping her face & glasses 100% locked.' : ''}
+- Match ONLY what is described in the ${isStandaloneIg ? 'STANDALONE INSTAGRAM POST / STORY SCENE' : (trimmedIdea ? 'Scene Direction' : 'MOST RECENT CHAT MESSAGE')} above (do NOT substitute a tamer or different scene and do NOT keep the original background or outfit from the reference photo).${activeGuide ? '\n- Follow the USER\'S CUSTOM EXTENSION DESIGN & STYLE GUIDE above for design, aesthetics, lighting, and styling while keeping her face, expression & glasses 100% locked.' : ''}
 - Always keep the exact reference anchor ("place the woman from ${refsTag}") and end with the exact Face + Glasses Lock: "${lockLine}"
 - Translate any non-English text into natural English. No dialogue, quotes, markdown, meta-commentary, or buzzwords like "8k" / "masterpiece".
 - Output ONLY the prompt.`;
 
-    // ALWAYS route through TauriTavern's active Main API with the full uncensoring preset sandwich.
+    // ALWAYS route through TauriTavern's active Main API with the active preset pipeline.
     // Isolate IG Studio standalone ideas by setting includeRecentChat: false so last chat cannot hijack IG posts.
     const raw = await callLLM(sys, user, 480, {
         preferPresetSandwich: true,
@@ -1837,7 +1985,7 @@ Rules:
         includeRecentChat: !isStandaloneIg,
         continuationPrefill: `Change the background, lighting, pose, and outfit completely: place the woman from ${refsTag} `,
     });
-    const cleaned = ensureReferenceLock(raw, refCount);
+    const cleaned = ensureReferenceLock(raw, refCount, freezeFace);
     if (cleaned.length <= 20) {
         state.lastError = 'Main API returned an empty or unusable image prompt.';
         throw new Error(state.lastError);
@@ -1939,11 +2087,53 @@ function extractPhotoVisualSummary(item, maxChars = 360) {
         .slice(0, maxChars);
 }
 
+// Gemma 4 31B Native Vision Image Captioner (v3.13.0):
+// Inspects the ACTUAL rendered or user-uploaded image pixels via Gemma 4 multimodal input,
+// caches `item.visionDesc` for zero-latency reuse across comments/replies/stories,
+// and falls back gracefully to `extractPhotoVisualSummary(item)` on text-only models.
+async function inspectImageWithVision(item, hint = '') {
+    if (!item) return '';
+    if (typeof item === 'object' && item.visionDesc && String(item.visionDesc).trim().length > 10) {
+        return String(item.visionDesc).trim();
+    }
+    const promptFallback = typeof item === 'object' ? extractPhotoVisualSummary(item, 360) : '';
+    const dataUrl = typeof item === 'string' ? item : String(item?.dataUrl || '');
+    const settings = getSettings();
+    if (settings.useVisionCaptioning === false || !dataUrl || !dataUrl.startsWith('data:image/')) {
+        return promptFallback;
+    }
+
+    const sys = `You are a sharp visual observer inspecting an Instagram photo for a multimodal AI companion.
+Describe in 2–3 concrete, plain-English sentences ONLY what is actually visible in the image: setting/background, lighting/time of day, outfit/attire/accessories, body pose/action, objects/food/props, and overall mood/vibe.
+Be direct and specific so captions, comments, and replies can react to real visual details. Output ONLY the plain description (no markdown, no bullets, no preamble).`;
+
+    const user = [
+        'Describe the exact concrete visual details you see in this photo.',
+        hint ? `Caption / context hint: "${String(hint).slice(0, 200)}"` : '',
+    ].filter(Boolean).join('\n');
+
+    try {
+        const raw = await callLLM(sys, user, 180, {
+            preferPresetSandwich: true,
+            strictJson: false,
+            includeRecentChat: false,
+            imageDataUrl: dataUrl,
+        });
+        const cleaned = stripReasoningBlocks(raw).replace(/^["'`]+|["'`]+$/g, '').trim().slice(0, 420);
+        if (cleaned.length >= 12) {
+            if (typeof item === 'object') item.visionDesc = cleaned;
+            return cleaned;
+        }
+    } catch (_) {}
+    return promptFallback;
+}
+
 async function generatePostBundleWithGemma(customDirection = '') {
     const info = getCharInfo();
     const userInfo = getUserInfo();
     const settings = getSettings();
     const usePreset = settings.useActivePreset !== false;
+    const freezeFace = settings.strictFaceFreeze !== false;
     const captionStyle = settings.captionStyle === 'prose' ? 'prose' : 'story';
     const loreCtx = getCharacterLoreContext(2600);
     const trimmedDir = String(customDirection || '').trim();
@@ -1962,11 +2152,11 @@ async function generatePostBundleWithGemma(customDirection = '') {
         : `Write the "caption" in ${info.name}'s exact natural language, slang, dialect, and speech style from her lorebooks and character persona. Keep "idea" and "expression" strictly in ENGLISH for image generation.`;
 
     const sys = `Create ONE authentic Instagram post/story bundle for ${info.name}. Return ONLY valid JSON (no markdown, no commentary) with keys:
-- "idea": concrete visual scene idea in ENGLISH for a realistic photo reflecting her job, lifestyle, or requested scene (pose, expression, clothing/state of dress, location, lighting; NO age or facial/glasses feature descriptions).
+- "idea": concrete visual scene idea in ENGLISH for a realistic photo reflecting her job, lifestyle, or requested scene (pose, clothing/state of dress, location, lighting; NO age, facial/glasses feature descriptions${freezeFace ? ', and NO facial expression changes' : ''}).
 - "caption": ${captionLengthHint}. ${jobPersonaRule} ${addressingRule} ${voiceRule}
 - "location": short realistic location label (2-4 words) fitting her world/job/scene.
 - "format": either "post" or "story".
-- "expression": short exact facial expression description in English.`;
+- "expression": ${freezeFace ? '"identical to reference image (unchanged)"' : 'short exact facial expression description in English.'}`;
 
     const ctxBlock = [
         loreCtx ? `Character Card — Job, Occupation, Persona & Lorebooks (MUST shape her caption & vibe):\n${loreCtx}` : '',
@@ -1986,15 +2176,15 @@ async function generatePostBundleWithGemma(customDirection = '') {
     });
     const obj = cleanJsonBlock(raw);
     return {
-        idea: stripAgeMentions(obj.idea || trimmedDir || ''),
+        idea: freezeFace ? stripExpressionMutations(stripAgeMentions(obj.idea || trimmedDir || '')) : stripAgeMentions(obj.idea || trimmedDir || ''),
         caption: sanitizeStrangerKinship(String(obj.caption || '').trim(), { isChar: true, isTalkingToUser: false }),
         location: String(obj.location || '').trim(),
         format: obj.format === 'story' ? 'story' : 'post',
-        expression: String(obj.expression || '').trim(),
+        expression: freezeFace ? '' : String(obj.expression || '').trim(),
     };
 }
 
-async function generateCaptionForScene(sceneIdea = '', format = 'post') {
+async function generateCaptionForScene(sceneIdea = '', format = 'post', imageDataUrl = '') {
     const info = getCharInfo();
     const userInfo = getUserInfo();
     const settings = getSettings();
@@ -2002,7 +2192,8 @@ async function generateCaptionForScene(sceneIdea = '', format = 'post') {
     const loreCtx = getCharacterLoreContext(2400);
     const customGuide = String(settings.customPromptGuide || '').trim();
     const trimmedIdea = String(sceneIdea || '').trim();
-    const snippet = trimmedIdea ? '' : getLastChatSnippet(3, 1200);
+    const hasImage = Boolean(imageDataUrl && String(imageDataUrl).startsWith('data:image/') && settings.useVisionCaptioning !== false);
+    const snippet = (trimmedIdea || hasImage) ? '' : getLastChatSnippet(3, 1200);
 
     const captionLengthHint = captionStyle === 'prose'
         ? `3–5 evocative natural sentences in ${info.name}'s authentic voice`
@@ -2010,7 +2201,7 @@ async function generateCaptionForScene(sceneIdea = '', format = 'post') {
 
     const sys = `Write ONE authentic Instagram ${format === 'story' ? 'story' : 'post'} caption for ${info.name}.
 - Length: ${captionLengthHint}.
-- MUST genuinely reflect ${info.name}'s actual job/occupation, work life, personality traits, and persona from her Character Card & Lorebooks.
+- MUST genuinely reflect ${info.name}'s actual job/occupation, work life, personality traits, and persona from her Character Card & Lorebooks.${hasImage ? '\n- LOOK DIRECTLY AT THE ATTACHED PHOTO and anchor the caption to real concrete details visible in the image (outfit, setting, lighting, props, mood).' : ''}
 - Zero generic influencer clichés ("Living my best life", "Good vibes only", "Blessed") — make it sound like a real human posting on her own phone.
 - Match the exact mood of the photo (from tired work humor to confident, playful, flirty, or bold when the photo calls for it).
 - ${buildAudienceAddressingRule({ audience: 'public', charName: info.name, userName: userInfo.name })}
@@ -2021,13 +2212,15 @@ async function generateCaptionForScene(sceneIdea = '', format = 'post') {
         loreCtx ? `Character Card — Job, Occupation, Persona & Lorebooks:\n${loreCtx}` : '',
         customGuide ? `Custom Extension Design & Style Guide:\n${customGuide}` : '',
         trimmedIdea ? `Photo / Scene being posted:\n${trimmedIdea}` : (snippet ? `Current Moment:\n${snippet}` : ''),
+        hasImage ? 'Inspect the attached photo directly and write a realistic Instagram caption reacting to what is actually in the photo.' : '',
         `Write ${info.name}'s public Instagram caption now.`,
     ].filter(Boolean).join('\n\n');
 
     const raw = await callLLM(sys, user, captionStyle === 'prose' ? 360 : 220, {
         preferPresetSandwich: true,
         strictJson: false,
-        includeRecentChat: !trimmedIdea,
+        includeRecentChat: !(trimmedIdea || hasImage),
+        imageDataUrl: hasImage ? imageDataUrl : '',
     });
     const cleaned = stripReasoningBlocks(raw).replace(/^["'`]+|["'`]+$/g, '').trim();
     return sanitizeStrangerKinship(cleaned, { isChar: true, isTalkingToUser: false });
@@ -2088,7 +2281,7 @@ async function generateAiCommentsForPost(post, userComment = '', commentDirectio
     const settings = getSettings();
     const loreCtx = getCharacterLoreContext(1800);
     const customGuide = String(settings.customPromptGuide || '').trim();
-    const photoVisual = extractPhotoVisualSummary(post, 360);
+    const photoVisual = (await inspectImageWithVision(post, post?.caption || '')) || extractPhotoVisualSummary(post, 360);
     const isUserPost = post?.authorType === 'user';
     const isReplyingToUser = Boolean(userComment);
     const includeChat = isReplyingToUser || isUserPost;
@@ -2106,10 +2299,10 @@ async function generateAiCommentsForPost(post, userComment = '', commentDirectio
     const addressingRule = buildAudienceAddressingRule({ audience, charName: info.name, userName: userInfo.name });
 
     const sys = `Write hyper-realistic, lively Instagram comments strictly as valid JSON: {"comments": [{"author": "handle", "text": "comment"}]}.
-COMMENT REALISM & ANTI-SLOP CRAFT:
+COMMENT REALISM & ANTI-SLOP CRAFT:${dir && !isReplyingToUser ? `\n- TOP-PRIORITY USER COMMENT DIRECTION (MANDATORY): "${dir}" — Every generated comment MUST follow this direction bluntly, directly, and unmistakably. Do NOT dilute, soften, deflect, or replace it with generic workplace small talk or unrelated safe compliments.` : ''}
 - Match the active preset's language, dialect, slang, cultural rhythm (e.g. natural Malaysian Manglish/Malay/English if that fits her world), and tone completely.
 - REACT TO SPECIFIC DETAILS visible in the photo, outfit, pose, lighting, location, or caption — NEVER write generic AI-slop like "Nice pic!", "Love the vibes!", "Looking great!", or "So pretty!" without referencing something specific.
-- Vary length, punctuation, and personality across commenters: real IG comments range from 3-word cheeky reactions to playful banter, teasing questions, workplace inside jokes, or bold/flirty/thirsty admiration when the photo, direction, or preset calls for it.
+- Vary length, punctuation, and personality across commenters: real IG comments range from 3-word blunt reactions to playful banter, teasing questions, workplace inside jokes, or bold/flirty/thirsty admiration when the photo, direction, or preset calls for it.
 - NEVER repeat handles, jokes, or opening words already present in existing comments.
 - ${addressingRule}`;
 
@@ -2131,11 +2324,15 @@ COMMENT REALISM & ANTI-SLOP CRAFT:
             chatHist ? `Recent Chat Context:\n${chatHist}` : '',
             `Post by ${postOwnerName} (@${postOwnerHandle}) at "${post.location || 'nearby'}" with caption: "${post.caption || ''}".`,
             photoVisual ? `What is actually visible in the photo (commenters MUST react to these real visual details):\n${photoVisual}` : '',
-            dir ? `User comment direction (follow closely):\n"${dir}"` : '',
+            dir ? `MANDATORY USER COMMENT PROMPT (obey this bluntly and directly in ALL comments — do NOT water it down or switch topics):\n"${dir}"` : '',
             existingComments ? `Already commented (do NOT repeat these handles or lines):\n${existingComments}` : '',
             isUserPost
-                ? `Write 3 to 4 realistic, distinct comments on ${userInfo.name}'s post:\n1) FIRST comment from ${info.name} (author: "${info.handle}") with genuine chemistry, teasing, or personal warmth reflecting her job/persona/relationship with ${userInfo.name}.\n2) 2 to 3 different everyday followers/mutuals with realistic lowercase handles (mix a teasing friend, a curious mutual, and a bold/cheeky commenter; if followers mention her, call her "Kaklin" or "Alin", never "Maklang").${dir ? ' Follow the user comment direction above closely.' : ''}`
-                : `Write 3 to 4 realistic, distinct comments on ${info.name}'s post mixing these archetypes with unique lowercase IG handles:\n- 1 coworker / friend from her real world or workplace referencing her job/routine.\n- 1 bold, cheeky, or flirty admirer/mutual reacting directly to her look, outfit, pose, figure, or caption vibe (match the exact boldness/spiciness of the photo and direction).\n- 1–2 casual everyday followers dropping a witty remark or specific question about the photo/location.\n(Followers may call her "Kaklin", "Alin", or her public name — never "Maklang".)${dir ? ' Follow the user comment direction above closely.' : ''}`,
+                ? (dir
+                    ? `Write 3 to 4 realistic, distinct comments on ${userInfo.name}'s post where EVERY comment directly and bluntly executes the MANDATORY USER COMMENT PROMPT ("${dir}"):\n1) FIRST comment from ${info.name} (author: "${info.handle}") reflecting her voice/persona.\n2) 2 to 3 different everyday followers/mutuals with realistic lowercase handles (if followers mention her, call her "Kaklin" or "Alin", never "Maklang").`
+                    : `Write 3 to 4 realistic, distinct comments on ${userInfo.name}'s post:\n1) FIRST comment from ${info.name} (author: "${info.handle}") with genuine chemistry, teasing, or personal warmth reflecting her job/persona/relationship with ${userInfo.name}.\n2) 2 to 3 different everyday followers/mutuals with realistic lowercase handles (mix a teasing friend, a curious mutual, and a bold/cheeky commenter; if followers mention her, call her "Kaklin" or "Alin", never "Maklang").`)
+                : (dir
+                    ? `Write 3 to 4 realistic, distinct comments on ${info.name}'s post with unique lowercase IG handles. EVERY comment MUST bluntly and directly follow the MANDATORY USER COMMENT PROMPT ("${dir}") while reacting to specific visual details in the photo/caption — do NOT water it down with unrelated filler. (Followers may call her "Kaklin", "Alin", or her public name — never "Maklang".)`
+                    : `Write 3 to 4 realistic, distinct comments on ${info.name}'s post mixing these archetypes with unique lowercase IG handles:\n- 1 coworker / friend from her real world or workplace referencing her job/routine.\n- 1 bold, cheeky, or flirty admirer/mutual reacting directly to her look, outfit, pose, figure, or caption vibe (match the exact boldness/spiciness of the photo and direction).\n- 1–2 casual everyday followers dropping a witty remark or specific question about the photo/location.\n(Followers may call her "Kaklin", "Alin", or her public name — never "Maklang".)`),
         ].filter(Boolean).join('\n\n');
 
     const raw = await callLLM(sys, user, 380, {
@@ -2167,7 +2364,7 @@ async function generateCharReplyToComment(post, targetComment, igProfile = null)
     const charHandle = igProfile?.handle || info.handle;
     const loreCtx = getCharacterLoreContext(2000);
     const customGuide = String(settings.customPromptGuide || '').trim();
-    const photoVisual = extractPhotoVisualSummary(post, 360);
+    const photoVisual = (await inspectImageWithVision(post, post?.caption || '')) || extractPhotoVisualSummary(post, 360);
     const isUserPost = post?.authorType === 'user';
     const commenterHandle = String(targetComment?.author || 'follower').replace(/^@/, '');
     const isTargetUser = Boolean(targetComment?.isUser) || commenterHandle.toLowerCase() === userInfo.handle.toLowerCase();
@@ -2188,7 +2385,7 @@ async function generateCharReplyToComment(post, targetComment, igProfile = null)
 Return ONLY valid JSON: {"reply": "text"}.
 REPLY CRAFT & PERSONALITY RULES:
 - Stay 100% in character reflecting ${info.name}'s real job/occupation, personality, wit, and persona from her Character Card & Lorebooks.
-- DIRECTLY engage with the specific joke, tease, compliment, question, or bold/flirty remark in @${commenterHandle}'s comment — NEVER give lazy generic "Haha thank you!" filler.
+- DIRECTLY engage with the specific joke, tease, compliment, question, or bold/flirty remark in @${commenterHandle}'s comment — NEVER give lazy generic "Haha thank you!" filler or deflect.
 - Match the commenter's energy authentically (playful banter for teasing, confident/coy/witty comeback for bold or flirty remarks, warm work camaraderie for coworkers, personal chemistry for ${userInfo.name}).
 - Keep it snappy like a real Instagram reply (5–18 words, natural punctuation, 0–1 emoji, no stiff essay sentences, no repeating earlier replies in the thread).
 - ${addressingRule}
@@ -2232,7 +2429,7 @@ REPLY CRAFT & PERSONALITY RULES:
     });
 }
 
-async function generateCharRepliesBatch(post, igProfile = null, maxReplies = 2) {
+async function generateCharRepliesBatch(post, igProfile = null, maxReplies = 2, commentDirection = '') {
     const info = getCharInfo();
     const userInfo = getUserInfo();
     const settings = getSettings();
@@ -2266,7 +2463,8 @@ async function generateCharRepliesBatch(post, igProfile = null, maxReplies = 2) 
     const hasUserTarget = targets.some((t) => Boolean(t.isUser) || String(t.author || '').replace(/^@/, '').toLowerCase() === userInfo.handle.toLowerCase());
     const loreCtx = getCharacterLoreContext(2000);
     const customGuide = String(settings.customPromptGuide || '').trim();
-    const photoVisual = extractPhotoVisualSummary(post, 360);
+    const dir = String(commentDirection || '').trim();
+    const photoVisual = (await inspectImageWithVision(post, post?.caption || '')) || extractPhotoVisualSummary(post, 360);
     const chatHist = hasUserTarget ? getLastChatSnippet(4) : '';
     const isUserPost = post?.authorType === 'user';
     const addressingRule = buildAudienceAddressingRule({
@@ -2279,7 +2477,7 @@ async function generateCharRepliesBatch(post, igProfile = null, maxReplies = 2) 
 Return ONLY valid JSON: {"replies": [{"to": "commenter_handle", "text": "@commenter_handle your reply"}]}.
 REPLY CRAFT & PERSONALITY RULES:
 - Reflect ${info.name}'s real job/occupation, personality, wit, and persona from her Character Card & Lorebooks.
-- Engage DIRECTLY with what each commenter actually said (banter, teasing comeback, confident/flirty wit, or warm work humor — ZERO repetitive "Haha terima kasih!" filler!).
+- Engage DIRECTLY and bluntly with what each commenter actually said (banter, teasing comeback, confident/flirty wit, or warm work humor — ZERO repetitive "Haha terima kasih!" filler or deflection!).${dir ? `\n- Match the thread's requested vibe ("${dir}") authentically in character.` : ''}
 - Make every reply sound distinct in opening word, rhythm, and tone (snappy 5–16 word real IG replies, 0–1 emoji).
 - ${addressingRule}
 - Follow the active preset's language, dialect, slang, and tone completely.`;
@@ -2296,6 +2494,7 @@ REPLY CRAFT & PERSONALITY RULES:
     const user = [
         loreCtx ? `Character Job, Persona & Lorebooks:\n${loreCtx}` : '',
         customGuide ? `Style & Vibe Direction:\n${customGuide}` : '',
+        dir ? `Thread Vibe / Comment Direction:\n"${dir}"` : '',
         chatHist ? `Recent Chat Context:\n${chatHist}` : '',
         `Post by ${isUserPost ? `${userInfo.name} (@${post.authorHandle || userInfo.handle})` : `${info.name} (@${charHandle})`}: "${post?.caption || ''}"${post?.location ? ` (${post.location})` : ''}`,
         photoVisual ? `What is actually visible in the photo:\n${photoVisual}` : '',
@@ -2343,7 +2542,7 @@ async function generateReactionsToUserPost(post, igProfile = null, opts = {}) {
     const publicName = resolvePublicCharName(igProfile, info);
     const loreCtx = getCharacterLoreContext(2000);
     const customGuide = String(settings.customPromptGuide || '').trim();
-    const photoVisual = extractPhotoVisualSummary(post, 360);
+    const photoVisual = (await inspectImageWithVision(post, post?.caption || '')) || extractPhotoVisualSummary(post, 360);
     const chatHist = getLastChatSnippet(5);
     const addressingRule = buildAudienceAddressingRule({
         audience: includeFollowers ? 'mixed' : 'user',
@@ -2354,7 +2553,7 @@ async function generateReactionsToUserPost(post, igProfile = null, opts = {}) {
     const sys = `Generate lively, realistic Instagram comments reacting to a post made by ${userInfo.name} (@${post?.authorHandle || userInfo.handle}).
 Return ONLY valid JSON: {"comments": [{"author": "handle", "text": "comment", "isChar": true|false}]}.
 - Follow the active preset's language, dialect, slang, tone, and world rules completely.
-- React specifically to the caption, photo/location, and mood — zero generic filler like "Nice post!".
+- React specifically to the caption, what is visible in the photo, and mood — zero generic filler like "Nice post!".
 - ${addressingRule}
 - The FIRST comment MUST be from ${info.name} (author: "${charHandle}", isChar: true), reacting personally to ${userInfo.name}'s post with real chemistry, teasing, or warmth reflecting her job/occupation, persona, and relationship with ${userInfo.name}.${includeFollowers ? '\n- Also include 2 distinct, realistic comments from everyday followers/mutuals (isChar: false) with realistic lowercase handles.' : '\n- Return ONLY that 1 comment from ' + info.name + '.'}`;
 
@@ -2401,7 +2600,7 @@ async function generateStoryReplies(story, igProfile = null, userReplyText = '',
     const publicName = resolvePublicCharName(igProfile, info);
     const loreCtx = getCharacterLoreContext(2000);
     const customGuide = String(settings.customPromptGuide || '').trim();
-    const photoVisual = extractPhotoVisualSummary(story, 360);
+    const photoVisual = (await inspectImageWithVision(story, story?.caption || '')) || extractPhotoVisualSummary(story, 360);
     const isUserStory = story?.authorType === 'user';
     const targetHandle = targetReply ? String(targetReply.author || 'follower').replace(/^@/, '') : '';
     const isTargetUser = Boolean(targetReply && (targetReply.isUser || targetHandle.toLowerCase() === userInfo.handle.toLowerCase()));
@@ -2489,7 +2688,7 @@ async function generateStoryReplies(story, igProfile = null, userReplyText = '',
 }
 
 // --- Core ComfyUI Generation Pipeline ---
-async function executeComfyGeneration({ refIds, promptText, formatPreset, genMode, qualityMode, steps, onStatus = () => {} }) {
+async function executeComfyGeneration({ refIds, promptText, formatPreset, genMode, qualityMode, steps, strictFaceFreeze, onStatus = () => {} }) {
     const settings = getSettings();
     const baseUrl = normalizeBaseUrl(settings.comfyUrl);
     if (!baseUrl) throw new Error('Set your ComfyUI URL in Settings first.');
@@ -2521,19 +2720,21 @@ async function executeComfyGeneration({ refIds, promptText, formatPreset, genMod
     const activeMode = genMode || settings.genMode || 'edit';
     const activeQuality = qualityMode || settings.qualityMode || 'turbo';
     const activeSteps = resolveGenerationSteps(settings, { qualityMode: activeQuality, steps });
+    const freezeFace = strictFaceFreeze !== undefined ? Boolean(strictFaceFreeze) : (settings.strictFaceFreeze !== false);
     const preset = FORMAT_PRESETS[formatPreset || settings.formatPreset || 'post'] || FORMAT_PRESETS.post;
     const dims = activeMode === 'edit' && firstImgDims
         ? computeEditDims(firstImgDims.w, firstImgDims.h, Number(settings.resolution) || 1024)
         : { width: preset.width, height: preset.height };
 
-    // Always guarantee facial, glasses & reference-image lock before queuing ComfyUI — even on custom-edited prompts
-    const lockedPrompt = enforceFacialLockOnPrompt(promptText, chosen.length);
+    // Always guarantee facial, expression, glasses & reference-image lock before queuing ComfyUI — even on custom-edited prompts
+    const lockedPrompt = enforceFacialLockOnPrompt(promptText, chosen.length, freezeFace);
 
-    onStatus(`Running Face+Glasses Lock (${activeQuality === 'detail' ? 'High Detail' : 'Turbo'} · ${activeSteps} steps) at ${dims.width}×${dims.height}...`);
+    onStatus(`Running ${freezeFace ? 'Double-Down Face Freeze' : 'Face+Glasses Lock'} (${activeQuality === 'detail' ? 'High Detail' : 'Turbo'} · ${activeSteps} steps) at ${dims.width}×${dims.height}...`);
     const workflow = buildWorkflow(uploadedNames, lockedPrompt, settings, dims, {
         genMode: activeMode,
         qualityMode: activeQuality,
         steps: activeSteps,
+        strictFaceFreeze: freezeFace,
     });
     const outBlob = await queueAndWait(baseUrl, workflow, onStatus);
     const outDataUrl = await blobToDataUrl(outBlob);
@@ -2771,9 +2972,16 @@ async function openChatImageModal() {
                     <summary style="cursor:pointer;font-size:12px;color:#b8b8b8;">Extension Design / Style Guide Prompt ${settings.customPromptGuide ? '(Active)' : '(Optional)'}</summary>
                     <textarea class="crp-textarea" id="crp-cm-guide" placeholder="Add persistent design, lighting, outfit, framing, or visual style rules for this extension (face & glasses stay locked automatically)..." style="font-size:11px;min-height:64px;margin-top:6px;">${escHtml(settings.customPromptGuide || '')}</textarea>
                 </details>
-                <button type="button" class="crp-btn crp-btn-primary" id="crp-cm-gen" style="width:100%; min-height:42px; font-size:14px;">
-                    Generate (${initSteps} steps)
+                <button type="button" class="crp-btn crp-btn-freeze ${settings.strictFaceFreeze !== false ? 'active' : ''}" id="crp-cm-face-freeze" title="Locks both prompt instructions and ComfyUI model flow so her face and expression NEVER change">
+                    <span>🔒 Double-Down Face Lock (No Expression Change)</span>
+                    <span id="crp-cm-face-freeze-badge">${settings.strictFaceFreeze !== false ? 'PERMANENT ON' : 'OFF'}</span>
                 </button>
+                <div class="crp-row">
+                    <button type="button" class="crp-btn crp-btn-primary" id="crp-cm-gen" style="flex:1; min-height:42px; font-size:14px;">
+                        Generate (${initSteps} steps)
+                    </button>
+                    <button type="button" class="crp-btn crp-btn-danger" id="crp-cm-cancel" style="display:none; min-height:42px;">Cancel</button>
+                </div>
                 <div class="crp-status" id="crp-cm-status" style="display:none;"></div>
                 <details id="crp-cm-prompt-wrap" ${state.chatLastPrompt ? 'open' : ''}>
                     <summary style="cursor:pointer;font-size:12px;color:#b8b8b8;">Chat Prompt Editor (draft or edit before generating)</summary>
@@ -2795,6 +3003,9 @@ async function openChatImageModal() {
 
     const gal = bd.querySelector('#crp-cm-gallery');
     const genBtn = bd.querySelector('#crp-cm-gen');
+    const cancelBtn = bd.querySelector('#crp-cm-cancel');
+    const freezeBtn = bd.querySelector('#crp-cm-face-freeze');
+    const freezeBadge = bd.querySelector('#crp-cm-face-freeze-badge');
     const useEditedBtn = bd.querySelector('#crp-cm-use-edited');
     const statusEl = bd.querySelector('#crp-cm-status');
     const promptWrap = bd.querySelector('#crp-cm-prompt-wrap');
@@ -2836,6 +3047,20 @@ async function openChatImageModal() {
     bd.querySelector('#crp-cm-mode-scene').addEventListener('click', () => syncModalGenModeUi('new_scene'));
     bd.querySelector('#crp-cm-q-turbo').addEventListener('click', () => syncModalQualityUi('turbo'));
     bd.querySelector('#crp-cm-q-detail').addEventListener('click', () => syncModalQualityUi('detail'));
+    freezeBtn?.addEventListener('click', () => {
+        settings.strictFaceFreeze = settings.strictFaceFreeze === false;
+        saveSettings();
+        const isOn = settings.strictFaceFreeze !== false;
+        freezeBtn.classList.toggle('active', isOn);
+        if (freezeBadge) freezeBadge.textContent = isOn ? 'PERMANENT ON' : 'OFF';
+        setStatus(isOn
+            ? '🔒 Double-Down Face Lock ON: prompts and ComfyUI flow will freeze her exact face & expression.'
+            : 'Expression Lock paused — face/glasses stay locked, but expression changes are allowed.', isOn ? 'ok' : '');
+    });
+    cancelBtn?.addEventListener('click', () => {
+        state.activePollAbort = true;
+        setStatus('Cancelling ComfyUI generation...', '');
+    });
     bd.querySelectorAll('#crp-cm-step-chips [data-step]').forEach((b) => {
         b.addEventListener('click', () => syncModalStepsUi(b.dataset.step));
     });
@@ -2914,6 +3139,7 @@ async function openChatImageModal() {
         state.isGenerating = true;
         genBtn.disabled = true;
         useEditedBtn.disabled = true;
+        if (cancelBtn) cancelBtn.style.display = '';
         genBtn.textContent = `Generating (${chosenSteps} steps)...`;
         try {
             let prompt = String(customPromptText || '').trim();
@@ -2929,7 +3155,7 @@ async function openChatImageModal() {
                     sourceMode: 'chat',
                 });
             } else {
-                setStatus(`Running ComfyUI (${chosenSteps} steps) with your edited prompt (Face+Glasses Lock active)...`);
+                setStatus(`Running ComfyUI (${chosenSteps} steps) with your edited prompt (${settings.strictFaceFreeze !== false ? 'Double-Down Face Freeze' : 'Face+Glasses Lock'} active)...`);
                 window.toastr?.info?.('Generating image in the background — keep chatting!', 'CharGram');
             }
             const { outDataUrl, promptText: usedPrompt } = await executeComfyGeneration({
@@ -2939,6 +3165,7 @@ async function openChatImageModal() {
                 genMode: activeGenMode,
                 qualityMode: settings.qualityMode,
                 steps: chosenSteps,
+                strictFaceFreeze: settings.strictFaceFreeze !== false,
                 onStatus: (s) => { if (document.body.contains(statusEl)) setStatus(s); },
             });
             state.chatLastPrompt = usedPrompt;
@@ -2965,6 +3192,7 @@ async function openChatImageModal() {
                 const curSteps = clampSteps(stepsInput.value, resolveGenerationSteps(settings));
                 genBtn.disabled = false;
                 useEditedBtn.disabled = false;
+                if (cancelBtn) cancelBtn.style.display = 'none';
                 genBtn.textContent = `Generate (${curSteps} steps)`;
             }
         }
@@ -3399,6 +3627,7 @@ function openUserPostModal(ig, defaultFormat = 'post') {
     const userInfo = getUserInfo();
     let chosenFormat = defaultFormat === 'story' ? 'story' : 'post';
     let uploadedDataUrl = '';
+    let uploadedVisionDesc = '';
     let themeIdx = 0;
 
     const backdrop = document.createElement('div');
@@ -3419,6 +3648,7 @@ function openUserPostModal(ig, defaultFormat = 'post') {
                     <div class="crp-row">
                         <input type="file" id="crp-up-file" accept="image/*" style="display:none;" />
                         <button type="button" class="crp-btn crp-btn-sm" id="crp-up-pick">Upload Photo</button>
+                        <button type="button" class="crp-btn crp-btn-sm" id="crp-up-vision-cap" style="display:none;" title="Use Gemma 4 Vision to inspect your photo and suggest a caption">👁️ Vision Caption</button>
                         <button type="button" class="crp-btn crp-btn-sm" id="crp-up-clear" style="display:none;">Clear</button>
                     </div>
                 </div>
@@ -3457,6 +3687,7 @@ function openUserPostModal(ig, defaultFormat = 'post') {
     const pubBtn = backdrop.querySelector('#crp-up-pub');
     const fileInp = backdrop.querySelector('#crp-up-file');
     const previewEl = backdrop.querySelector('#crp-up-preview');
+    const visionCapBtn = backdrop.querySelector('#crp-up-vision-cap');
     const clearBtn = backdrop.querySelector('#crp-up-clear');
     const themesWrap = backdrop.querySelector('#crp-up-themes-wrap');
     const statusEl = backdrop.querySelector('#crp-up-status');
@@ -3475,9 +3706,11 @@ function openUserPostModal(ig, defaultFormat = 'post') {
     backdrop.querySelector('#crp-up-pick').addEventListener('click', () => fileInp.click());
     clearBtn.addEventListener('click', () => {
         uploadedDataUrl = '';
+        uploadedVisionDesc = '';
         fileInp.value = '';
         previewEl.style.display = 'none';
         previewEl.innerHTML = '';
+        visionCapBtn.style.display = 'none';
         clearBtn.style.display = 'none';
         themesWrap.style.display = '';
     });
@@ -3485,10 +3718,40 @@ function openUserPostModal(ig, defaultFormat = 'post') {
         const f = fileInp.files?.[0];
         if (!f) return;
         uploadedDataUrl = await fileToDataUrl(f);
+        uploadedVisionDesc = '';
         previewEl.innerHTML = `<img src="${uploadedDataUrl}" alt="preview" />`;
         previewEl.style.display = '';
+        visionCapBtn.style.display = '';
         clearBtn.style.display = '';
         themesWrap.style.display = 'none';
+    });
+    visionCapBtn.addEventListener('click', async () => {
+        if (!uploadedDataUrl) return;
+        visionCapBtn.disabled = true;
+        visionCapBtn.textContent = '👁️ Seeing...';
+        statusEl.textContent = 'Gemma 4 Vision is inspecting your photo...';
+        statusEl.className = 'crp-status';
+        try {
+            const tempItem = { dataUrl: uploadedDataUrl, visionDesc: '' };
+            const desc = await inspectImageWithVision(tempItem, backdrop.querySelector('#crp-up-caption').value.trim());
+            uploadedVisionDesc = tempItem.visionDesc || desc || '';
+            const cap = await callLLM(
+                `Write ONE casual, realistic Instagram ${chosenFormat === 'story' ? 'story' : 'post'} caption (1-2 short natural sentences) from ${userInfo.name}'s POV reacting to the attached photo. Output ONLY the caption text.`,
+                uploadedVisionDesc ? `What is in the photo:\n${uploadedVisionDesc}\n\nWrite ${userInfo.name}'s casual IG caption.` : `Inspect the photo and write ${userInfo.name}'s casual IG caption.`,
+                140,
+                { preferPresetSandwich: true, strictJson: false, includeRecentChat: false, imageDataUrl: uploadedDataUrl },
+            );
+            const cleanCap = stripReasoningBlocks(cap).replace(/^["'`]+|["'`]+$/g, '').trim();
+            if (cleanCap) backdrop.querySelector('#crp-up-caption').value = cleanCap;
+            statusEl.textContent = uploadedVisionDesc ? `👁️ Vision saw: ${uploadedVisionDesc.slice(0, 120)}` : 'Caption generated from your photo!';
+            statusEl.className = 'crp-status ok';
+        } catch (err) {
+            statusEl.textContent = `Vision caption failed: ${err?.message || err}`;
+            statusEl.className = 'crp-status err';
+        } finally {
+            visionCapBtn.disabled = false;
+            visionCapBtn.textContent = '👁️ Vision Caption';
+        }
     });
     backdrop.querySelectorAll('#crp-up-themes .crp-swatch').forEach((s) => {
         s.addEventListener('click', () => {
@@ -3519,6 +3782,7 @@ function openUserPostModal(ig, defaultFormat = 'post') {
                     caption,
                     location,
                     prompt: '',
+                    visionDesc: uploadedVisionDesc || '',
                     replies: [],
                     createdAt: Date.now(),
                 };
@@ -3551,6 +3815,7 @@ function openUserPostModal(ig, defaultFormat = 'post') {
                     caption,
                     location,
                     prompt: '',
+                    visionDesc: uploadedVisionDesc || '',
                     likes: Math.floor(8 + Math.random() * 45),
                     liked: false,
                     createdAt: Date.now(),
@@ -3756,10 +4021,11 @@ function buildPostCardElement(ig, post, onUpdate) {
                 }).join('')}
             </div>
             <div class="crp-ig-time">${timeAgo(post.createdAt)}</div>
+            ${post.visionDesc ? `<details style="margin-top:4px;"><summary style="font-size:10px;color:#7ee2a8;cursor:pointer;">👁️ Gemma 4 Vision sees...</summary><div style="font-size:11px;color:#cfcfcf;background:#0d1410;padding:6px 8px;border-radius:6px;margin-top:3px;white-space:pre-wrap;word-break:break-word;">${escHtml(post.visionDesc)}</div></details>` : ''}
             ${post.prompt ? `<details style="margin-top:4px;"><summary style="font-size:10px;color:#777;cursor:pointer;">Show prompt used</summary><div style="font-size:11px;color:#cfcfcf;background:#0d0d0d;padding:6px 8px;border-radius:6px;margin-top:3px;white-space:pre-wrap;word-break:break-word;">${escHtml(post.prompt)}</div></details>` : ''}
             <div class="crp-ig-comment-form" style="margin-top:6px;">
-                <input type="text" data-act="ai-comment-dir" placeholder="Comment vibe (optional, e.g. teasing / hype / work banter)..." style="font-size:11px; color:#bdbdbd;" />
-                <button type="button" class="crp-btn crp-btn-sm" data-act="ai-comments-gen" title="Generate follower comments matching your direction">✨ Comments</button>
+                <input type="text" data-act="ai-comment-dir" placeholder="Direct comment prompt (followed bluntly, e.g. teasing / jealous / hype / bold)..." style="font-size:11px; color:#bdbdbd;" />
+                <button type="button" class="crp-btn crp-btn-sm" data-act="ai-comments-gen" title="Generate follower comments bluntly following your comment prompt">✨ Comments</button>
                 <button type="button" class="crp-btn crp-btn-sm" data-act="ai-char-reply" title="Make ${escHtml(info.name)} reply to unanswered random & user comments">💬 ${escHtml(info.name)} Reply</button>
             </div>
             <div class="crp-ig-comment-form">
@@ -3788,6 +4054,7 @@ function buildPostCardElement(ig, post, onUpdate) {
             caption: post.caption,
             location: post.location || '',
             prompt: post.prompt,
+            visionDesc: post.visionDesc || '',
             replies: [],
             createdAt: Date.now(),
         });
@@ -3825,7 +4092,7 @@ function buildPostCardElement(ig, post, onUpdate) {
             // Automatically let the character reply to 1-2 of those random follower comments too!
             if (getSettings().autoReplyComments && added.some((c) => !c.isChar)) {
                 try {
-                    const batchReplies = await generateCharRepliesBatch(post, ig.profile, 2);
+                    const batchReplies = await generateCharRepliesBatch(post, ig.profile, 2, dir);
                     if (batchReplies.length) {
                         for (const r of batchReplies) {
                             post.comments.push({
@@ -3845,7 +4112,9 @@ function buildPostCardElement(ig, post, onUpdate) {
                         await saveIgData(ig);
                         onUpdate?.();
                     }
-                } catch (_) {}
+                } catch (replyErr) {
+                    window.toastr?.warning?.(`Auto-reply skipped: ${replyErr?.message || replyErr}`, 'CharGram');
+                }
             }
         } catch (err) {
             window.toastr?.error?.(err.message, 'CharGram');
@@ -3857,7 +4126,9 @@ function buildPostCardElement(ig, post, onUpdate) {
     const runCharBatchReply = async (btn) => {
         if (btn) { btn.disabled = true; btn.textContent = '...'; }
         try {
-            const replies = await generateCharRepliesBatch(post, ig.profile, 2);
+            const dirInp = el.querySelector('[data-act="ai-comment-dir"]');
+            const dir = dirInp ? dirInp.value.trim() : '';
+            const replies = await generateCharRepliesBatch(post, ig.profile, 2, dir);
             if (!replies.length) {
                 window.toastr?.info?.(`All comments already have replies from ${info.name}.`, 'CharGram');
                 return;
@@ -3961,7 +4232,9 @@ function buildPostCardElement(ig, post, onUpdate) {
                     await saveIgData(ig);
                     onUpdate?.();
                 }
-            } catch (_) {}
+            } catch (replyErr) {
+                window.toastr?.warning?.(`Auto-reply failed: ${replyErr?.message || replyErr}`, 'CharGram');
+            }
         }
     };
     el.querySelector('[data-act="comment-send"]')?.addEventListener('click', sendComment);
@@ -4233,9 +4506,13 @@ function renderStudioTab(main, ig, settings) {
                 <button type="button" class="crp-btn crp-btn-sm" id="crp-st-ai-idea">✨ AI Idea & Caption</button>
             </div>
             <textarea class="crp-textarea" id="crp-st-idea" placeholder="Describe the action, outfit, place, mood (leave blank to use the latest chat scene)...">${escHtml(state.studioIdea)}</textarea>
+            <button type="button" class="crp-btn crp-btn-freeze ${settings.strictFaceFreeze !== false ? 'active' : ''}" id="crp-st-face-freeze" title="Locks both prompt instructions and ComfyUI model flow so her face and expression NEVER change">
+                <span>🔒 Double-Down Face Lock (No Expression Change)</span>
+                <span id="crp-st-face-freeze-badge">${settings.strictFaceFreeze !== false ? 'PERMANENT ON' : 'OFF'}</span>
+            </button>
             <div>
-                <span class="crp-label">Facial Expression (accurate expression lock)</span>
-                <div class="crp-chips" id="crp-st-expr-chips"></div>
+                <span class="crp-label" id="crp-st-expr-label">${settings.strictFaceFreeze !== false ? 'Facial Expression 🔒 Frozen to Reference (Expression changes blocked for max face accuracy)' : 'Facial Expression (accurate expression lock)'}</span>
+                <div class="crp-chips ${settings.strictFaceFreeze !== false ? 'frozen' : ''}" id="crp-st-expr-chips"></div>
             </div>
             <div>
                 <span class="crp-label">Format</span>
@@ -4371,19 +4648,31 @@ function renderStudioTab(main, ig, settings) {
         setStatus(`Added ${files.length} photo(s) to your permanent library.`, 'ok');
     });
 
-    // Expression chips
+    // Expression chips & Double-Down Face Freeze Toggle
     const chipsBox = wrap.querySelector('#crp-st-expr-chips');
+    const isFaceFrozen = settings.strictFaceFreeze !== false;
     EXPRESSION_CHIPS.forEach((chip) => {
         const b = document.createElement('button');
         b.type = 'button';
         b.className = `crp-chip ${state.studioExpression === chip.id ? 'active' : ''}`;
         b.textContent = chip.label;
+        b.disabled = isFaceFrozen;
         b.addEventListener('click', () => {
+            if (settings.strictFaceFreeze !== false) return;
             state.studioExpression = chip.id;
             chipsBox.querySelectorAll('.crp-chip').forEach((x) => x.classList.remove('active'));
             b.classList.add('active');
         });
         chipsBox.appendChild(b);
+    });
+    wrap.querySelector('#crp-st-face-freeze')?.addEventListener('click', () => {
+        settings.strictFaceFreeze = settings.strictFaceFreeze === false;
+        if (settings.strictFaceFreeze) state.studioExpression = '';
+        saveSettings();
+        setStatus(settings.strictFaceFreeze
+            ? '🔒 Double-Down Face Lock ON: prompts and ComfyUI flow will freeze her exact face & expression.'
+            : 'Expression Lock paused — expression chips unlocked (face & glasses still locked).', settings.strictFaceFreeze ? 'ok' : '');
+        renderIgApp();
     });
 
     // Persist inputs & Steps controls
@@ -4447,7 +4736,7 @@ function renderStudioTab(main, ig, settings) {
             state.studioLocation = bundle.location;
             state.studioLastPrompt = ''; // Clear stale IG prompt so the new idea generates fresh
             if (bundle.format) settings.formatPreset = bundle.format;
-            if (bundle.expression) state.studioExpression = bundle.expression;
+            if (bundle.expression && settings.strictFaceFreeze === false) state.studioExpression = bundle.expression;
             saveSettings();
             setStatus(`Idea ready (${bundle.format.toUpperCase()})! Tap Draft Prompt to edit or Generate Picture.`, 'ok');
             renderIgApp();
@@ -4458,18 +4747,21 @@ function renderStudioTab(main, ig, settings) {
         }
     });
 
-    // AI Caption Only (reflects her job & persona for the current scene idea)
+    // AI Caption Only (uses Gemma 4 Vision on generated preview if available, plus job & persona)
     wrap.querySelector('#crp-st-ai-cap').addEventListener('click', async (e) => {
         const b = e.currentTarget;
         b.disabled = true;
         b.textContent = '...';
-        setStatus('Writing caption reflecting her job, persona, and active preset...');
+        const previewImg = state.studioPreview?.dataUrl || '';
+        setStatus(previewImg && settings.useVisionCaptioning !== false
+            ? 'Gemma 4 Vision is inspecting your generated photo to write a realistic caption...'
+            : 'Writing caption reflecting her job, persona, and active preset...');
         try {
-            const cap = await generateCaptionForScene(state.studioIdea, settings.formatPreset);
+            const cap = await generateCaptionForScene(state.studioIdea, settings.formatPreset, previewImg);
             if (cap) {
                 state.studioCaption = cap;
                 wrap.querySelector('#crp-st-caption').value = cap;
-                setStatus('Caption updated to match her job & persona!', 'ok');
+                setStatus('Caption updated to match the photo, her job & persona!', 'ok');
             }
         } catch (err) {
             setStatus(String(err?.message || err), 'err');
@@ -4606,8 +4898,12 @@ function buildDraftCardElement(ig, draft, isLatest) {
             <span style="font-size:11px;color:#8e8e8e;">${timeAgo(draft.createdAt)}</span>
         </div>
         <img src="${draft.dataUrl}" alt="draft" />
-        <input class="crp-input" data-act="cap" placeholder="Caption..." value="${escHtml(draft.caption || '')}" />
+        <div class="crp-row">
+            <input class="crp-input" data-act="cap" placeholder="Caption..." value="${escHtml(draft.caption || '')}" style="flex:1;" />
+            <button type="button" class="crp-btn crp-btn-sm" data-act="vision-cap" title="Let Gemma 4 Vision inspect this rendered photo and write a realistic caption">👁️ Vision Caption</button>
+        </div>
         <input class="crp-input" data-act="loc" placeholder="Location..." value="${escHtml(draft.location || '')}" />
+        ${draft.visionDesc ? `<details><summary style="font-size:11px;color:#7ee2a8;cursor:pointer;">👁️ Gemma 4 Vision sees...</summary><div style="font-size:11px;color:#cfcfcf;background:#0d1410;padding:8px;border-radius:6px;margin-top:4px;white-space:pre-wrap;">${escHtml(draft.visionDesc)}</div></details>` : ''}
         <details>
             <summary style="font-size:11px;color:#8e8e8e;cursor:pointer;">View exact ComfyUI prompt used</summary>
             <div style="font-size:11px;color:#ccc;background:#0d0d0d;padding:8px;border-radius:6px;margin-top:4px;white-space:pre-wrap;">${escHtml(draft.prompt || '')}</div>
@@ -4625,6 +4921,27 @@ function buildDraftCardElement(ig, draft, isLatest) {
         draft.caption = card.querySelector('[data-act="cap"]').value.trim();
         draft.location = card.querySelector('[data-act="loc"]').value.trim();
     };
+    card.querySelector('[data-act="vision-cap"]')?.addEventListener('click', async (e) => {
+        const b = e.currentTarget;
+        b.disabled = true;
+        b.textContent = '👁️ Seeing...';
+        try {
+            await inspectImageWithVision(draft, draft.caption || '');
+            const cap = await generateCaptionForScene(draft.visionDesc || draft.prompt || '', draft.format || 'post', draft.dataUrl);
+            if (cap) {
+                draft.caption = cap;
+                card.querySelector('[data-act="cap"]').value = cap;
+                await saveIgData(ig);
+                window.toastr?.success?.('Gemma 4 Vision captioned your photo!', 'CharGram');
+                renderIgApp();
+            }
+        } catch (err) {
+            window.toastr?.error?.(`Vision caption failed: ${err?.message || err}`, 'CharGram');
+        } finally {
+            b.disabled = false;
+            b.textContent = '👁️ Vision Caption';
+        }
+    });
     card.querySelector('[data-act="pub-post"]').addEventListener('click', async () => {
         syncMeta();
         ig.posts.unshift({
@@ -4633,6 +4950,7 @@ function buildDraftCardElement(ig, draft, isLatest) {
             caption: draft.caption,
             location: draft.location,
             prompt: draft.prompt,
+            visionDesc: draft.visionDesc || '',
             likes: Math.floor(15 + Math.random() * 80),
             liked: false,
             createdAt: Date.now(),
@@ -4647,7 +4965,7 @@ function buildDraftCardElement(ig, draft, isLatest) {
     });
     card.querySelector('[data-act="pub-story"]').addEventListener('click', async () => {
         syncMeta();
-        ig.stories.unshift({ id: uid('story'), dataUrl: draft.dataUrl, caption: draft.caption, prompt: draft.prompt, createdAt: Date.now() });
+        ig.stories.unshift({ id: uid('story'), dataUrl: draft.dataUrl, caption: draft.caption, location: draft.location || '', prompt: draft.prompt, visionDesc: draft.visionDesc || '', replies: [], createdAt: Date.now() });
         ig.drafts = ig.drafts.filter((d) => d.id !== draft.id);
         if (state.studioPreview?.id === draft.id) state.studioPreview = null;
         await saveIgData(ig);
@@ -4737,6 +5055,14 @@ function renderSettingsTab(main, ig, settings) {
                 <input type="checkbox" id="crp-ig-s-uncensored" ${settings.uncensoredMode !== false ? 'checked' : ''} />
                 Enforce full active preset post-history &amp; prefill
             </label>
+            <label class="crp-row" style="font-size:13px;cursor:pointer;">
+                <input type="checkbox" id="crp-ig-s-face-freeze" ${settings.strictFaceFreeze !== false ? 'checked' : ''} />
+                🔒 Permanent Double-Down Face Lock (never change face or facial expression in prompts or ComfyUI flow)
+            </label>
+            <label class="crp-row" style="font-size:13px;cursor:pointer;">
+                <input type="checkbox" id="crp-ig-s-vision" ${settings.useVisionCaptioning !== false ? 'checked' : ''} />
+                👁️ Gemma 4 Vision Image Captioning (inspect photos directly for realistic captions, comments &amp; replies)
+            </label>
             <div class="crp-preset-box" id="crp-ig-preset-diag"></div>
         </div>
 
@@ -4745,7 +5071,7 @@ function renderSettingsTab(main, ig, settings) {
             <label class="crp-label">Custom Prompt Guide (applies to Chat Images, IG Studio, Captions, Bios &amp; Comments)
                 <textarea class="crp-textarea" id="crp-ig-s-guide" placeholder="e.g. Candid natural iPhone photography, warm golden lighting, cozy Kuala Lumpur streetwear aesthetic, witty Manglish banter..." style="min-height:80px;margin-top:4px;">${escHtml(settings.customPromptGuide || '')}</textarea>
             </label>
-            <div style="font-size:11px;color:#8e8e8e;">Guides visual design, lighting, framing, outfits, and comment/caption tone across the extension. Face, glasses, hair, and reference identity remain permanently locked.</div>
+            <div style="font-size:11px;color:#8e8e8e;">Guides visual design, lighting, framing, outfits, and comment/caption tone across the extension. Face, expression, glasses, hair, and reference identity remain permanently locked.</div>
         </div>
 
         <div class="crp-ig-card">
@@ -4807,6 +5133,8 @@ function renderSettingsTab(main, ig, settings) {
                 <span>Prefill: ${effectivePrefill ? `Active (${effectivePrefill.length}c)` : 'None in preset'}</span>
                 <span>Full Size: ${p.totalChars.toLocaleString()} chars</span>
                 <span>Reasoning: ${p.hasReasoningEnabled ? 'Detected (token cap lifted)' : 'Standard'}</span>
+                <span>Vision: ${settings.useVisionCaptioning !== false ? (run?.usedVision ? 'Active (Image Seen)' : 'Enabled') : 'Off'}</span>
+                <span>Face Lock: ${settings.strictFaceFreeze !== false ? '🔒 Frozen' : 'Standard'}</span>
                 <span>Last Run: ${escHtml(pathLabel)}</span>
             </div>
             <div id="crp-ig-preset-test-out" style="font-size:11px;color:#8e8e8e;"></div>
@@ -4855,6 +5183,8 @@ function renderSettingsTab(main, ig, settings) {
     wrap.querySelector('#crp-ig-s-usepreset').addEventListener('change', (e) => { settings.useActivePreset = e.target.checked; saveSettings(); renderPresetDiag(); });
     wrap.querySelector('#crp-ig-s-routing').addEventListener('change', (e) => { settings.presetRoutingMode = e.target.value === 'raw_first' ? 'raw_first' : 'native_first'; saveSettings(); renderPresetDiag(); });
     wrap.querySelector('#crp-ig-s-uncensored').addEventListener('change', (e) => { settings.uncensoredMode = e.target.checked; saveSettings(); renderPresetDiag(); });
+    wrap.querySelector('#crp-ig-s-face-freeze').addEventListener('change', (e) => { settings.strictFaceFreeze = e.target.checked; saveSettings(); renderPresetDiag(); });
+    wrap.querySelector('#crp-ig-s-vision').addEventListener('change', (e) => { settings.useVisionCaptioning = e.target.checked; saveSettings(); renderPresetDiag(); });
     wrap.querySelector('#crp-ig-s-guide').addEventListener('input', (e) => { settings.customPromptGuide = e.target.value; saveSettings(); });
 
     wrap.querySelector('#crp-ig-s-test').addEventListener('click', async () => {
@@ -4992,7 +5322,7 @@ function init() {
         registerChatHook();
     });
     obs.observe(document.body, { childList: true, subtree: true });
-    console.log('[CharGram / ComfyUI Ref Picker] Loaded v3.12.0.');
+    console.log('[CharGram / ComfyUI Ref Picker] Loaded v3.13.0.');
 }
 
 if (document.readyState === 'loading') {

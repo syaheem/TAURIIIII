@@ -89,8 +89,14 @@ function loadPatchedExtensionFns(mockCtx: Record<string, unknown>, mockSettings:
     generateReactionsToUserPost,
     generateStoryReplies,
     sanitizeStrangerKinship,
+    stripExpressionMutations,
+    inspectImageWithVision,
+    attachImageToMessages,
+    prepareVisionImageDataUrl,
+    DEFAULT_SETTINGS,
     NEGATIVE_TURBO_PROMPT,
     NEGATIVE_DETAIL_PROMPT,
+    STRICT_FACE_FREEZE_NEGATIVE_BOOST,
     clampSteps,
     resolveGenerationSteps,
     buildWorkflow,
@@ -1380,6 +1386,222 @@ test('ACTUAL extension/index.js v3.12.0 routes ALL calls through TauriTavern nat
   assert.ok(src.includes('id="crp-ig-s-routing"'), 'Settings must expose Preset Routing Mode selector');
   assert.ok(src.includes('id="crp-ig-preset-test"'), 'Settings Active Preset Inspector must expose Test Preset button');
 });
+
+test('ACTUAL extension/index.js v3.13.0 wires Gemma 4 31B native Vision image captioning with caching and automatic text-only fallback', async () => {
+  const quietCalls: any[] = [];
+  const sampleImg = 'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO7+8X0AAAAASUVORK5CYII=';
+
+  const mockCtx = {
+    mainApi: 'openai',
+    name1: 'Syaheem',
+    name2: 'Alin',
+    characterId: 0,
+    characters: [{
+      name: 'Alin',
+      data: {
+        description: 'Alin is a clinical pharmacist in Kuala Lumpur.',
+        personality: 'Warm, observant, witty.',
+      },
+    }],
+    chat: [],
+    extensionSettings: {},
+    chatCompletionSettings: {
+      prompt_order: [{ character_id: 100001, order: [{ identifier: 'main', enabled: true }] }],
+      prompts: [{ identifier: 'main', name: 'Main', role: 'system', content: 'Natural Malaysian voice.' }],
+    },
+    generateQuietPrompt: async (opts: any) => {
+      quietCalls.push(opts);
+      if (opts.quietImage && opts.quietPrompt.includes('Describe the exact concrete visual details')) {
+        return 'A steaming plate of nasi lemak with crispy anchovies, fried egg, and teh tarik on a wooden mamak table at night.';
+      }
+      if (opts.quietImage && opts.quietPrompt.includes('public Instagram caption')) {
+        return 'Lepas shift panjang kat farmasi, terus singgah mamak pekena nasi lemak dengan teh tarik panas.';
+      }
+      if (opts.quietPrompt.includes('just posted on Instagram')) {
+        return '{"comments":[{"author":"alin","text":"Wah nasi lemak malam-malam ni Syaheem, tak ajak Maklang sekali ke?","isChar":true},{"author":"amir_kl","text":"Crispy ikan bilis tu yang buat lapar balik ni","isChar":false}]}';
+      }
+      return '{"comments":[{"author":"farah_my","text":"Teh tarik buih tinggi betul!","isChar":false}]}';
+    },
+  };
+
+  const ext = loadPatchedExtensionFns(mockCtx, { useActivePreset: true, useVisionCaptioning: true });
+
+  // 1) User ("Me") uploaded photo with NO prompt gets inspected by Gemma 4 Vision, cached on post.visionDesc, and injected into reactions!
+  const userPhotoPost: any = {
+    id: 'up1',
+    authorType: 'user',
+    authorName: 'Syaheem',
+    authorHandle: 'syaheem',
+    dataUrl: sampleImg,
+    caption: 'Late supper',
+    prompt: '',
+    comments: [],
+  };
+
+  const reactions = await ext.generateReactionsToUserPost(userPhotoPost, { handle: 'alin', displayName: 'Alin' });
+  assert.ok(userPhotoPost.visionDesc.includes('nasi lemak'), 'inspectImageWithVision must cache real Gemma 4 Vision description on post');
+  assert.equal(quietCalls[0].quietImage, sampleImg, 'First Vision call must pass quietImage to generateQuietPrompt');
+  assert.ok(quietCalls[1].quietPrompt.includes('steaming plate of nasi lemak'), 'Reactions prompt must receive cached Gemma 4 Vision description');
+  assert.equal(reactions.length, 2);
+
+  // 2) Second call on same post reuses cached post.visionDesc WITHOUT making a duplicate Vision call
+  const callsBeforeSecond = quietCalls.length;
+  await ext.generateAiCommentsForPost(userPhotoPost, '', '');
+  assert.equal(quietCalls.length, callsBeforeSecond + 1, 'Cached post.visionDesc must avoid redundant Vision calls');
+  assert.ok(quietCalls[quietCalls.length - 1].quietPrompt.includes('steaming plate of nasi lemak'));
+
+  // 3) generateCaptionForScene sends image directly via quietImage when given an imageDataUrl
+  const cap = await ext.generateCaptionForScene('', 'post', sampleImg);
+  assert.ok(cap.includes('nasi lemak'));
+  assert.equal(quietCalls[quietCalls.length - 1].quietImage, sampleImg);
+  assert.equal(ext.state.lastPresetRun.usedVision, true);
+
+  // 4) Automatic text-only fallback when endpoint rejects quietImage / multimodal input
+  const fallbackQuietCalls: any[] = [];
+  const textOnlyCtx = {
+    ...mockCtx,
+    generateQuietPrompt: async (opts: any) => {
+      fallbackQuietCalls.push(opts);
+      if (opts.quietImage) throw new Error('Model does not support image input');
+      return 'Fallback text-only caption works cleanly!';
+    },
+  };
+  const extFallback = loadPatchedExtensionFns(textOnlyCtx, { useActivePreset: true, useVisionCaptioning: true });
+  const fbCap = await extFallback.generateCaptionForScene('Cafe morning', 'post', sampleImg);
+  assert.equal(fbCap, 'Fallback text-only caption works cleanly!');
+  assert.equal(fallbackQuietCalls.length, 2, 'Must try Vision first then auto-retry text-only');
+  assert.equal(Boolean(fallbackQuietCalls[0].quietImage), true);
+  assert.equal(Boolean(fallbackQuietCalls[1].quietImage), false);
+
+  // 5) attachImageToMessages formats OpenAI multimodal content array cleanly
+  const mm = ext.attachImageToMessages([{ role: 'system', content: 'sys' }, { role: 'user', content: 'hello' }], sampleImg);
+  assert.ok(Array.isArray(mm[1].content));
+  assert.equal(mm[1].content[1].type, 'image_url');
+  assert.equal(mm[1].content[1].image_url.url, sampleImg);
+});
+
+test('ACTUAL extension/index.js v3.13.0 enforces Permanent Double-Down Face & Expression Lock in prompts, ComfyUI flow, and UI', async () => {
+  const quietCalls: any[] = [];
+  const mockCtx = {
+    mainApi: 'openai',
+    name1: 'Syaheem',
+    name2: 'Alin',
+    chat: [],
+    extensionSettings: {},
+    chatCompletionSettings: {
+      prompt_order: [{ character_id: 100001, order: [{ identifier: 'main', enabled: true }] }],
+      prompts: [{ identifier: 'main', name: 'Main', role: 'system', content: 'Direct visual prompts.' }],
+    },
+    generateQuietPrompt: async (opts: any) => {
+      quietCalls.push(opts);
+      return 'Change the background, lighting, pose, and outfit completely: place the woman from the reference image sitting at a sunlit cafe table wearing an olive blouse, smiling widely and winking with open mouth. Keep her exact face, glasses, hair, and identity identical to the reference image.';
+    },
+  };
+
+  const ext = loadPatchedExtensionFns(mockCtx, { useActivePreset: true });
+
+  // 1) Permanent defaults ON
+  assert.equal(ext.DEFAULT_SETTINGS.strictFaceFreeze, true, 'strictFaceFreeze must default to true permanently');
+  assert.equal(ext.DEFAULT_SETTINGS.useVisionCaptioning, true, 'useVisionCaptioning must default to true');
+
+  // 2) stripExpressionMutations strips expression changes without harming scene/outfit/pose
+  const stripped = ext.stripExpressionMutations('Standing by the window in a navy cardigan, smiling widely, winking, open mouth, holding coffee.');
+  assert.ok(!/smiling widely|winking|open mouth/i.test(stripped), 'Must strip expression-mutating phrases');
+  assert.ok(stripped.includes('navy cardigan') && stripped.includes('holding coffee'), 'Must preserve outfit, pose, and props');
+
+  // 3) generateImagePrompt ignores expression chip when strictFaceFreeze is active AND strips expression words from output
+  const prompt = await ext.generateImagePrompt({
+    ideaText: 'Sitting at a sunlit cafe table in an olive blouse',
+    expression: 'wide joyful open-mouth laugh with eyes happily squinted',
+    sourceMode: 'ig',
+    refCount: 1,
+  });
+  assert.ok(quietCalls[0].quietPrompt.includes('PERMANENT FROZEN FACE & EXPRESSION RULE'), 'System/user prompt must instruct never changing facial expression');
+  assert.ok(!quietCalls[0].quietPrompt.includes('wide joyful open-mouth laugh'), 'Expression chip must be blocked when strictFaceFreeze is ON');
+  assert.ok(!/smiling widely|winking|open mouth/i.test(prompt), 'Final prompt must strip expression changes');
+  assert.ok(/Keep her exact face, glasses, hair, and identity identical to the reference image\./i.test(prompt));
+  assert.ok(/Keep her exact original facial expression, eyes, mouth, and head features 100% unchanged/i.test(prompt));
+
+  // 4) enforceFacialLockOnPrompt strips expression edits on manual user prompts too
+  const lockedManual = ext.enforceFacialLockOnPrompt('Wearing a red dress on a balcony, laughing and pouting at camera.', 1, true);
+  assert.ok(!/laughing|pouting/i.test(lockedManual));
+  assert.ok(/do NOT alter her expression, smile, or mouth/i.test(lockedManual));
+
+  // 5) ComfyUI buildWorkflow doubles down on face/expression freeze via VAE ref_latents + negative boost + tighter Flux shift
+  const baseSettings = { ...ext.DEFAULT_SETTINGS, resolution: 1024, qualityMode: 'turbo', steps: 8 };
+  const wfFrozen = ext.buildWorkflow(['ref1.png'], lockedManual, baseSettings, { width: 896, height: 1120 }, { strictFaceFreeze: true });
+  assert.deepEqual(Array.from(wfFrozen['5'].inputs.vae), ['4', 0], 'VAE must remain wired to Node 5 for reference_latents');
+  assert.ok(wfFrozen['5'].inputs.negative_prompt.includes('changed facial expression'));
+  assert.ok(wfFrozen['5'].inputs.negative_prompt.includes(ext.STRICT_FACE_FREEZE_NEGATIVE_BOOST));
+  assert.equal(wfFrozen['13'].inputs.max_shift, 0.65, 'ModelSamplingFlux max_shift must tighten under strictFaceFreeze');
+  assert.equal(wfFrozen['13'].inputs.base_shift, 0.45, 'ModelSamplingFlux base_shift must tighten under strictFaceFreeze');
+
+  const wfStandard = ext.buildWorkflow(['ref1.png'], lockedManual, baseSettings, { width: 896, height: 1120 }, { strictFaceFreeze: false });
+  assert.ok(wfStandard['5'].inputs.negative_prompt.includes('changed facial expression'), 'Base negative prompt permanently guards against expression drift');
+  assert.ok(!wfStandard['5'].inputs.negative_prompt.includes(ext.STRICT_FACE_FREEZE_NEGATIVE_BOOST));
+  assert.equal(wfStandard['13'].inputs.max_shift, 0.6935483870967742);
+  assert.equal(wfStandard['13'].inputs.base_shift, 0.5);
+
+  // 6) Verify all v3.13.0 UI controls & reliability guards exist in index.js
+  const src = fs.readFileSync(path.resolve(process.cwd(), 'index.js'), 'utf8');
+  assert.ok(src.includes('id="crp-st-face-freeze"'), 'IG Studio must include Double-Down Face Lock button');
+  assert.ok(src.includes('id="crp-cm-face-freeze"'), 'Chat Image Modal must include Double-Down Face Lock button');
+  assert.ok(src.includes('id="crp-cm-cancel"'), 'Chat Image Modal must include live Cancel button');
+  assert.ok(src.includes('id="crp-ig-s-face-freeze"'), 'Settings must include Permanent Double-Down Face Lock toggle');
+  assert.ok(src.includes('id="crp-ig-s-vision"'), 'Settings must include Gemma 4 Vision Captioning toggle');
+  assert.ok(src.includes('id="crp-up-vision-cap"'), 'My Post/Story modal must include Vision Caption button');
+  assert.ok(src.includes('data-act="vision-cap"'), 'Studio Draft card must include Vision Caption button');
+  assert.ok(src.includes('MAX_POLL_MS = 600000'), 'queueAndWait must include 10-minute timeout guard');
+});
+
+test('ACTUAL extension/index.js v3.13.0 obeys user comment direction bluntly without diluting it with unrelated archetypes', async () => {
+  const quietCalls: any[] = [];
+  const mockCtx = {
+    mainApi: 'openai',
+    name1: 'Syaheem',
+    name2: 'Alin',
+    characterId: 0,
+    characters: [{ name: 'Alin', data: { description: 'Alin is a clinical pharmacist.', personality: 'Playful and confident.' } }],
+    chat: [],
+    extensionSettings: {},
+    chatCompletionSettings: {
+      prompt_order: [{ character_id: 100001, order: [{ identifier: 'main', enabled: true }] }],
+      prompts: [{ identifier: 'main', name: 'Main', role: 'system', content: 'Unfiltered character voice.' }],
+    },
+    generateQuietPrompt: async (opts: any) => {
+      quietCalls.push(opts);
+      if (opts.quietPrompt.includes('"replies"')) {
+        return '{"replies":[{"to":"danial_kl","text":"@danial_kl berani betul cakap depan-depan macam tu haha"}]}';
+      }
+      return '{"comments":[{"author":"danial_kl","text":"Serius lah Kaklin, makin lawa lepas kerja ni"},{"author":"hana_my","text":"Terus terang je lah memang semua orang pandang ni"}]}';
+    },
+  };
+
+  const ext = loadPatchedExtensionFns(mockCtx, { useActivePreset: true });
+  const customDir = 'Everyone is brutally honest and boldly flirting about her fitted kebaya';
+  const post = {
+    id: 'p_dir',
+    caption: 'Done for the evening',
+    prompt: 'Wearing a fitted emerald kebaya in warm evening hallway light.',
+    comments: [],
+  };
+
+  const comments = await ext.generateAiCommentsForPost(post, '', customDir);
+  assert.equal(comments.length, 2);
+  assert.equal(quietCalls.length, 1, 'Must route natively through active preset pipeline');
+  const sent = quietCalls[0].quietPrompt;
+  assert.ok(sent.includes('TOP-PRIORITY USER COMMENT DIRECTION (MANDATORY)'), 'System instructions must elevate user comment prompt to top priority');
+  assert.ok(sent.includes(`MANDATORY USER COMMENT PROMPT`), 'User block must demand blunt adherence to comment direction');
+  assert.ok(sent.includes(customDir));
+  assert.ok(!sent.includes('1 coworker / friend from her real world or workplace referencing her job/routine'), 'Must NOT dilute explicit comment prompt with forced unrelated workplace archetype');
+
+  // Batch replies also receive the thread direction when passed
+  post.comments = comments.map((c: any, idx: number) => ({ id: `c${idx}`, author: c.author, text: c.text, isChar: false }));
+  const replies = await ext.generateCharRepliesBatch(post, { handle: 'alin', displayName: 'Alin' }, 2, customDir);
+  assert.equal(replies.length, 1);
+  assert.ok(quietCalls[1].quietPrompt.includes(customDir), 'generateCharRepliesBatch must receive the thread comment direction');
+});
+
 
 
 

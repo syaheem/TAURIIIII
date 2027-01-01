@@ -2,6 +2,18 @@
 
 Turn your character into a living **Instagram-style feed (`CharGram`)** powered by **Gemma 4** (or any active TauriTavern LLM) + **ComfyUI Qwen-Image-2.1**, with a persistent reference photo library and Lasso/Crop/Resize editor.
 
+## What's New in v3.13.0
+- **Gemma 4 31B Native Vision Image Captioning & Visual Awareness:**
+  - **Real pixel-level image inspection:** Gemma 4 31B is natively multimodal—CharGram now inspects actual generated photos AND your own ("Me") uploaded photos via `quietImage` / multimodal `image_url` (with automatic text-only fallback if you switch to a text-only model), caches `visionDesc` per post/story/draft, and feeds real visual details into captions, follower comments, character replies, user-post reactions, and story replies.
+  - **One-tap `👁️ Vision Caption` buttons:** Caption rendered drafts in **Studio** and your own uploaded photos in **My Post / My Story** directly from what Gemma 4 sees in the picture, with an expandable `👁️ Gemma 4 Vision sees...` preview on posts and drafts and a toggle in **Settings**.
+- **Permanent Double-Down Face & Expression Lock (Prompts + ComfyUI Model Flow):**
+  - **Frozen face & expression by default:** Enabled permanently (`strictFaceFreeze: true`) with prominent **🔒 Double-Down Face Lock (No Expression Change)** buttons in **IG Studio**, **Chat Image Modal**, and **Settings**.
+  - **Prompt layer:** Blocks expression chips, strips expression-altering words (`smiling widely`, `winking`, `pouting`, `open mouth`, etc.) even on manually edited prompts, and instructs changing ONLY background, lighting, body pose, hands, props, and outfit while keeping her original facial expression 100% untouched.
+  - **ComfyUI model flow layer:** Always splices `vae` reference latents on `TextEncodeQwenImage21`, permanently guards against expression drift in both Turbo & High Detail negative prompts + appends `STRICT_FACE_FREEZE_NEGATIVE_BOOST`, and tightens `ModelSamplingFlux` (`max_shift: 0.65`, `base_shift: 0.45`) for maximum identity fidelity.
+- **Blunt User Comment Prompt Priority & Reliability Fixes:**
+  - **Comment direction followed bluntly:** Typing a prompt in a post's comment direction box now elevates it to top-priority across ALL generated comments (without watering it down with unrelated workplace archetypes) and carries the thread vibe into character batch replies.
+  - **Reliability audit fixes:** Added ComfyUI polling transient-network retry (up to 4 retries) + 10-minute timeout guard so generation never locks up, added a live **Cancel** button to the Chat Image Modal, preserved `visionDesc` across draft/post/story conversions, and surfaced auto-reply warnings instead of silent failures.
+
 ## What's New in v3.12.0
 - **Always routes through TauriTavern's Native Active Preset Pipeline first:**
   - **Fixes `generateRaw` bypassing your active preset:** All extension AI calls (Chat Image Prompts, IG Studio Posts/Stories, Captions, Comments, Replies, Story Replies, Bios, and Status Notes) now run through TauriTavern's native `generateQuietPrompt` active-preset pipeline FIRST by default—preserving every enabled toggle, `prompt_order` (`100001`), multi-role turn, depth injection, `{{setvar}}`/`{{getvar}}` macro, World Info, and sampler setting in your active preset (while still preserving entries whose `injection_trigger` excludes `quiet`).

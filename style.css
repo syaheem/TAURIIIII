@@ -52,6 +52,27 @@
     font-size: 12px;
     min-height: 28px;
 }
+.crp-btn-freeze {
+    width: 100%;
+    background: #1b1b1b;
+    border: 1px solid #3a3a3a;
+    color: #c8c8c8;
+    font-weight: 600;
+    font-size: 12px;
+    justify-content: space-between;
+    padding: 8px 12px;
+}
+.crp-btn-freeze.active {
+    background: linear-gradient(90deg, #102a1d 0%, #153927 100%);
+    border-color: #2ea043;
+    color: #8bf0b3;
+    box-shadow: 0 0 0 1px rgba(46, 160, 67, 0.25);
+}
+.crp-chips.frozen {
+    opacity: 0.42;
+    pointer-events: none;
+    filter: grayscale(0.5);
+}
 
 .crp-row {
     display: flex;
