@@ -1,11 +1,33 @@
-<div align="center">
+# ComfyUI Ref Picker & CharGram (Instagram Extension for TauriTavern / SillyTavern)
 
-<img width="1200" height="475" alt="GHBanner" src="https://github.com/user-attachments/assets/0aa67016-6eaf-458a-adb2-6e31a0763ed6" />
+Turn your character into a living **Instagram-style feed (`CharGram`)** powered by **Gemma 4** (or any active TauriTavern LLM) + **ComfyUI Qwen-Image-2.1**, with a persistent reference photo library and Lasso/Crop/Resize editor.
 
-  <h1>Built with AI Studio</h2>
+## What's New in v3.6.0
+- **Fixed TauriTavern Active Preset adherence across all CharGram AI features:**
+  - **Live `prompt_order` (`100001`) priority:** Prioritizes TauriTavern's active Chat Completion prompt order (`100001`) over legacy `100000`, strictly respects enabled/disabled toggles, never force-reinjects disabled `main`/`nsfw`/`jailbreak` prompts, and expands `{{char}}` / `{{user}}` / variable macros via `substituteParams()`.
+  - **Zero truncation:** Removed the 4,000-character preset slice that previously cut off bottom style/post-history instructions.
+  - **No double-injection & reasoning-safe token limits:** Sends clean task directives to native `generateQuietPrompt()` without duplicating the preset and without tiny `responseLength` caps (`80`–`420`) that starved thinking/reasoning models into silent fallbacks.
+  - **Full multi-role `generateRaw` fallback:** If an endpoint rejects quiet system prompts, falls back to a complete, role-preserving message array built from your active preset, character lorebooks, and recent chat.
+  - **Active Preset Inspector in Settings:** View the detected preset name, order source (`100001`), active prompt count, full character size, reasoning detection, and last execution path right inside CharGram Settings.
 
-  <p>The fastest path from prompt to production with Gemini.</p>
+## What's New in v2.0.0
+- **Fixed the "only changed the hijab / didn't move pose or expression" issue:**
+  - **New Scene mode (default):** Omits `vae` on `TextEncodeQwenImage21` (`keep_vision=True`) so Qwen3-VL passes her face & glasses semantically **without** pixel-locking the original pose, background, outfit, or expression.
+  - **In-Place Edit mode:** Connects `vae` (`ref_latents`) for strict pixel-locked edits with imperative 4-part edit prompts.
+  - **High Detail mode:** Bypasses the 8-step Turbo LoRA (20 steps, CFG 3.5) for sharper facial expressions & glasses.
+  - **Expression Quick-Chips:** Pick an exact expression (`Warm Smile`, `Big Laugh`, `Shy Glance`, `Wink`, `Sleepy Calm`, `Excited`, `Looking Away`, `Pouting`, `Surprised`, `Confident`).
+  - **Strict age-word stripping** + face & glasses lock.
+  - **Reliable LLM calls:** Uses `generateRaw` first so OpenAI-compatible endpoints like Chutes never reject empty `messages: []`.
+- **Full Instagram-style UI (`CharGram`):**
+  - **Feed:** Stories ring, vertical posts, likes, captions, comments, AI mutual-friend comments, auto replies to your comments, Share-to-Chat.
+  - **Profile:** Avatar with Story ring, floating Status Note bubble, editable bio/handle/followers, 3-column grid.
+  - **Studio (one unified generator):** Pick 1–3 saved reference photos (Lasso / Crop / Resize), dictate what she posts or let Gemma 4 generate the idea + caption, pick `Post 4:5` / `Square 1:1` / `Story 9:16`, preview the result, and choose **Publish Post**, **Publish Story**, **Send to Chat**, or **Discard** (plus Unpublished Drafts tray).
+  - **Autonomous while chatting:** Optional auto-update Status Note and auto-create Stories/Posts every N replies (either saved as Drafts for your approval or auto-published).
 
-  <a href="https://aistudio.google.com/apps">Start building</a>
-
-</div>
+## Install / Update in TauriTavern
+1. **Extensions → Download Extensions & Assets → Install Extension**:
+   ```
+   https://github.com/syaheem/comfy-ref-picker
+   ```
+2. Reload TauriTavern.
+3. Open via **wand icon → `Open Instagram (CharGram)`** or **Extensions → `ComfyUI Ref Picker & IG`**.

@@ -1,0 +1,6 @@
+{
+  "name": "ComfyUI Ref Picker — TauriTavern Preset Fix",
+  "description": "Updated v3.6.0 extension files, unified GitHub patch, and live TauriTavern preset simulator for syaheem/comfy-ref-picker.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
