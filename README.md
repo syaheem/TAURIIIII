@@ -2,6 +2,9 @@
 
 Turn your character into a living **Instagram-style feed (`CharGram`)** powered by **Gemma 4** (or any active TauriTavern LLM) + **ComfyUI Qwen-Image-2.1**, with a persistent reference photo library and Lasso/Crop/Resize editor.
 
+## What's New in v3.10.2
+- **Warm public follower replies using "saya", "Kaklin", or "Alin" (never DM refusals):** Fixed follower & story reply prompts so she always replies warmly and naturally to public followers/mutuals using **"saya"**, **"Kaklin"**, or **"Alin"** instead of **"Maklang"** (which stays reserved exclusively for talking directly to you), without triggering "don't open DMs from strangers" refusals.
+
 ## What's New in v3.10.1
 - **Private family addressing ("Maklang") reserved strictly for you:** She now only uses **"Maklang"** / **"Mak Lang"** when speaking directly to you (replying to your comments, your posts, or your stories). When writing public captions/bios/notes or replying to random followers/strangers, she switches to normal pronouns (`saya`/`aku`/`I`), and random strangers will never call her "Maklang" either.
 

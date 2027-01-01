@@ -1420,15 +1420,15 @@ function getCharacterLoreContext(maxChars = 3200) {
 
 function buildAudienceAddressingRule({ audience = 'public', charName = 'Character', userName = 'User' } = {}) {
     if (audience === 'user') {
-        return `ADDRESSING RULE: You are talking directly to ${userName} (NOT a stranger). You MAY naturally use your personal/family self-reference or kinship title reserved for ${userName} (such as "Maklang" / "Mak Lang" if that is how ${charName} speaks to ${userName}).`;
+        return `ADDRESSING RULE: You are talking directly to ${userName}. You MAY naturally use your personal/family self-reference reserved for ${userName} (such as "Maklang" / "Mak Lang" if that is how ${charName} speaks to ${userName}).`;
     }
     if (audience === 'stranger') {
-        return `CRITICAL ADDRESSING & PRONOUN RULE: You are talking to a RANDOM FOLLOWER / STRANGER (NOT ${userName}!). NEVER use "Maklang" or "Mak Lang" (or any private family kinship title reserved ONLY for ${userName}) when talking to strangers, mutuals, or random followers! Use normal first-person pronouns ("saya", "aku", "I", "me") or her normal everyday name/handle instead. "Maklang" is ONLY ever used with ${userName}, NEVER with strangers.`;
+        return `PUBLIC FOLLOWER REPLY & PRONOUN RULE: This is a normal public Instagram comment/story reply to a follower or mutual (NOT a private stranger DM — ALWAYS reply warmly, naturally, and openly in character; NEVER refuse or say you don't open DMs!). Simply refer to yourself using "saya", "Kaklin", or "Alin" (or ${charName}'s normal everyday name/pronouns) instead of "Maklang". Reserve "Maklang" / "Mak Lang" ONLY for when speaking directly to ${userName}.`;
     }
     if (audience === 'mixed') {
-        return `CRITICAL ADDRESSING & PRONOUN RULE: Private family kinship terms like "Maklang" / "Mak Lang" are reserved EXCLUSIVELY for when ${charName} talks directly to ${userName}. Whenever ${charName} replies to a RANDOM FOLLOWER / STRANGER, she MUST NEVER use "Maklang" / "Mak Lang" (use "saya", "aku", "I", or her normal name instead). Random followers/strangers MUST NEVER call her "Maklang" / "Mak Lang" either.`;
+        return `PUBLIC FOLLOWER & PRONOUN RULE: All replies here are normal public Instagram interactions (ALWAYS reply warmly and naturally; NEVER say you don't open DMs!). Reserve "Maklang" / "Mak Lang" ONLY for when ${charName} is speaking directly to ${userName}. When ${charName} replies to followers/mutuals, she uses "saya", "Kaklin", or "Alin" (or her normal everyday name/pronouns) instead of "Maklang", and followers call her "Kaklin" or "Alin" (never "Maklang").`;
     }
-    return `CRITICAL ADDRESSING & PRONOUN RULE: This is PUBLIC Instagram content seen by strangers and followers (NOT a private 1-on-1 message to ${userName}). NEVER use "Maklang" or "Mak Lang" (or any private family kinship title reserved ONLY for ${userName}) in public captions, bios, status notes, or stranger comments! Use normal first-person pronouns ("saya", "aku", "I", "me") or her normal everyday name/public nickname instead. Reserve "Maklang" strictly for talking directly to ${userName}.`;
+    return `PUBLIC INSTAGRAM PRONOUN RULE: This is public Instagram content for ${charName}'s followers (NOT a private 1-on-1 message to ${userName}). Use "saya", "Kaklin", or "Alin" (or normal pronouns like "I"/"me" and her public name) instead of "Maklang" — reserve "Maklang" / "Mak Lang" ONLY for when speaking directly to ${userName}. Followers also call her "Kaklin" or "Alin" (never "Maklang").`;
 }
 
 function resolvePublicCharName(igProfile = null, charInfo = getCharInfo()) {
@@ -1627,8 +1627,8 @@ async function generateAiCommentsForPost(post, userComment = '', commentDirectio
             dir ? `User comment direction: "${dir}"` : '',
             existingComments ? `Already commented:\n${existingComments}` : '',
             isUserPost
-                ? `Write 3 to 4 realistic, varied comments on ${userInfo.name}'s post — include 1 personal comment from ${info.name} (author: "${info.handle}") reflecting her job/persona/relationship with ${userInfo.name}, plus 2 to 3 everyday followers/mutuals with realistic lowercase handles (random followers must NEVER call her "Maklang").${dir ? ' Follow the user comment direction above closely.' : ''}`
-                : `Write 3 to 4 realistic, varied comments on ${info.name}'s post mixing people from her world/workplace/lorebooks (if any) and random everyday followers with realistic lowercase handles (strangers/followers must NEVER call her "Maklang" — use her normal public name/handle instead).${dir ? ' Follow the user comment direction above closely.' : ''}`,
+                ? `Write 3 to 4 realistic, varied comments on ${userInfo.name}'s post — include 1 personal comment from ${info.name} (author: "${info.handle}") reflecting her job/persona/relationship with ${userInfo.name}, plus 2 to 3 everyday followers/mutuals with realistic lowercase handles (followers should call her "Kaklin" or "Alin" if mentioning her, never "Maklang").${dir ? ' Follow the user comment direction above closely.' : ''}`
+                : `Write 3 to 4 realistic, varied comments on ${info.name}'s post mixing people from her world/workplace/lorebooks (if any) and everyday followers/mutuals with realistic lowercase handles (followers should call her "Kaklin" or "Alin" or her public name — never "Maklang").${dir ? ' Follow the user comment direction above closely.' : ''}`,
         ].filter(Boolean).join('\n\n');
 
     const raw = await callLLM(sys, user, 360, {
@@ -1687,8 +1687,8 @@ Return ONLY valid JSON: {"reply": "text"}.
         `Post owner: ${isUserPost ? `${userInfo.name} (@${post.authorHandle || userInfo.handle})` : `${info.name} (@${charHandle})`}`,
         `Post caption: "${post?.caption || ''}"${post?.location ? ` · Location: "${post.location}"` : ''}`,
         existingComments ? `Comment thread so far:\n${existingComments}` : '',
-        `Target comment to reply to (${isTargetUser ? `from ${userInfo.name} — personal tone / Maklang allowed` : 'from a RANDOM FOLLOWER / STRANGER — DO NOT use "Maklang" or "Mak Lang", use saya/aku/I instead'}):\n@${commenterHandle}: "${targetComment?.text || ''}"`,
-        `Write ${info.name}'s natural reply to @${commenterHandle} now.`,
+        `Target comment to reply to (${isTargetUser ? `from ${userInfo.name} — personal tone / Maklang allowed` : 'from a follower/mutual — reply warmly and naturally using "saya", "Kaklin", or "Alin" instead of "Maklang"'}):\n@${commenterHandle}: "${targetComment?.text || ''}"`,
+        `Write ${info.name}'s warm, natural public comment reply to @${commenterHandle} now.`,
     ].filter(Boolean).join('\n\n');
 
     const raw = await callLLM(sys, user, 220, {
@@ -1766,7 +1766,7 @@ Return ONLY valid JSON: {"replies": [{"to": "commenter_handle", "text": "@commen
         const isMe = Boolean(c.isUser) || h.toLowerCase() === userInfo.handle.toLowerCase();
         const tag = isMe
             ? `(this is ${userInfo.name} — personal/Maklang OK)`
-            : '(RANDOM STRANGER/FOLLOWER — NEVER use "Maklang" or "Mak Lang", use saya/aku/I instead!)';
+            : '(follower/mutual — reply warmly using "saya", "Kaklin", or "Alin" instead of "Maklang")';
         return `- @${h} ${tag}: "${c.text}"`;
     }).join('\n');
 
@@ -1875,19 +1875,19 @@ async function generateStoryReplies(story, igProfile = null, userReplyText = '',
         : (isUserStory ? 'mixed' : 'stranger');
     const addressingRule = buildAudienceAddressingRule({ audience, charName: info.name, userName: userInfo.name });
 
-    const sys = `Generate realistic, short Instagram Story replies strictly as valid JSON: {"replies": [{"author": "handle", "text": "reply", "isChar": true|false}]}.
+    const sys = `Generate realistic, short public Instagram Story replies/reactions strictly as valid JSON: {"replies": [{"author": "handle", "text": "reply", "isChar": true|false}]}.
 - Reflect ${info.name}'s real job/occupation, personality, and persona from her Character Card & Lorebooks.
 - ${addressingRule}
 - Strictly follow the active preset's language, dialect, tone, and content rules.
-- Keep each story reply punchy and natural (1-2 short sentences, like real IG story DM replies).`;
+- Keep each story reply warm, punchy, and natural (1-2 short sentences, like friendly public Instagram Story reactions/comments — NEVER refuse or mention not opening DMs!).`;
 
     let promptBody = '';
     if (targetReply) {
         promptBody = [
             `Story by ${isUserStory ? `${userInfo.name} (@${story.authorHandle || userInfo.handle})` : `${info.name} (@${charHandle})`}: "${story?.caption || '(photo story)'}"`,
             existing ? `Story replies so far:\n${existing}` : '',
-            `@${targetHandle} (${isTargetUser ? `${userInfo.name} — personal/Maklang OK` : 'RANDOM STRANGER — NEVER use "Maklang" / "Mak Lang", use saya/aku/I instead'}) replied to the story: "${targetReply.text}"`,
-            `Write 1 natural in-character reply from ${info.name} (author: "${charHandle}", isChar: true) replying directly to @${targetHandle} (start with "@${targetHandle} ").`,
+            `@${targetHandle} (${isTargetUser ? `${userInfo.name} — personal/Maklang OK` : 'follower/mutual — reply warmly using "saya", "Kaklin", or "Alin" instead of "Maklang"'}) reacted to the story: "${targetReply.text}"`,
+            `Write 1 warm, natural in-character reply from ${info.name} (author: "${charHandle}", isChar: true) replying directly to @${targetHandle} (start with "@${targetHandle} ").`,
         ].filter(Boolean).join('\n\n');
     } else if (userReplyText) {
         promptBody = [
@@ -1901,13 +1901,13 @@ async function generateStoryReplies(story, igProfile = null, userReplyText = '',
             `${userInfo.name} (@${story.authorHandle || userInfo.handle}) just posted an Instagram Story!`,
             `Story text/caption: "${story?.caption || '(photo story)'}"${story?.location ? ` · Location: "${story.location}"` : ''}`,
             existing ? `Existing story replies:\n${existing}` : '',
-            `Write 3 realistic story replies: the FIRST MUST be from ${info.name} (author: "${charHandle}", isChar: true) reacting personally to ${userInfo.name}'s story in her authentic job/persona voice, followed by 2 short reactions from random followers/mutuals (isChar: false).`,
+            `Write 3 realistic story replies: the FIRST MUST be from ${info.name} (author: "${charHandle}", isChar: true) reacting personally to ${userInfo.name}'s story in her authentic job/persona voice, followed by 2 short reactions from everyday followers/mutuals (isChar: false).`,
         ].filter(Boolean).join('\n\n');
     } else {
         promptBody = [
             `${info.name} (@${charHandle}) posted an Instagram Story: "${story?.caption || '(photo story)'}"`,
             existing ? `Existing story replies:\n${existing}` : '',
-            `Write 3 realistic story replies: 2 short reactions from random followers/mutuals/coworkers (isChar: false — NEVER call her "Maklang"), AND 1 natural reply from ${info.name} (author: "${charHandle}", isChar: true) replying directly to one of those random followers with "@handle ..." (NEVER call herself "Maklang" to a stranger).`,
+            `Write 3 realistic story reactions: 2 short reactions from everyday followers/mutuals/coworkers (isChar: false — call her "Kaklin" or "Alin", never "Maklang"), AND 1 warm, natural reply from ${info.name} (author: "${charHandle}", isChar: true) replying directly to one of those followers with "@handle ..." using "saya", "Kaklin", or "Alin" (never "Maklang", and never brushing them off about DMs).`,
         ].filter(Boolean).join('\n\n');
     }
 
@@ -4401,7 +4401,7 @@ function init() {
         registerChatHook();
     });
     obs.observe(document.body, { childList: true, subtree: true });
-    console.log('[CharGram / ComfyUI Ref Picker] Loaded v3.10.1.');
+    console.log('[CharGram / ComfyUI Ref Picker] Loaded v3.10.2.');
 }
 
 if (document.readyState === 'loading') {

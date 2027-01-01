@@ -727,7 +727,7 @@ test('ACTUAL extension/index.js lets the character reply directly to random peop
   const singleReply = await ext.generateCharReplyToComment(post, post.comments[0], { handle: 'malang' });
   assert.ok(singleReply.startsWith('@farah_kl '), `Expected @farah_kl prefix, got: ${singleReply}`);
   const singlePrompt = (rawCalls[0].prompt as Array<{ content: string }>).map((m) => m.content).join('\n');
-  assert.ok(/from a random follower/i.test(singlePrompt));
+  assert.ok(/from a follower\/mutual/i.test(singlePrompt));
   assert.ok(singlePrompt.includes('Architect at a boutique KL studio'));
 
   // Batch replies to unanswered random followers
@@ -893,8 +893,9 @@ test('ACTUAL extension/index.js reserves "Maklang" ONLY for talking to the user 
   assert.ok(!/mak\s*lang/i.test(replyToStranger), `Reply to stranger must NEVER contain "Maklang", got: ${replyToStranger}`);
   assert.ok(/saya/i.test(replyToStranger), `Malay stranger reply should switch to "saya", got: ${replyToStranger}`);
   const strangerSent = (rawCalls[1].prompt as Array<{ content: string }>).map((m) => m.content).join('\n');
-  assert.ok(strangerSent.includes('NEVER use "Maklang"'), 'Stranger reply prompt must explicitly forbid Maklang');
-  assert.ok(!strangerSent.includes('Syaheem dah makan?'), 'Stranger reply must NOT inject 1-on-1 private chat turns');
+  assert.ok(strangerSent.includes('"saya", "Kaklin", or "Alin"'), 'Follower reply prompt must guide her to use saya, Kaklin, or Alin instead of Maklang');
+  assert.ok(strangerSent.includes("NEVER refuse or say you don't open DMs"), 'Follower reply prompt must prevent stranger-DM refusals');
+  assert.ok(!strangerSent.includes('Syaheem dah makan?'), 'Follower reply must NOT inject 1-on-1 private chat turns');
 
   // 3) Public caption -> "Maklang" MUST NOT appear!
   const bundle = await ext.generatePostBundleWithGemma('After clinic shift coffee');
