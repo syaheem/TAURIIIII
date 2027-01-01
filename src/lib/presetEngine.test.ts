@@ -76,10 +76,12 @@ function loadPatchedExtensionFns(mockCtx: Record<string, unknown>, mockSettings:
     generateImagePrompt,
     generatePostBundleWithGemma,
     generateCaptionForScene,
+    generateAiCommentsForPost,
     generateCharReplyToComment,
     generateCharRepliesBatch,
     generateReactionsToUserPost,
     generateStoryReplies,
+    sanitizeStrangerKinship,
     NEGATIVE_TURBO_PROMPT,
     NEGATIVE_DETAIL_PROMPT,
     clampSteps,
@@ -725,7 +727,7 @@ test('ACTUAL extension/index.js lets the character reply directly to random peop
   const singleReply = await ext.generateCharReplyToComment(post, post.comments[0], { handle: 'malang' });
   assert.ok(singleReply.startsWith('@farah_kl '), `Expected @farah_kl prefix, got: ${singleReply}`);
   const singlePrompt = (rawCalls[0].prompt as Array<{ content: string }>).map((m) => m.content).join('\n');
-  assert.ok(singlePrompt.includes('from a random follower/mutual'));
+  assert.ok(/from a random follower/i.test(singlePrompt));
   assert.ok(singlePrompt.includes('Architect at a boutique KL studio'));
 
   // Batch replies to unanswered random followers
@@ -823,6 +825,87 @@ test('ACTUAL extension/index.js supports User ("Me") Posts & Stories with Charac
   assert.ok(src.includes('crp-sv-gen-replies'), 'Story Viewer must expose interactive Replies generation');
   assert.ok(src.includes('crp-st-ai-cap'), 'Studio must expose dedicated job/persona Caption button');
 });
+
+test('ACTUAL extension/index.js reserves "Maklang" ONLY for talking to the user (me), never with strangers or public captions', async () => {
+  const demo = buildDemoTauriPreset();
+  const rawCalls: any[] = [];
+
+  const mockCtx = {
+    mainApi: 'openai',
+    name1: 'Syaheem',
+    name2: 'Alin',
+    characterId: 0,
+    characters: [
+      {
+        name: 'Alin',
+        avatar: 'alin.png',
+        data: {
+          description: 'Calls herself Maklang when speaking to her nephew Syaheem. Works as a clinic pharmacist.',
+          personality: 'Warm, teasing.',
+        },
+      },
+    ],
+    extensionSettings: {},
+    saveSettingsDebounced: () => {},
+    getPresetManager: () => ({ getSelectedPresetName: () => demo.presetName }),
+    substituteParams: (s: string) => s,
+    chatCompletionSettings: {
+      preset_settings_openai: demo.presetName,
+      prompts: demo.prompts,
+      prompt_order: demo.prompt_order,
+    },
+    chat: [
+      { is_user: false, is_system: false, name: 'Alin', mes: 'Maklang baru balik kerja ni, Syaheem dah makan?' },
+    ],
+    generateRaw: async (opts: any) => {
+      rawCalls.push(opts);
+      const joined = (opts.prompt as Array<{ content: string }>).map((m) => m.content).join('\n');
+      if (joined.includes('@syaheem')) {
+        return '{"reply":"@syaheem Maklang baru je habis shift kat klinik ni!"}';
+      }
+      if (joined.includes('@stranger_kl')) {
+        // Simulate an LLM slipping and outputting "Maklang" to a stranger
+        return '{"reply":"@stranger_kl Haha terima kasih, Maklang baru habis shift ni!"}';
+      }
+      if (joined.includes('Return the JSON object')) {
+        return '{"idea":"Holding iced coffee","caption":"Maklang baru habis shift klinik hari ni, penat!","location":"Klinik","format":"post","expression":"tired smile"}';
+      }
+      return '{"comments":[{"author":"farah_kl","text":"Cantiknya Maklang hari ni!"}]}';
+    },
+  };
+
+  const ext = loadPatchedExtensionFns(mockCtx, { useActivePreset: true });
+  const post = {
+    id: 'p1',
+    caption: 'Done with clinic shift',
+    comments: [
+      { id: 'c_me', author: 'syaheem', text: 'Penat ke?', isUser: true, isChar: false },
+      { id: 'c_stranger', author: 'stranger_kl', text: 'Lawa gambar ni!', isUser: false, isChar: false },
+    ],
+  };
+
+  // 1) Replying to ME -> "Maklang" MUST be preserved!
+  const replyToMe = await ext.generateCharReplyToComment(post, post.comments[0], { handle: 'alin', displayName: 'Alin' });
+  assert.ok(/maklang/i.test(replyToMe), `Reply to user must preserve "Maklang", got: ${replyToMe}`);
+
+  // 2) Replying to a STRANGER -> "Maklang" MUST NOT appear, and 1-on-1 chat turns must NOT be injected!
+  const replyToStranger = await ext.generateCharReplyToComment(post, post.comments[1], { handle: 'alin', displayName: 'Alin' });
+  assert.ok(!/mak\s*lang/i.test(replyToStranger), `Reply to stranger must NEVER contain "Maklang", got: ${replyToStranger}`);
+  assert.ok(/saya/i.test(replyToStranger), `Malay stranger reply should switch to "saya", got: ${replyToStranger}`);
+  const strangerSent = (rawCalls[1].prompt as Array<{ content: string }>).map((m) => m.content).join('\n');
+  assert.ok(strangerSent.includes('NEVER use "Maklang"'), 'Stranger reply prompt must explicitly forbid Maklang');
+  assert.ok(!strangerSent.includes('Syaheem dah makan?'), 'Stranger reply must NOT inject 1-on-1 private chat turns');
+
+  // 3) Public caption -> "Maklang" MUST NOT appear!
+  const bundle = await ext.generatePostBundleWithGemma('After clinic shift coffee');
+  assert.ok(!/mak\s*lang/i.test(bundle.caption), `Public caption must NEVER contain "Maklang", got: ${bundle.caption}`);
+
+  // 4) Random follower comment -> stranger must NEVER call her "Maklang"!
+  const strangerComments = await ext.generateAiCommentsForPost(post, '', '');
+  assert.ok(!/mak\s*lang/i.test(strangerComments[0].text), `Random follower comment must NEVER use "Maklang", got: ${strangerComments[0].text}`);
+  assert.ok(strangerComments[0].text.includes('Alin'), `Stranger comment should use public name instead, got: ${strangerComments[0].text}`);
+});
+
 
 
 

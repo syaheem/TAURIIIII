@@ -1418,8 +1418,52 @@ function getCharacterLoreContext(maxChars = 3200) {
     return parts.join('\n\n').slice(0, maxChars);
 }
 
+function buildAudienceAddressingRule({ audience = 'public', charName = 'Character', userName = 'User' } = {}) {
+    if (audience === 'user') {
+        return `ADDRESSING RULE: You are talking directly to ${userName} (NOT a stranger). You MAY naturally use your personal/family self-reference or kinship title reserved for ${userName} (such as "Maklang" / "Mak Lang" if that is how ${charName} speaks to ${userName}).`;
+    }
+    if (audience === 'stranger') {
+        return `CRITICAL ADDRESSING & PRONOUN RULE: You are talking to a RANDOM FOLLOWER / STRANGER (NOT ${userName}!). NEVER use "Maklang" or "Mak Lang" (or any private family kinship title reserved ONLY for ${userName}) when talking to strangers, mutuals, or random followers! Use normal first-person pronouns ("saya", "aku", "I", "me") or her normal everyday name/handle instead. "Maklang" is ONLY ever used with ${userName}, NEVER with strangers.`;
+    }
+    if (audience === 'mixed') {
+        return `CRITICAL ADDRESSING & PRONOUN RULE: Private family kinship terms like "Maklang" / "Mak Lang" are reserved EXCLUSIVELY for when ${charName} talks directly to ${userName}. Whenever ${charName} replies to a RANDOM FOLLOWER / STRANGER, she MUST NEVER use "Maklang" / "Mak Lang" (use "saya", "aku", "I", or her normal name instead). Random followers/strangers MUST NEVER call her "Maklang" / "Mak Lang" either.`;
+    }
+    return `CRITICAL ADDRESSING & PRONOUN RULE: This is PUBLIC Instagram content seen by strangers and followers (NOT a private 1-on-1 message to ${userName}). NEVER use "Maklang" or "Mak Lang" (or any private family kinship title reserved ONLY for ${userName}) in public captions, bios, status notes, or stranger comments! Use normal first-person pronouns ("saya", "aku", "I", "me") or her normal everyday name/public nickname instead. Reserve "Maklang" strictly for talking directly to ${userName}.`;
+}
+
+function resolvePublicCharName(igProfile = null, charInfo = getCharInfo()) {
+    const candidates = [igProfile?.displayName, charInfo?.name, igProfile?.handle, charInfo?.handle];
+    for (const raw of candidates) {
+        const clean = String(raw || '').trim().replace(/^@/, '');
+        if (clean && !/\bmak[\s-]*lang\b/i.test(clean)) return clean;
+    }
+    return 'kak';
+}
+
+function sanitizeStrangerKinship(text, { isChar = true, isTalkingToUser = false, publicName = '' } = {}) {
+    const raw = String(text || '');
+    if (!raw || isTalkingToUser) return raw;
+    if (!/\bmak[\s-]*lang\b/i.test(raw)) return raw;
+
+    const looksMalay = /\b(saya|aku|awak|korang|kau|ni|tu|lah|la|je|jer|je|tak|takde|dah|nak|kat|dekat|dengan|buat|kerja|penat|jom|eh|wey|weh|kan|terima|kasih|baru|hari|pagi|malam|sangat|memang|macam|tapi|kalau|bila|mana|apa|siapa|sini|situ|abang|kakak|adik|makan|minum|kopi|cantik|lawa|comel|betul|pulak|pula|jugak|juga)\b/i.test(raw);
+
+    if (isChar) {
+        // Character speaking publicly or to a stranger: replace "Maklang" self-reference with natural first-person pronoun
+        return raw.replace(/(^|[.!?]\s+|@\S+\s+)?\bmak[\s-]*lang\b/gi, (match, prefix = '') => {
+            if (!looksMalay) return `${prefix}I`;
+            const isStart = !prefix || /(?:^|[.!?]\s+)$/.test(prefix);
+            return `${prefix}${isStart ? 'Saya' : 'saya'}`;
+        });
+    }
+
+    // Stranger / random follower commenting: never let strangers call her "Maklang"
+    const safeAddr = (publicName && !/\bmak[\s-]*lang\b/i.test(publicName)) ? publicName : (looksMalay ? 'kak' : 'sis');
+    return raw.replace(/\bmak[\s-]*lang\b/gi, safeAddr);
+}
+
 async function generatePostBundleWithGemma(customDirection = '') {
     const info = getCharInfo();
+    const userInfo = getUserInfo();
     const settings = getSettings();
     const usePreset = settings.useActivePreset !== false;
     const captionStyle = settings.captionStyle === 'prose' ? 'prose' : 'story';
@@ -1434,6 +1478,7 @@ async function generatePostBundleWithGemma(customDirection = '') {
         : `1–2 short casual sentences in ${info.name}'s authentic voice (optional 1–3 relevant hashtags)`;
 
     const jobPersonaRule = `The caption MUST clearly reflect ${info.name}'s real job/occupation, workplace/daily routine, personality traits, hobbies, and persona from her Character Card & Lorebooks (weave in genuine work/life details and her exact mannerisms — never write generic bland Instagram clichés).`;
+    const addressingRule = buildAudienceAddressingRule({ audience: 'public', charName: info.name, userName: userInfo.name });
 
     const voiceRule = usePreset
         ? `Strictly follow the active preset's rules for voice, tone, content allowances, language, dialect, and writing style. Keep "idea" and "expression" strictly in ENGLISH for image generation.`
@@ -1441,7 +1486,7 @@ async function generatePostBundleWithGemma(customDirection = '') {
 
     const sys = `Generate one Instagram post/story bundle for ${info.name}. Return ONLY valid JSON (no markdown, no explanation) with keys:
 - "idea": concrete visual scene idea in ENGLISH for a realistic photo reflecting her job, lifestyle, or requested scene (pose, expression, outfit, location, lighting; NO age or facial/glasses feature descriptions).
-- "caption": ${captionLengthHint}. ${jobPersonaRule} ${voiceRule}
+- "caption": ${captionLengthHint}. ${jobPersonaRule} ${addressingRule} ${voiceRule}
 - "location": short realistic location label (2-4 words) fitting her world/job/scene.
 - "format": either "post" or "story".
 - "expression": short exact facial expression description in English.`;
@@ -1454,7 +1499,7 @@ async function generatePostBundleWithGemma(customDirection = '') {
             : `Recent Chat Inspiration:\n${snippet || '(everyday life reflecting her job and persona)'}`,
     ].filter(Boolean).join('\n\n');
 
-    const user = `${ctxBlock}\n\nReturn the JSON object for ${info.name}'s Instagram ${captionStyle === 'prose' ? 'post' : 'post/story'}, making sure the caption unmistakably reflects her job/occupation and persona.`;
+    const user = `${ctxBlock}\n\nReturn the JSON object for ${info.name}'s Instagram ${captionStyle === 'prose' ? 'post' : 'post/story'}, making sure the caption unmistakably reflects her job/occupation and persona (and NEVER calls herself "Maklang" in a public caption).`;
 
     const raw = await callLLM(sys, user, captionStyle === 'prose' ? 560 : 420, {
         preferPresetSandwich: true,
@@ -1464,7 +1509,7 @@ async function generatePostBundleWithGemma(customDirection = '') {
     const obj = cleanJsonBlock(raw);
     return {
         idea: stripAgeMentions(obj.idea || trimmedDir || ''),
-        caption: String(obj.caption || '').trim(),
+        caption: sanitizeStrangerKinship(String(obj.caption || '').trim(), { isChar: true, isTalkingToUser: false }),
         location: String(obj.location || '').trim(),
         format: obj.format === 'story' ? 'story' : 'post',
         expression: String(obj.expression || '').trim(),
@@ -1473,6 +1518,7 @@ async function generatePostBundleWithGemma(customDirection = '') {
 
 async function generateCaptionForScene(sceneIdea = '', format = 'post') {
     const info = getCharInfo();
+    const userInfo = getUserInfo();
     const settings = getSettings();
     const captionStyle = settings.captionStyle === 'prose' ? 'prose' : 'story';
     const loreCtx = getCharacterLoreContext(2400);
@@ -1486,13 +1532,14 @@ async function generateCaptionForScene(sceneIdea = '', format = 'post') {
     const sys = `Write ONE Instagram ${format === 'story' ? 'story' : 'post'} caption for ${info.name}.
 - Length: ${captionLengthHint}.
 - MUST genuinely reflect ${info.name}'s actual job/occupation, work life, personality traits, and persona from her Character Card & Lorebooks.
+- ${buildAudienceAddressingRule({ audience: 'public', charName: info.name, userName: userInfo.name })}
 - Strictly follow the active preset's language, dialect, tone, content allowances, and writing style.
 - Output ONLY the caption text (no quotes, no JSON, no preamble).`;
 
     const user = [
         loreCtx ? `Character Card — Job, Occupation, Persona & Lorebooks:\n${loreCtx}` : '',
         trimmedIdea ? `Photo / Scene being posted:\n${trimmedIdea}` : (snippet ? `Current Moment:\n${snippet}` : ''),
-        `Write ${info.name}'s caption now.`,
+        `Write ${info.name}'s public Instagram caption now.`,
     ].filter(Boolean).join('\n\n');
 
     const raw = await callLLM(sys, user, captionStyle === 'prose' ? 360 : 220, {
@@ -1500,25 +1547,30 @@ async function generateCaptionForScene(sceneIdea = '', format = 'post') {
         strictJson: false,
         includeRecentChat: !trimmedIdea,
     });
-    return stripReasoningBlocks(raw).replace(/^["'`]+|["'`]+$/g, '').trim();
+    const cleaned = stripReasoningBlocks(raw).replace(/^["'`]+|["'`]+$/g, '').trim();
+    return sanitizeStrangerKinship(cleaned, { isChar: true, isTalkingToUser: false });
 }
 
 async function generateStatusNoteWithGemma() {
     const info = getCharInfo();
+    const userInfo = getUserInfo();
     const loreCtx = getCharacterLoreContext(1800);
     const snippet = getLastChatSnippet(3);
-    const sys = `Write a very short Instagram Note status bubble for ${info.name} (max 55 characters, 0-1 emoji) reflecting her job/occupation, daily mood, and persona, strictly following the active preset's voice, language, and style. Output ONLY the note text, no quotes.`;
+    const sys = `Write a very short Instagram Note status bubble for ${info.name} (max 55 characters, 0-1 emoji) reflecting her job/occupation, daily mood, and persona, strictly following the active preset's voice, language, and style. ${buildAudienceAddressingRule({ audience: 'public', charName: info.name, userName: userInfo.name })} Output ONLY the note text, no quotes.`;
     const user = `${loreCtx ? `Character Job, Persona & Lore:\n${loreCtx}\n\n` : ''}Current moment:\n${snippet || '(everyday work/life mood)'}`;
     const raw = await callLLM(sys, user, 80);
-    return String(raw || '').replace(/^["'`]+|["'`]+$/g, '').trim().slice(0, 60);
+    const cleaned = String(raw || '').replace(/^["'`]+|["'`]+$/g, '').trim();
+    return sanitizeStrangerKinship(cleaned, { isChar: true, isTalkingToUser: false }).slice(0, 60);
 }
 
 async function generateBioWithGemma() {
     const info = getCharInfo();
+    const userInfo = getUserInfo();
     const loreCtx = getCharacterLoreContext(2000);
-    const sys = `Write a short, authentic Instagram bio for ${info.name} (1-2 short lines, max 120 chars) reflecting her real job/occupation, personality, and persona, strictly following the active preset's voice, language, and style. Output ONLY the bio text.`;
+    const sys = `Write a short, authentic Instagram bio for ${info.name} (1-2 short lines, max 120 chars) reflecting her real job/occupation, personality, and persona, strictly following the active preset's voice, language, and style. ${buildAudienceAddressingRule({ audience: 'public', charName: info.name, userName: userInfo.name })} Output ONLY the bio text.`;
     const raw = await callLLM(sys, `Character: ${info.name}\n${loreCtx ? `${loreCtx}\n` : ''}Recent context:\n${getLastChatSnippet(2) || '(everyday lifestyle)'}`, 120);
-    return String(raw || '').replace(/^["'`]+|["'`]+$/g, '').trim().slice(0, 150);
+    const cleaned = String(raw || '').replace(/^["'`]+|["'`]+$/g, '').trim();
+    return sanitizeStrangerKinship(cleaned, { isChar: true, isTalkingToUser: false }).slice(0, 150);
 }
 
 function isCommentByChar(comment, igProfile, charInfo = getCharInfo()) {
@@ -1539,17 +1591,23 @@ async function generateAiCommentsForPost(post, userComment = '', commentDirectio
     const userInfo = getUserInfo();
     const settings = getSettings();
     const loreCtx = getCharacterLoreContext(1800);
-    const chatHist = getLastChatSnippet(6);
+    const isUserPost = post?.authorType === 'user';
+    const isReplyingToUser = Boolean(userComment);
+    const includeChat = isReplyingToUser || isUserPost;
+    const chatHist = includeChat ? getLastChatSnippet(6) : '';
     const existingComments = (post.comments || [])
         .slice(-8)
         .map((c) => `${c.author}: ${c.text}`)
         .join('\n');
     const dir = String(commentDirection || settings.commentDirection || '').trim();
-    const isUserPost = post?.authorType === 'user';
     const postOwnerHandle = isUserPost ? (post.authorHandle || userInfo.handle) : (post.authorHandle || info.handle);
     const postOwnerName = isUserPost ? (post.authorName || userInfo.name) : info.name;
+    const publicName = resolvePublicCharName(null, info);
 
-    const sys = `Generate realistic Instagram comments strictly as a JSON object: {"comments": [{"author": "handle", "text": "comment"}]}. Follow the active preset's language, dialect, tone, and world rules first. Keep comments short, casual, and authentic to ${info.name}'s world, job/occupation, and persona (followers/coworkers/mutuals may refer to her naturally by her nickname if it fits her card/preset).`;
+    const audience = isReplyingToUser ? 'user' : (isUserPost ? 'mixed' : 'public');
+    const addressingRule = buildAudienceAddressingRule({ audience, charName: info.name, userName: userInfo.name });
+
+    const sys = `Generate realistic Instagram comments strictly as a JSON object: {"comments": [{"author": "handle", "text": "comment"}]}. Follow the active preset's language, dialect, tone, and world rules first. Keep comments short, casual, and authentic to ${info.name}'s world, job/occupation, and persona. ${addressingRule}`;
 
     const user = userComment
         ? [
@@ -1569,13 +1627,29 @@ async function generateAiCommentsForPost(post, userComment = '', commentDirectio
             dir ? `User comment direction: "${dir}"` : '',
             existingComments ? `Already commented:\n${existingComments}` : '',
             isUserPost
-                ? `Write 3 to 4 realistic, varied comments on ${userInfo.name}'s post — include 1 personal comment from ${info.name} (author: "${info.handle}") reflecting her job/persona/relationship with ${userInfo.name}, plus 2 to 3 everyday followers/mutuals with realistic lowercase handles.${dir ? ' Follow the user comment direction above closely.' : ''}`
-                : `Write 3 to 4 realistic, varied comments on ${info.name}'s post mixing people from her world/workplace/lorebooks (if any) and random everyday followers with realistic lowercase handles.${dir ? ' Follow the user comment direction above closely.' : ''}`,
+                ? `Write 3 to 4 realistic, varied comments on ${userInfo.name}'s post — include 1 personal comment from ${info.name} (author: "${info.handle}") reflecting her job/persona/relationship with ${userInfo.name}, plus 2 to 3 everyday followers/mutuals with realistic lowercase handles (random followers must NEVER call her "Maklang").${dir ? ' Follow the user comment direction above closely.' : ''}`
+                : `Write 3 to 4 realistic, varied comments on ${info.name}'s post mixing people from her world/workplace/lorebooks (if any) and random everyday followers with realistic lowercase handles (strangers/followers must NEVER call her "Maklang" — use her normal public name/handle instead).${dir ? ' Follow the user comment direction above closely.' : ''}`,
         ].filter(Boolean).join('\n\n');
 
-    const raw = await callLLM(sys, user, 360, { preferPresetSandwich: true, strictJson: true });
+    const raw = await callLLM(sys, user, 360, {
+        preferPresetSandwich: true,
+        strictJson: true,
+        includeRecentChat: includeChat,
+    });
     const obj = cleanJsonBlock(raw);
-    return Array.isArray(obj.comments) ? obj.comments.filter((c) => c && c.text) : [];
+    const list = Array.isArray(obj.comments) ? obj.comments.filter((c) => c && c.text) : [];
+    return list.map((c) => {
+        const byChar = isCommentByChar(c, null, info);
+        const talkingToUser = isReplyingToUser || (isUserPost && byChar);
+        return {
+            ...c,
+            text: sanitizeStrangerKinship(String(c.text).trim(), {
+                isChar: byChar,
+                isTalkingToUser: talkingToUser,
+                publicName,
+            }),
+        };
+    });
 }
 
 async function generateCharReplyToComment(post, targetComment, igProfile = null) {
@@ -1583,10 +1657,16 @@ async function generateCharReplyToComment(post, targetComment, igProfile = null)
     const userInfo = getUserInfo();
     const charHandle = igProfile?.handle || info.handle;
     const loreCtx = getCharacterLoreContext(2000);
-    const chatHist = getLastChatSnippet(5);
     const isUserPost = post?.authorType === 'user';
     const commenterHandle = String(targetComment?.author || 'follower').replace(/^@/, '');
     const isTargetUser = Boolean(targetComment?.isUser) || commenterHandle.toLowerCase() === userInfo.handle.toLowerCase();
+    // Only inject 1-on-1 chat history when replying to the user, so stranger replies never bleed private "Maklang" self-reference
+    const chatHist = isTargetUser ? getLastChatSnippet(5) : '';
+    const addressingRule = buildAudienceAddressingRule({
+        audience: isTargetUser ? 'user' : 'stranger',
+        charName: info.name,
+        userName: userInfo.name,
+    });
 
     const existingComments = (post?.comments || [])
         .slice(-8)
@@ -1596,6 +1676,7 @@ async function generateCharReplyToComment(post, targetComment, igProfile = null)
     const sys = `Write ONE short, natural Instagram comment reply from ${info.name} (@${charHandle}) replying directly to @${commenterHandle}.
 Return ONLY valid JSON: {"reply": "text"}.
 - Stay 100% in character reflecting ${info.name}'s real job/occupation, personality, and persona from her Character Card & Lorebooks.
+- ${addressingRule}
 - Strictly follow the active preset's language, dialect, tone, and content rules.
 - Start the reply with "@${commenterHandle} " so it reads like a real Instagram reply.`;
 
@@ -1606,11 +1687,15 @@ Return ONLY valid JSON: {"reply": "text"}.
         `Post owner: ${isUserPost ? `${userInfo.name} (@${post.authorHandle || userInfo.handle})` : `${info.name} (@${charHandle})`}`,
         `Post caption: "${post?.caption || ''}"${post?.location ? ` · Location: "${post.location}"` : ''}`,
         existingComments ? `Comment thread so far:\n${existingComments}` : '',
-        `Target comment to reply to (${isTargetUser ? `from ${userInfo.name}` : 'from a random follower/mutual'}):\n@${commenterHandle}: "${targetComment?.text || ''}"`,
+        `Target comment to reply to (${isTargetUser ? `from ${userInfo.name} — personal tone / Maklang allowed` : 'from a RANDOM FOLLOWER / STRANGER — DO NOT use "Maklang" or "Mak Lang", use saya/aku/I instead'}):\n@${commenterHandle}: "${targetComment?.text || ''}"`,
         `Write ${info.name}'s natural reply to @${commenterHandle} now.`,
     ].filter(Boolean).join('\n\n');
 
-    const raw = await callLLM(sys, user, 220, { preferPresetSandwich: true, strictJson: true });
+    const raw = await callLLM(sys, user, 220, {
+        preferPresetSandwich: true,
+        strictJson: true,
+        includeRecentChat: isTargetUser,
+    });
     let text = '';
     try {
         const obj = cleanJsonBlock(raw);
@@ -1622,7 +1707,11 @@ Return ONLY valid JSON: {"reply": "text"}.
     if (!new RegExp(`^@${commenterHandle.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}\\b`, 'i').test(text)) {
         text = `@${commenterHandle} ${text}`;
     }
-    return text;
+    return sanitizeStrangerKinship(text, {
+        isChar: true,
+        isTalkingToUser: isTargetUser,
+        publicName: resolvePublicCharName(igProfile, info),
+    });
 }
 
 async function generateCharRepliesBatch(post, igProfile = null, maxReplies = 2) {
@@ -1655,19 +1744,29 @@ async function generateCharRepliesBatch(post, igProfile = null, maxReplies = 2) 
     }
 
     const targets = unanswered.slice(-Math.max(1, Math.min(3, maxReplies)));
+    const hasUserTarget = targets.some((t) => Boolean(t.isUser) || String(t.author || '').replace(/^@/, '').toLowerCase() === userInfo.handle.toLowerCase());
     const loreCtx = getCharacterLoreContext(2000);
-    const chatHist = getLastChatSnippet(4);
+    const chatHist = hasUserTarget ? getLastChatSnippet(4) : '';
     const isUserPost = post?.authorType === 'user';
+    const addressingRule = buildAudienceAddressingRule({
+        audience: hasUserTarget ? 'mixed' : 'stranger',
+        charName: info.name,
+        userName: userInfo.name,
+    });
 
     const sys = `Write natural, short Instagram comment replies from ${info.name} (@${charHandle}) replying to commenters (including random followers/mutuals and/or ${userInfo.name}).
 Return ONLY valid JSON: {"replies": [{"to": "commenter_handle", "text": "@commenter_handle your reply"}]}.
 - Reflect ${info.name}'s real job/occupation, personality, and persona from her Character Card & Lorebooks.
+- ${addressingRule}
 - Strictly follow the active preset's language, dialect, tone, and content rules.
 - Reply warmly, playfully, or authentically as ${info.name} would on her own Instagram (or on ${userInfo.name}'s post).`;
 
     const targetLines = targets.map((c) => {
         const h = String(c.author || 'follower').replace(/^@/, '');
-        const tag = c.isUser ? `(this is ${userInfo.name})` : '(random follower/mutual)';
+        const isMe = Boolean(c.isUser) || h.toLowerCase() === userInfo.handle.toLowerCase();
+        const tag = isMe
+            ? `(this is ${userInfo.name} — personal/Maklang OK)`
+            : '(RANDOM STRANGER/FOLLOWER — NEVER use "Maklang" or "Mak Lang", use saya/aku/I instead!)';
         return `- @${h} ${tag}: "${c.text}"`;
     }).join('\n');
 
@@ -1679,9 +1778,14 @@ Return ONLY valid JSON: {"replies": [{"to": "commenter_handle", "text": "@commen
         `Write 1 reply from ${info.name} for each comment listed above (total ${targets.length}).`,
     ].filter(Boolean).join('\n\n');
 
-    const raw = await callLLM(sys, user, 340, { preferPresetSandwich: true, strictJson: true });
+    const raw = await callLLM(sys, user, 340, {
+        preferPresetSandwich: true,
+        strictJson: true,
+        includeRecentChat: hasUserTarget,
+    });
     const obj = cleanJsonBlock(raw);
     const list = Array.isArray(obj.replies) ? obj.replies : (Array.isArray(obj.comments) ? obj.comments : []);
+    const publicName = resolvePublicCharName(igProfile, info);
     const results = [];
     for (let i = 0; i < list.length && i < targets.length; i++) {
         const item = list[i];
@@ -1691,10 +1795,15 @@ Return ONLY valid JSON: {"replies": [{"to": "commenter_handle", "text": "@commen
             String(t.author || '').replace(/^@/, '').toLowerCase() === String(item?.to || '').replace(/^@/, '').toLowerCase()
         ) || targets[i];
         const handle = String(matchedTarget?.author || item?.to || '').replace(/^@/, '');
+        const isTargetUser = Boolean(matchedTarget?.isUser) || handle.toLowerCase() === userInfo.handle.toLowerCase();
         const formatted = handle && !new RegExp(`^@${handle.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}\\b`, 'i').test(txt)
             ? `@${handle} ${txt}`
             : txt;
-        results.push({ replyToId: matchedTarget?.id || null, replyToAuthor: handle, text: formatted });
+        results.push({
+            replyToId: matchedTarget?.id || null,
+            replyToAuthor: handle,
+            text: sanitizeStrangerKinship(formatted, { isChar: true, isTalkingToUser: isTargetUser, publicName }),
+        });
     }
     return results;
 }
@@ -1704,12 +1813,19 @@ async function generateReactionsToUserPost(post, igProfile = null, opts = {}) {
     const info = getCharInfo();
     const userInfo = getUserInfo();
     const charHandle = igProfile?.handle || info.handle;
+    const publicName = resolvePublicCharName(igProfile, info);
     const loreCtx = getCharacterLoreContext(2000);
     const chatHist = getLastChatSnippet(5);
+    const addressingRule = buildAudienceAddressingRule({
+        audience: includeFollowers ? 'mixed' : 'user',
+        charName: info.name,
+        userName: userInfo.name,
+    });
 
     const sys = `Generate realistic Instagram comments reacting to a post made by ${userInfo.name} (@${post?.authorHandle || userInfo.handle}).
 Return ONLY valid JSON: {"comments": [{"author": "handle", "text": "comment", "isChar": true|false}]}.
 - Follow the active preset's language, dialect, tone, and world rules first.
+- ${addressingRule}
 - The FIRST comment MUST be from ${info.name} (author: "${charHandle}", isChar: true), reacting personally to ${userInfo.name}'s post in her authentic voice reflecting her job/occupation, persona, and relationship with ${userInfo.name}.${includeFollowers ? '\n- Also include 2 realistic comments from random everyday followers/mutuals (isChar: false) with realistic lowercase handles.' : '\n- Return ONLY that 1 comment from ' + info.name + '.'}`;
 
     const user = [
@@ -1731,7 +1847,11 @@ Return ONLY valid JSON: {"comments": [{"author": "handle", "text": "comment", "i
             const isChar = c.isChar === true || idx === 0 || String(c.author || '').replace(/^@/, '').toLowerCase() === charHandle.toLowerCase();
             return {
                 author: isChar ? charHandle : String(c.author || 'follower').replace(/^@/, ''),
-                text: String(c.text).trim(),
+                text: sanitizeStrangerKinship(String(c.text).trim(), {
+                    isChar,
+                    isTalkingToUser: isChar, // Character commenting on user's post IS talking to user; random followers are NOT
+                    publicName,
+                }),
                 isChar,
             };
         });
@@ -1741,24 +1861,33 @@ async function generateStoryReplies(story, igProfile = null, userReplyText = '',
     const info = getCharInfo();
     const userInfo = getUserInfo();
     const charHandle = igProfile?.handle || info.handle;
+    const publicName = resolvePublicCharName(igProfile, info);
     const loreCtx = getCharacterLoreContext(2000);
-    const chatHist = getLastChatSnippet(4);
     const isUserStory = story?.authorType === 'user';
+    const targetHandle = targetReply ? String(targetReply.author || 'follower').replace(/^@/, '') : '';
+    const isTargetUser = Boolean(targetReply && (targetReply.isUser || targetHandle.toLowerCase() === userInfo.handle.toLowerCase()));
+    const involvesUserDirectly = Boolean(userReplyText || isUserStory || isTargetUser);
+    const chatHist = involvesUserDirectly ? getLastChatSnippet(4) : '';
     const existing = (story?.replies || []).slice(-6).map((r) => `@${String(r.author || '').replace(/^@/, '')}: ${r.text}`).join('\n');
+
+    const audience = (userReplyText || isTargetUser)
+        ? 'user'
+        : (isUserStory ? 'mixed' : 'stranger');
+    const addressingRule = buildAudienceAddressingRule({ audience, charName: info.name, userName: userInfo.name });
 
     const sys = `Generate realistic, short Instagram Story replies strictly as valid JSON: {"replies": [{"author": "handle", "text": "reply", "isChar": true|false}]}.
 - Reflect ${info.name}'s real job/occupation, personality, and persona from her Character Card & Lorebooks.
+- ${addressingRule}
 - Strictly follow the active preset's language, dialect, tone, and content rules.
 - Keep each story reply punchy and natural (1-2 short sentences, like real IG story DM replies).`;
 
     let promptBody = '';
     if (targetReply) {
-        const th = String(targetReply.author || 'follower').replace(/^@/, '');
         promptBody = [
             `Story by ${isUserStory ? `${userInfo.name} (@${story.authorHandle || userInfo.handle})` : `${info.name} (@${charHandle})`}: "${story?.caption || '(photo story)'}"`,
             existing ? `Story replies so far:\n${existing}` : '',
-            `@${th} replied to the story: "${targetReply.text}"`,
-            `Write 1 natural in-character reply from ${info.name} (author: "${charHandle}", isChar: true) replying directly to @${th} (start with "@${th} ").`,
+            `@${targetHandle} (${isTargetUser ? `${userInfo.name} — personal/Maklang OK` : 'RANDOM STRANGER — NEVER use "Maklang" / "Mak Lang", use saya/aku/I instead'}) replied to the story: "${targetReply.text}"`,
+            `Write 1 natural in-character reply from ${info.name} (author: "${charHandle}", isChar: true) replying directly to @${targetHandle} (start with "@${targetHandle} ").`,
         ].filter(Boolean).join('\n\n');
     } else if (userReplyText) {
         promptBody = [
@@ -1778,27 +1907,36 @@ async function generateStoryReplies(story, igProfile = null, userReplyText = '',
         promptBody = [
             `${info.name} (@${charHandle}) posted an Instagram Story: "${story?.caption || '(photo story)'}"`,
             existing ? `Existing story replies:\n${existing}` : '',
-            `Write 3 realistic story replies: 2 short reactions from random followers/mutuals/coworkers (isChar: false), AND 1 natural reply from ${info.name} (author: "${charHandle}", isChar: true) replying directly to one of those random followers with "@handle ...".`,
+            `Write 3 realistic story replies: 2 short reactions from random followers/mutuals/coworkers (isChar: false — NEVER call her "Maklang"), AND 1 natural reply from ${info.name} (author: "${charHandle}", isChar: true) replying directly to one of those random followers with "@handle ..." (NEVER call herself "Maklang" to a stranger).`,
         ].filter(Boolean).join('\n\n');
     }
 
     const user = [
         loreCtx ? `Character Job, Persona & Lorebooks:\n${loreCtx}` : '',
-        userInfo.persona ? `About ${userInfo.name}:\n${userInfo.persona.slice(0, 350)}` : '',
+        involvesUserDirectly && userInfo.persona ? `About ${userInfo.name}:\n${userInfo.persona.slice(0, 350)}` : '',
         chatHist ? `Recent Chat Context:\n${chatHist}` : '',
         promptBody,
     ].filter(Boolean).join('\n\n');
 
-    const raw = await callLLM(sys, user, 320, { preferPresetSandwich: true, strictJson: true });
+    const raw = await callLLM(sys, user, 320, {
+        preferPresetSandwich: true,
+        strictJson: true,
+        includeRecentChat: involvesUserDirectly,
+    });
     const obj = cleanJsonBlock(raw);
     const list = Array.isArray(obj.replies) ? obj.replies : (Array.isArray(obj.comments) ? obj.comments : []);
     return list
         .filter((r) => r && r.text)
         .map((r) => {
             const isChar = r.isChar === true || String(r.author || '').replace(/^@/, '').toLowerCase() === charHandle.toLowerCase();
+            const talkingToUser = isChar && involvesUserDirectly;
             return {
                 author: isChar ? charHandle : String(r.author || 'follower').replace(/^@/, ''),
-                text: String(r.text).trim(),
+                text: sanitizeStrangerKinship(String(r.text).trim(), {
+                    isChar,
+                    isTalkingToUser: talkingToUser,
+                    publicName,
+                }),
                 isChar,
             };
         });
@@ -4263,7 +4401,7 @@ function init() {
         registerChatHook();
     });
     obs.observe(document.body, { childList: true, subtree: true });
-    console.log('[CharGram / ComfyUI Ref Picker] Loaded v3.10.0.');
+    console.log('[CharGram / ComfyUI Ref Picker] Loaded v3.10.1.');
 }
 
 if (document.readyState === 'loading') {

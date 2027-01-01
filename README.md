@@ -2,6 +2,9 @@
 
 Turn your character into a living **Instagram-style feed (`CharGram`)** powered by **Gemma 4** (or any active TauriTavern LLM) + **ComfyUI Qwen-Image-2.1**, with a persistent reference photo library and Lasso/Crop/Resize editor.
 
+## What's New in v3.10.1
+- **Private family addressing ("Maklang") reserved strictly for you:** She now only uses **"Maklang"** / **"Mak Lang"** when speaking directly to you (replying to your comments, your posts, or your stories). When writing public captions/bios/notes or replying to random followers/strangers, she switches to normal pronouns (`saya`/`aku`/`I`), and random strangers will never call her "Maklang" either.
+
 ## What's New in v3.10.0
 - **Character replies to random people's comments too:** Every random follower comment (and your own comments) now has a **Reply** button so your character can reply directly with `@handle`, plus a one-tap **💬 Character Reply** button for unanswered comments and automatic character replies after generating follower comments.
 - **Create Your Own ("Me") Posts & Stories + Story Replies:** Tap **Your Story** or **My Post** right in the Feed to publish your own photo or styled text-card Post or Story—your character and random followers automatically react and comment on your posts and reply to your stories right inside the upgraded interactive **Story Viewer** (where your character can also reply to random people's story replies!).
