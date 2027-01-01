@@ -62,8 +62,10 @@ function loadPatchedExtensionFns(mockCtx: Record<string, unknown>, mockSettings:
     resolveActivePreset,
     getActivePresetContext,
     buildStructuredPresetMessages,
+    buildRoleAlternatingMessages,
     buildStringSandwichPayload,
     splitPresetPostChat,
+    extractPhotoVisualSummary,
     isLikelyRefusal,
     callLLM,
     stripReasoningBlocks,
@@ -366,7 +368,7 @@ test('ACTUAL extension/index.js generateImagePrompt routes through Main API with
     },
   };
 
-  const ext = loadPatchedExtensionFns(mockCtx, { useActivePreset: true });
+  const ext = loadPatchedExtensionFns(mockCtx, { useActivePreset: true, presetRoutingMode: 'raw_first' });
   const prompt = await ext.generateImagePrompt({ ideaText: '', expression: '', genMode: 'edit', refCount: 1 });
 
   assert.equal(rawCalls.length, 1, 'Must call Main API generateRaw first for uncensoring preset sandwich');
@@ -418,7 +420,7 @@ test('ACTUAL extension/index.js generateImagePrompt retries on refusal and NEVER
       'Standing by a moonlit balcony railing wearing a dark cardigan, soft wind in the night air.',
   };
 
-  const extRetry = loadPatchedExtensionFns(mockCtxRetry, { useActivePreset: true });
+  const extRetry = loadPatchedExtensionFns(mockCtxRetry, { useActivePreset: true, presetRoutingMode: 'raw_first' });
   const recovered = await extRetry.generateImagePrompt({ ideaText: '', refCount: 1 });
   assert.ok(rawAttempts >= 1);
   assert.ok(recovered.includes('place the woman from the reference image'), 'Must automatically prepend reference image anchor when missing');
@@ -1075,6 +1077,311 @@ test('ACTUAL extension/index.js v3.11.0 catches subtle/reference-mentioning refu
   assert.equal(note, 'KL Pharmacist · coffee & chaos');
   assert.equal(bioCalls.length, 2, 'Both Bio and Status Note must route through the full uncensoring preset sandwich');
 });
+
+test('ACTUAL extension/index.js v3.12.0 strips Gemma 4 native thought/channel tokens and enforces strict role alternation on strict endpoints', async () => {
+  const rawCalls: any[] = [];
+  const mockCtx = {
+    mainApi: 'openai',
+    name1: 'Syaheem',
+    name2: 'Alin',
+    characterId: 0,
+    characters: [
+      {
+        name: 'Alin',
+        avatar: 'alin.png',
+        data: {
+          description: 'Clinic pharmacist in Kuala Lumpur.',
+          personality: 'Warm, witty, loves iced kopi.',
+        },
+      },
+    ],
+    extensionSettings: {},
+    saveSettingsDebounced: () => {},
+    getPresetManager: () => ({ getSelectedPresetName: () => 'Gemma 4 Standard' }),
+    substituteParams: (s: string) => s,
+    chatCompletionSettings: {
+      preset_settings_openai: 'Gemma 4 Standard',
+      prompts: [
+        { identifier: 'main', name: 'Main', role: 'system', enabled: true, content: 'Stay in character with lively natural dialogue.' },
+        { identifier: 'chatHistory', marker: true, content: '' },
+        { identifier: 'post', name: 'Post', role: 'system', enabled: true, content: 'Keep responses vivid and concise.' },
+      ],
+      prompt_order: [
+        {
+          character_id: 100001,
+          order: [
+            { identifier: 'main', enabled: true },
+            { identifier: 'chatHistory', enabled: true },
+            { identifier: 'post', enabled: true },
+          ],
+        },
+      ],
+    },
+    chat: [
+      { is_user: false, is_system: false, name: 'Alin', mes: 'Just wrapped up my clinic shift!' },
+      { is_user: false, is_system: false, name: 'Alin', mes: 'Heading to grab iced kopi now.' },
+    ],
+    generateRaw: async (opts: any) => {
+      rawCalls.push(opts);
+      const msgs = Array.isArray(opts.prompt) ? opts.prompt : [];
+      // Simulate strict Gemma 4 template server rejecting multiple system turns or consecutive same-role turns
+      const nonLeadingSystem = msgs.slice(1).some((m: any) => m.role === 'system');
+      const hasConsecutiveSameRole = msgs.some((m: any, idx: number) => idx > 0 && m.role === msgs[idx - 1].role);
+      const firstNonSysIsAssistant = (msgs[0]?.role === 'system' ? msgs[1]?.role : msgs[0]?.role) === 'assistant';
+      if (nonLeadingSystem || hasConsecutiveSameRole || firstNonSysIsAssistant) {
+        throw new Error('400 Bad Request: Conversation roles must alternate user/assistant/user/assistant');
+      }
+      return '<|thought>Planning a snappy Malaysian clinic pharmacist IG bio.</|thought>Pharmacist by day · iced kopi survivor';
+    },
+  };
+
+  const ext = loadPatchedExtensionFns(mockCtx, { useActivePreset: true });
+
+  // 1) Verify native Gemma 4 reasoning tokens are stripped cleanly in BOTH index.js and presetEngine.ts
+  const samples = [
+    '<|thought>internal plan</|thought>Hello there',
+    '<|thought>plan<thought|>{"caption":"Kopi time"}',
+    '<|channel>thought\nplanning step\n<channel|>Final answer',
+    'leftover reasoning</|thought>Clean output',
+  ];
+  assert.equal(ext.stripReasoningBlocks(samples[0]), 'Hello there');
+  assert.equal(ext.stripReasoningBlocks(samples[1]), '{"caption":"Kopi time"}');
+  assert.equal(ext.stripReasoningBlocks(samples[2]), 'Final answer');
+  assert.equal(ext.stripReasoningBlocks(samples[3]), 'Clean output');
+  assert.equal(stripReasoningBlocks(samples[0]), 'Hello there');
+  assert.equal(stripReasoningBlocks(samples[2]), 'Final answer');
+
+  // 2) Verify buildRoleAlternatingMessages produces single leading system + strict user/assistant alternation
+  const preset = ext.resolveActivePreset(mockCtx);
+  const roleSafe = ext.buildRoleAlternatingMessages(mockCtx, preset, 'Return bio', 'Write a short bio.', { allowPrefill: false });
+  assert.equal(roleSafe[0].role, 'system');
+  assert.equal(roleSafe.slice(1).some((m: any) => m.role === 'system'), false, 'No non-leading system messages allowed');
+  assert.equal(roleSafe[1].role, 'user', 'First non-system turn must be user');
+  for (let i = 1; i < roleSafe.length; i++) {
+    assert.notEqual(roleSafe[i].role, roleSafe[i - 1].role, `Roles must strictly alternate at index ${i}`);
+  }
+
+  // 3) Verify callLLM automatically recovers via main_api_role_safe when endpoint throws "Roles must alternate"
+  const bio = await ext.generateBioWithGemma();
+  assert.equal(bio, 'Pharmacist by day · iced kopi survivor');
+  assert.equal(ext.state.lastPresetRun.path, 'main_api_role_safe');
+  assert.ok(rawCalls.length >= 2, 'Should fall back from structured sandwich to role-safe alternating messages');
+});
+
+test('ACTUAL extension/index.js v3.12.0 upgrades IG comments, replies, stories, bios & notes with photo visual awareness, custom guide & anti-slop craft', async () => {
+  const demo = buildDemoTauriPreset();
+  const rawCalls: any[] = [];
+
+  const mockCtx = {
+    mainApi: 'openai',
+    name1: 'Syaheem',
+    name2: 'Alin',
+    characterId: 0,
+    characters: [
+      {
+        name: 'Alin',
+        avatar: 'alin.png',
+        data: {
+          description: 'Occupation: Clinic pharmacist in Penang who loves matcha lattes.',
+          personality: 'Witty, warm, loves teasing coworkers.',
+        },
+      },
+    ],
+    extensionSettings: {},
+    saveSettingsDebounced: () => {},
+    getPresetManager: () => ({ getSelectedPresetName: () => demo.presetName }),
+    substituteParams: (s: string) => s,
+    chatCompletionSettings: {
+      preset_settings_openai: demo.presetName,
+      prompts: demo.prompts,
+      prompt_order: demo.prompt_order,
+    },
+    chat: [],
+    generateRaw: async (opts: any) => {
+      rawCalls.push(opts);
+      const joined = (opts.prompt as Array<{ content: string }>).map((m) => m.content).join('\n');
+      if (joined.includes('"replies": [{"to":')) {
+        return '{"replies":[{"to":"hana.rx","text":"@hana.rx Haha jangan jeles, iced matcha ni nyawa saya!"}]}';
+      }
+      if (joined.includes('{"reply":')) {
+        return '{"reply":"@hana.rx Haha shift petang tadi memang lenguh kaki!"}';
+      }
+      if (joined.includes('"replies": [{"author":')) {
+        return '{"replies":[{"author":"hana.rx","text":"Kaklin matcha lagi ke tu?!","isChar":false},{"author":"amir_pg","text":"Cantik lighting cafe tu!","isChar":false},{"author":"alin","text":"@hana.rx Mana boleh skip matcha lepas shift!","isChar":true}]}';
+      }
+      if (joined.includes('"comments":')) {
+        return '{"comments":[{"author":"hana.rx","text":"Kaklin matcha lepas shift lagi ke ni?"},{"author":"amir_pg","text":"Baju olive linen tu ngam gila dengan lighting cafe!"}]}';
+      }
+      return 'Matcha-fueled Penang pharmacist';
+    },
+  };
+
+  const ext = loadPatchedExtensionFns(mockCtx, {
+    useActivePreset: true,
+    customPromptGuide: 'Playful Malaysian Manglish banter, warm cozy cafe lighting',
+  });
+
+  // 1) Verify extractPhotoVisualSummary strips ComfyUI boilerplate & face lock footer while preserving scene details
+  const samplePrompt =
+    'Change the background, lighting, pose, and outfit completely: place the woman from the reference image holding an iced matcha latte in an olive linen blouse beside a sunlit wooden window at a Penang cafe, warm golden hour glow. Natural skin texture, shot on a 35mm lens with shallow depth of field. Keep her exact face, glasses, hair, and identity identical to the reference image.';
+  const summary = ext.extractPhotoVisualSummary({ prompt: samplePrompt }, 360);
+  assert.ok(summary.includes('holding an iced matcha latte in an olive linen blouse'), 'Must keep real visual scene details');
+  assert.ok(!summary.includes('Change the background'), 'Must strip ComfyUI boilerplate prefix');
+  assert.ok(!summary.includes('Keep her exact face'), 'Must strip face lock footer');
+  assert.ok(!summary.includes('35mm lens'), 'Must strip camera boilerplate');
+
+  const post = {
+    id: 'p_visual',
+    caption: 'Survived the afternoon clinic rush!',
+    location: 'George Town, Penang',
+    prompt: samplePrompt,
+    comments: [
+      { id: 'c1', author: 'hana.rx', text: 'Kaklin matcha lepas shift lagi ke ni?', isUser: false, isChar: false },
+    ],
+  };
+
+  // 2) Follower comments receive photo visual summary, custom guide, anti-slop craft, and distinct archetypes
+  const comments = await ext.generateAiCommentsForPost(post, '', '');
+  assert.equal(comments.length, 2);
+  const commentsPrompt = (rawCalls[0].prompt as Array<{ content: string }>).map((m) => m.content).join('\n');
+  assert.ok(commentsPrompt.includes('What is actually visible in the photo'), 'IG comments must receive photo visual context');
+  assert.ok(commentsPrompt.includes('iced matcha latte in an olive linen blouse'), 'IG comments must see actual photo details');
+  assert.ok(commentsPrompt.includes('Playful Malaysian Manglish banter'), 'IG comments must receive customPromptGuide');
+  assert.ok(commentsPrompt.includes('COMMENT REALISM & ANTI-SLOP CRAFT'), 'IG comments must enforce anti-slop craft rules');
+  assert.ok(commentsPrompt.includes('1 coworker / friend'), 'IG comments must mix distinct follower archetypes');
+
+  // 3) Single character reply receives photo visual summary, custom guide, and reply craft rules
+  const reply = await ext.generateCharReplyToComment(post, post.comments[0], { handle: 'alin', displayName: 'Alin' });
+  assert.ok(reply.startsWith('@hana.rx '));
+  const replyPrompt = (rawCalls[1].prompt as Array<{ content: string }>).map((m) => m.content).join('\n');
+  assert.ok(replyPrompt.includes('What is actually visible in the photo'), 'Single reply must see photo visual context');
+  assert.ok(replyPrompt.includes('Playful Malaysian Manglish banter'), 'Single reply must receive customPromptGuide');
+  assert.ok(replyPrompt.includes('REPLY CRAFT & PERSONALITY RULES'), 'Single reply must enforce witty non-generic banter');
+
+  // 4) Batch character replies receive photo visual summary & custom guide
+  const batch = await ext.generateCharRepliesBatch(post, { handle: 'alin', displayName: 'Alin' }, 2);
+  assert.equal(batch.length, 1);
+  const batchPrompt = (rawCalls[2].prompt as Array<{ content: string }>).map((m) => m.content).join('\n');
+  assert.ok(batchPrompt.includes('What is actually visible in the photo'), 'Batch replies must see photo visual context');
+  assert.ok(batchPrompt.includes('Playful Malaysian Manglish banter'), 'Batch replies must receive customPromptGuide');
+
+  // 5) Story replies receive story visual summary & custom guide
+  const story = { id: 's_visual', caption: 'Golden hour tea break', prompt: samplePrompt, replies: [] };
+  const storyReplies = await ext.generateStoryReplies(story, { handle: 'alin', displayName: 'Alin' });
+  assert.equal(storyReplies.length, 3);
+  const storyPrompt = (rawCalls[3].prompt as Array<{ content: string }>).map((m) => m.content).join('\n');
+  assert.ok(storyPrompt.includes('What is visible in the story'), 'Story replies must see story visual context');
+  assert.ok(storyPrompt.includes('Playful Malaysian Manglish banter'), 'Story replies must receive customPromptGuide');
+
+  // 6) Status Note & Bio also receive customPromptGuide
+  await ext.generateStatusNoteWithGemma();
+  const notePrompt = (rawCalls[4].prompt as Array<{ content: string }>).map((m) => m.content).join('\n');
+  assert.ok(notePrompt.includes('Playful Malaysian Manglish banter'), 'Status note must receive customPromptGuide');
+});
+
+test('ACTUAL extension/index.js v3.12.0 routes ALL calls through TauriTavern native active preset pipeline (generateQuietPrompt) first by default and strips {{//}}/{{setvar}} macros', async () => {
+  const quietCalls: any[] = [];
+  const rawCalls: any[] = [];
+
+  const mockCtx = {
+    mainApi: 'openai',
+    name1: 'Syaheem',
+    name2: 'Alin',
+    characterId: 0,
+    characters: [
+      {
+        name: 'Alin',
+        avatar: 'alin.png',
+        data: {
+          description: 'Clinic pharmacist in KL.',
+          personality: 'Warm, teasing.',
+        },
+      },
+    ],
+    extensionSettings: {},
+    saveSettingsDebounced: () => {},
+    getPresetManager: () => ({
+      getSelectedPresetName: () => 'My Active Preset',
+      getPresetList: () => ({
+        presets: {
+          'My Active Preset': {
+            prompts: [
+              {
+                identifier: 'main',
+                name: 'Main',
+                role: 'system',
+                enabled: true,
+                content: '{{// Readme comment not sent}}{{trim}}{{setvar::tone::candid}}Active preset voice: {{getvar::tone}}.',
+              },
+              { identifier: 'chatHistory', marker: true, content: '' },
+              {
+                identifier: 'post_rule',
+                name: 'Post Rule',
+                role: 'system',
+                enabled: true,
+                content: 'PRESET_POST_RULE_KEEP',
+                injection_trigger: ['normal'],
+              },
+            ],
+            prompt_order: [
+              {
+                character_id: 100001,
+                order: [
+                  { identifier: 'main', enabled: true },
+                  { identifier: 'chatHistory', enabled: true },
+                  { identifier: 'post_rule', enabled: true },
+                ],
+              },
+            ],
+          },
+        },
+      }),
+    }),
+    substituteParams: (s: string) => s,
+    chatCompletionSettings: {}, // Empty on ctx — forces fallback lookup via PresetManager.getPresetList()
+    chat: [{ is_user: false, is_system: false, name: 'Alin', mes: 'Sipping iced kopi by the window.' }],
+    generateQuietPrompt: async (opts: any) => {
+      quietCalls.push(opts);
+      if (opts.quietPrompt.includes('"comments"')) {
+        return '{"comments":[{"author":"hana.rx","text":"Iced kopi lepas shift terbaik Kaklin!"}]}';
+      }
+      return 'Change the background, lighting, pose, and outfit completely: place the woman from the reference image sipping iced kopi by a sunlit window. Keep her exact face, glasses, hair, and identity identical to the reference image.';
+    },
+    generateRaw: async (opts: any) => {
+      rawCalls.push(opts);
+      return 'should not run when native generateQuietPrompt succeeds';
+    },
+  };
+
+  const ext = loadPatchedExtensionFns(mockCtx, { useActivePreset: true });
+
+  // 1) resolveActivePreset finds prompts via PresetManager.getPresetList() AND cleanly evaluates {{//}}, {{trim}}, {{setvar}}/{{getvar}}
+  const resolved = ext.resolveActivePreset(mockCtx);
+  assert.equal(resolved.presetName, 'My Active Preset');
+  assert.equal(resolved.enabledCount, 2);
+  assert.equal(resolved.preChatMessages[0].content, 'Active preset voice: candid.');
+  assert.ok(!resolved.preChatMessages[0].content.includes('Readme comment'));
+
+  // 2) generateImagePrompt and generateAiCommentsForPost BOTH hit native generateQuietPrompt FIRST (never bypassed by generateRaw!)
+  const imgPrompt = await ext.generateImagePrompt({ ideaText: '', sourceMode: 'chat', refCount: 1 });
+  assert.ok(imgPrompt.includes('sipping iced kopi'));
+  assert.equal(ext.state.lastPresetRun.path, 'quiet');
+  assert.equal(quietCalls.length, 1);
+  assert.equal(rawCalls.length, 0, 'Must NOT bypass TauriTavern native active preset pipeline with generateRaw');
+  assert.ok(quietCalls[0].quietPrompt.includes('PRESET_POST_RULE_KEEP'), 'Must still preserve enabled preset entries whose injection_trigger excludes quiet');
+
+  const comments = await ext.generateAiCommentsForPost({ id: 'p1', caption: 'Kopi break', prompt: imgPrompt, comments: [] });
+  assert.equal(comments.length, 1);
+  assert.equal(quietCalls.length, 2);
+  assert.equal(rawCalls.length, 0);
+
+  // 3) Verify Settings UI exposes Preset Routing selector and Test Preset button
+  const src = fs.readFileSync(path.resolve(process.cwd(), 'index.js'), 'utf8');
+  assert.ok(src.includes('id="crp-ig-s-routing"'), 'Settings must expose Preset Routing Mode selector');
+  assert.ok(src.includes('id="crp-ig-preset-test"'), 'Settings Active Preset Inspector must expose Test Preset button');
+});
+
+
 
 
 

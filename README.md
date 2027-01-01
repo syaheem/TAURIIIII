@@ -2,6 +2,17 @@
 
 Turn your character into a living **Instagram-style feed (`CharGram`)** powered by **Gemma 4** (or any active TauriTavern LLM) + **ComfyUI Qwen-Image-2.1**, with a persistent reference photo library and Lasso/Crop/Resize editor.
 
+## What's New in v3.12.0
+- **Always routes through TauriTavern's Native Active Preset Pipeline first:**
+  - **Fixes `generateRaw` bypassing your active preset:** All extension AI calls (Chat Image Prompts, IG Studio Posts/Stories, Captions, Comments, Replies, Story Replies, Bios, and Status Notes) now run through TauriTavern's native `generateQuietPrompt` active-preset pipeline FIRST by default—preserving every enabled toggle, `prompt_order` (`100001`), multi-role turn, depth injection, `{{setvar}}`/`{{getvar}}` macro, World Info, and sampler setting in your active preset (while still preserving entries whose `injection_trigger` excludes `quiet`).
+  - **Settings → Preset Routing Mode & 🧪 Test Preset:** Verify your active preset live in one click right inside **Settings → Active Preset Inspector**, or switch between `Native Active Preset Pipeline first` (default) and `Raw Preset Sandwich first`.
+- **Photo-aware Instagram Comments, Replies, Stories, Captions, Bios & Notes:**
+  - **Real visual context in every comment & reply:** Automatically extracts a clean summary of what is actually visible in the generated photo or story (stripping ComfyUI boilerplate & facial-lock footers) and feeds it into follower comments, single character replies, batch replies, user-post reactions, and story replies so commenters react to the real outfit, pose, lighting, props, and scene instead of guessing from a short caption.
+  - **Anti-slop realism & richer follower variety:** Upgraded comment and reply prompts with anti-repetition rules, distinct follower archetypes (coworker/friend referencing her job, cheeky/flirty mutual, casual followers asking specific questions), snappy 5–18 word human IG banter, and full **Custom Prompt Guide** propagation across captions, comments, replies, bios, and status notes.
+- **Native Gemma 4 API format compatibility:**
+  - **Native Gemma 4 thinking-tag stripping:** `stripReasoningBlocks` now cleanly removes Gemma 4's native `<|thought>...</|thought>`, `<|thought>...<thought|>`, and `<|channel>thought...<channel|>` blocks so chain-of-thought tokens never break JSON parsing or leak into captions/comments.
+  - **Strict role-alternating message builder:** Added `main_api_role_safe` fallback merging leading system turns and enforcing strict `user`/`assistant` alternation so strict endpoints (Chutes, OpenRouter, vLLM, llama.cpp running Gemma 4) never fail with `"Roles must alternate"` template errors.
+
 ## What's New in v3.11.0
 - **Full Uncensored Preset Enforcement across the entire extension:**
   - **Complete preset & jailbreak extraction:** Reads live preset prompts from `chatCompletionSettings` / `oai_settings` / `PresetManager`, falls back to `jailbreak_prompt` / `nsfw_prompt` / `main_prompt` when enabled built-in entries have empty content, includes Character Card `post_history_instructions` (UJB) & `system_prompt`, and detects all assistant prefill fields (`assistant_prefill`, `prefill`, `start_reply_with`).

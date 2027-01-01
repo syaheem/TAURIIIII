@@ -80,7 +80,10 @@ const MARKER_IDS = new Set([
 export function stripReasoningBlocks(raw: string): string {
   let s = String(raw || '');
   s = s.replace(/<(think|thinking|thought|reasoning)\b[^>]*>[\s\S]*?<\/\1>/gi, '');
-  s = s.replace(/^\s*<(think|thinking|thought|reasoning)\b[^>]*>[\s\S]*$/gi, '');
+  s = s.replace(/<\|thought>[\s\S]*?(?:<\/\|thought>|<thought\|>)/gi, '');
+  s = s.replace(/<\|channel>\s*thought[\s\S]*?<channel\|>/gi, '');
+  s = s.replace(/^[\s\S]*?(?:<\/(think|thinking|thought|reasoning)>|<\/\|thought>|<thought\|>|<channel\|>)/i, '');
+  s = s.replace(/^\s*(?:<(think|thinking|thought|reasoning)\b[^>]*>|<\|thought>|<\|channel>\s*thought)[\s\S]*$/gi, '');
   return s.trim();
 }
 
