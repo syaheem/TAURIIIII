@@ -1375,6 +1375,88 @@ function attachImageToMessages(messages, imageDataUrl) {
     return cloned;
 }
 
+// Detect when a transport silently dropped the image and the model tells us it cannot see any photo (v3.13.1)
+function isImageNotSeenResponse(text) {
+    const s = String(text || '').trim();
+    if (!s) return true;
+    const patterns = [
+        /\bNO_IMAGE_VISIBLE\b/i,
+        /\b(?:i\s+)?(?:can(?:'t|not)|am\s+unable\s+to|don't|do\s+not|could\s*n't|couldn't)\s+(?:actually\s+)?(?:see|view|access|load|inspect|process|receive)\s+(?:any|an|the|this|your)?\s*(?:image|photo|picture|pic|visual|attachment)s?\b/i,
+        /\b(?:no|there(?:'s|\s+is|\s+was)?\s+no)\s+(?:image|photo|picture|pic|visual|attachment)\s+(?:was\s+)?(?:attached|provided|uploaded|included|sent|received|visible|found|given|here|in\s+this\s+message)\b/i,
+        /\b(?:please|could\s+you|kindly)\s+(?:attach|upload|share|send|provide|include)\s+(?:an?|the)\s+(?:image|photo|picture)\b/i,
+        /\b(?:the\s+)?(?:image|photo|picture)\s+(?:didn't|did\s+not|wasn't|was\s+not)\s+(?:come\s+through|attach|load|upload|appear|get\s+sent)\b/i,
+        /\b(?:i\s+am|i'm)\s+(?:a\s+)?text[- ]only\b/i,
+        /\b(?:cannot|can't)\s+process\s+images?\b/i,
+        /\b(?:tiada|tak\s+ada|tidak\s+ada|tak\s+nampak|tidak\s+dapat\s+melihat)\s+(?:gambar|foto|imej)\b/i,
+    ];
+    return patterns.some((re) => re.test(s));
+}
+
+function getInlineImageSettingTargets(ctx) {
+    const targets = [];
+    const seen = new Set();
+    const add = (obj) => {
+        if (obj && typeof obj === 'object' && !seen.has(obj)) {
+            seen.add(obj);
+            targets.push(obj);
+        }
+    };
+    add(ctx?.chatCompletionSettings);
+    add(ctx?.oai_settings);
+    if (typeof window !== 'undefined') add(window.oai_settings);
+    return targets;
+}
+
+function isInlineImagesEnabled(ctx) {
+    return getInlineImageSettingTargets(ctx).some((t) => Boolean(t.image_inlining));
+}
+
+async function withTempInlineImages(ctx, fn) {
+    const targets = getInlineImageSettingTargets(ctx);
+    const prev = targets.map((t) => ({
+        target: t,
+        hadKey: Object.prototype.hasOwnProperty.call(t, 'image_inlining'),
+        val: t.image_inlining,
+    }));
+    try {
+        for (const item of prev) {
+            if (!item.val) item.target.image_inlining = true;
+        }
+        return await fn();
+    } finally {
+        for (const item of prev) {
+            if (item.hadKey) item.target.image_inlining = item.val;
+            else delete item.target.image_inlining;
+        }
+    }
+}
+
+function createVisionDiagnosticImageDataUrl() {
+    if (typeof document !== 'undefined') {
+        try {
+            const c = document.createElement('canvas');
+            c.width = 160;
+            c.height = 160;
+            const g = c.getContext('2d');
+            if (g) {
+                g.fillStyle = '#e11d48';
+                g.fillRect(0, 0, 160, 160);
+                g.strokeStyle = '#ffffff';
+                g.lineWidth = 10;
+                g.strokeRect(10, 10, 140, 140);
+                g.fillStyle = '#ffffff';
+                g.font = 'bold 96px sans-serif';
+                g.textAlign = 'center';
+                g.textBaseline = 'middle';
+                g.fillText('7', 80, 86);
+                return c.toDataURL('image/jpeg', 0.9);
+            }
+        } catch (_) {}
+    }
+    // 1x1 red PNG fallback in non-canvas environments
+    return 'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==';
+}
+
 async function callLLM(systemPrompt, userPrompt, responseLength = 420, options = {}) {
     const ctx = getCtx();
     if (!ctx) throw new Error('TauriTavern context unavailable.');
@@ -1388,8 +1470,9 @@ async function callLLM(systemPrompt, userPrompt, responseLength = 420, options =
     const strictJson = Boolean(options?.strictJson);
     const includeRecentChat = options?.includeRecentChat !== false;
     const continuationPrefill = String(options?.continuationPrefill || '');
+    const requireVision = Boolean(options?.requireVision);
     const rawImageDataUrl = options?.imageDataUrl ? String(options.imageDataUrl) : '';
-    const visionImageUrl = (rawImageDataUrl && settings.useVisionCaptioning !== false)
+    const visionImageUrl = (rawImageDataUrl && (requireVision || settings.useVisionCaptioning !== false))
         ? await prepareVisionImageDataUrl(rawImageDataUrl)
         : '';
 
@@ -1426,7 +1509,7 @@ async function callLLM(systemPrompt, userPrompt, responseLength = 420, options =
 
         let sawRefusal = false;
 
-        const runStructuredMainApi = async ({ postChatAfterUser, allowPrefill, pathName, prevErrNote = '', forceContinuation = '' }) => {
+        const runStructuredMainApi = async ({ postChatAfterUser, allowPrefill, pathName, prevErrNote = '', forceContinuation = '', visionMode = 'auto' }) => {
             if (typeof ctx.generateRaw !== 'function') return { text: '', err: new Error('generateRaw unavailable') };
             const baseMessages = buildStructuredPresetMessages(ctx, preset, systemPrompt, userPrompt, {
                 postChatAfterUser,
@@ -1436,12 +1519,16 @@ async function callLLM(systemPrompt, userPrompt, responseLength = 420, options =
                 uncensoredMode,
                 continuationPrefill: forceContinuation,
             });
-            const attempts = visionImageUrl
-                ? [
-                    { msgs: attachImageToMessages(baseMessages, visionImageUrl), withVision: true },
-                    { msgs: baseMessages, withVision: false },
-                ]
-                : [{ msgs: baseMessages, withVision: false }];
+            const attempts = visionMode === 'only'
+                ? (visionImageUrl ? [{ msgs: attachImageToMessages(baseMessages, visionImageUrl), withVision: true }] : [])
+                : visionMode === 'off'
+                    ? [{ msgs: baseMessages, withVision: false }]
+                    : (visionImageUrl
+                        ? [
+                            { msgs: attachImageToMessages(baseMessages, visionImageUrl), withVision: true },
+                            { msgs: baseMessages, withVision: false },
+                        ]
+                        : [{ msgs: baseMessages, withVision: false }]);
 
             let lastAttemptErr = null;
             for (const attempt of attempts) {
@@ -1458,6 +1545,10 @@ async function callLLM(systemPrompt, userPrompt, responseLength = 420, options =
                         presetPrefill: allowPrefill ? effectivePrefill : '',
                     });
                     if (checked.refused) sawRefusal = true;
+                    if (checked.text && attempt.withVision && isImageNotSeenResponse(checked.text)) {
+                        lastAttemptErr = new Error('Model reported it could not see the attached image.');
+                        continue;
+                    }
                     if (checked.text) {
                         recordRun(pathName, prevErrNote, attempt.withVision);
                         return { text: checked.text, err: null };
@@ -1470,7 +1561,7 @@ async function callLLM(systemPrompt, userPrompt, responseLength = 420, options =
             return { text: '', err: lastAttemptErr || new Error('Structured Main API call failed.') };
         };
 
-        const runRoleAlternatingMainApi = async ({ allowPrefill, pathName = 'main_api_role_safe', prevErrNote = '', forceContinuation = '' }) => {
+        const runRoleAlternatingMainApi = async ({ allowPrefill, pathName = 'main_api_role_safe', prevErrNote = '', forceContinuation = '', visionMode = 'auto' }) => {
             if (typeof ctx.generateRaw !== 'function') return { text: '', err: new Error('generateRaw unavailable') };
             const baseMessages = buildRoleAlternatingMessages(ctx, preset, systemPrompt, userPrompt, {
                 allowPrefill,
@@ -1478,12 +1569,16 @@ async function callLLM(systemPrompt, userPrompt, responseLength = 420, options =
                 continuationPrefill: forceContinuation,
             });
             const usedPrefill = allowPrefill ? (forceContinuation || effectivePrefill || '') : '';
-            const attempts = visionImageUrl
-                ? [
-                    { msgs: attachImageToMessages(baseMessages, visionImageUrl), withVision: true },
-                    { msgs: baseMessages, withVision: false },
-                ]
-                : [{ msgs: baseMessages, withVision: false }];
+            const attempts = visionMode === 'only'
+                ? (visionImageUrl ? [{ msgs: attachImageToMessages(baseMessages, visionImageUrl), withVision: true }] : [])
+                : visionMode === 'off'
+                    ? [{ msgs: baseMessages, withVision: false }]
+                    : (visionImageUrl
+                        ? [
+                            { msgs: attachImageToMessages(baseMessages, visionImageUrl), withVision: true },
+                            { msgs: baseMessages, withVision: false },
+                        ]
+                        : [{ msgs: baseMessages, withVision: false }]);
 
             let lastAttemptErr = null;
             for (const attempt of attempts) {
@@ -1500,6 +1595,10 @@ async function callLLM(systemPrompt, userPrompt, responseLength = 420, options =
                         presetPrefill: usedPrefill,
                     });
                     if (checked.refused) sawRefusal = true;
+                    if (checked.text && attempt.withVision && isImageNotSeenResponse(checked.text)) {
+                        lastAttemptErr = new Error('Model reported it could not see the attached image.');
+                        continue;
+                    }
                     if (checked.text) {
                         recordRun(pathName, prevErrNote, attempt.withVision);
                         return { text: checked.text, err: null };
@@ -1546,33 +1645,46 @@ async function callLLM(systemPrompt, userPrompt, responseLength = 420, options =
             }
         };
 
-        const runQuietMainApi = async (prevErrNote = '') => {
+        const runQuietMainApi = async (prevErrNote = '', visionMode = 'auto') => {
             if (typeof ctx.generateQuietPrompt !== 'function') return { text: '', err: new Error('generateQuietPrompt unavailable') };
-            const tryModes = visionImageUrl ? [true, false] : [false];
+            const tryModes = visionMode === 'only'
+                ? (visionImageUrl ? [true] : [])
+                : visionMode === 'off'
+                    ? [false]
+                    : (visionImageUrl ? [true, false] : [false]);
             let lastQuietErr = null;
             for (const withVision of tryModes) {
                 try {
-                    let out;
-                    const quietPayload = {
-                        quietPrompt: quietTaskPrompt,
-                        skipWIAN: false,
-                        quietToLoud: false,
-                        responseLength: null,
-                        removeReasoning: true,
-                    };
-                    if (withVision) quietPayload.quietImage = visionImageUrl;
-                    try {
-                        out = await ctx.generateQuietPrompt(quietPayload);
-                    } catch (sigErr) {
-                        // Fallback for older SillyTavern/TauriTavern forks expecting positional (quietPrompt, quietToLoud, skipWIAN)
-                        if (sigErr instanceof TypeError && !withVision) {
-                            out = await ctx.generateQuietPrompt(quietTaskPrompt, false, false);
-                        } else {
+                    const invokeQuiet = async () => {
+                        const quietPayload = {
+                            quietPrompt: quietTaskPrompt,
+                            skipWIAN: false,
+                            quietToLoud: false,
+                            responseLength: null,
+                            removeReasoning: true,
+                        };
+                        if (withVision) quietPayload.quietImage = visionImageUrl;
+                        try {
+                            return await ctx.generateQuietPrompt(quietPayload);
+                        } catch (sigErr) {
+                            // Fallback for older SillyTavern/TauriTavern forks expecting positional args
+                            if (sigErr instanceof TypeError) {
+                                return withVision
+                                    ? await ctx.generateQuietPrompt(quietTaskPrompt, false, false, visionImageUrl)
+                                    : await ctx.generateQuietPrompt(quietTaskPrompt, false, false);
+                            }
                             throw sigErr;
                         }
-                    }
+                    };
+                    const out = withVision
+                        ? await withTempInlineImages(ctx, invokeQuiet)
+                        : await invokeQuiet();
                     const checked = finalizeLLMOutput(out, { strictJson });
                     if (checked.refused) sawRefusal = true;
+                    if (checked.text && withVision && isImageNotSeenResponse(checked.text)) {
+                        lastQuietErr = new Error('Native quiet prompt did not deliver the image to the model.');
+                        continue;
+                    }
                     if (checked.text) {
                         recordRun('quiet', prevErrNote, withVision);
                         return { text: checked.text, err: null };
@@ -1588,13 +1700,54 @@ async function callLLM(systemPrompt, userPrompt, responseLength = 420, options =
         let lastErr = null;
         const preferRawFirst = settings.presetRoutingMode === 'raw_first' && preferPresetSandwich && preset.enabledCount > 0 && typeof ctx.generateRaw === 'function';
 
+        // VISION-FIRST MULTIMODAL ROUTING (v3.13.1):
+        // Exhaust ALL multimodal transports FIRST (native quietImage with temporary image_inlining=true,
+        // then OpenAI multimodal generateRaw image_url structured & role-safe) BEFORE ever falling back to text-only!
+        if (visionImageUrl) {
+            if (!preferRawFirst) {
+                const rQuietVis = await runQuietMainApi('', 'only');
+                if (rQuietVis.text) return rQuietVis.text;
+                lastErr = rQuietVis.err || lastErr;
+            }
+            if (typeof ctx.generateRaw === 'function') {
+                const rStructVis = await runStructuredMainApi({
+                    postChatAfterUser: false,
+                    allowPrefill: false,
+                    pathName: 'main_api_preset_raw',
+                    prevErrNote: lastErr?.message || '',
+                    visionMode: 'only',
+                });
+                if (rStructVis.text) return rStructVis.text;
+                lastErr = rStructVis.err || lastErr;
+
+                const rRoleVis = await runRoleAlternatingMainApi({
+                    allowPrefill: false,
+                    pathName: 'main_api_role_safe',
+                    prevErrNote: lastErr?.message || '',
+                    visionMode: 'only',
+                });
+                if (rRoleVis.text) return rRoleVis.text;
+                lastErr = rRoleVis.err || lastErr;
+            }
+            if (preferRawFirst) {
+                const rQuietVisLate = await runQuietMainApi(lastErr?.message || '', 'only');
+                if (rQuietVisLate.text) return rQuietVisLate.text;
+                lastErr = rQuietVisLate.err || lastErr;
+            }
+            if (requireVision) {
+                throw new Error(
+                    'Gemma 4 Vision could not see the attached image. Ensure your local Gemma 4 server has its vision projector (mmproj) loaded and "Send inline images" is enabled in TauriTavern.'
+                );
+            }
+        }
+
         if (!preferRawFirst) {
             // PRIMARY DEFAULT PATH (v3.12.0): ALWAYS route through TauriTavern's native active Chat Completion Preset pipeline
             // (`generateQuietPrompt`) FIRST so 100% of the user's live preset (toggles, prompt_order 100001, multi-role entries,
             // depth injections, {{setvar}}/{{getvar}} macros, World Info, Character Card, and sampler settings) runs natively!
-            const rQuiet = await runQuietMainApi();
+            const rQuiet = await runQuietMainApi(lastErr?.message || '', 'off');
             if (rQuiet.text) return rQuiet.text;
-            lastErr = rQuiet.err;
+            lastErr = rQuiet.err || lastErr;
         }
 
         // Full preset-reconstructed Main API fallbacks (or primary when user explicitly selects "Raw Preset Sandwich first")
@@ -1607,6 +1760,7 @@ async function callLLM(systemPrompt, userPrompt, responseLength = 420, options =
                 allowPrefill: true,
                 pathName: 'main_api_preset_raw',
                 prevErrNote: lastErr?.message || '',
+                visionMode: 'off',
             });
             if (r1.text) return r1.text;
             lastErr = r1.err || lastErr;
@@ -1618,6 +1772,7 @@ async function callLLM(systemPrompt, userPrompt, responseLength = 420, options =
                     allowPrefill: false,
                     pathName: 'main_api_preset_raw',
                     prevErrNote: lastErr?.message || '',
+                    visionMode: 'off',
                 });
                 if (r1b.text) return r1b.text;
                 lastErr = r1b.err || lastErr;
@@ -1628,6 +1783,7 @@ async function callLLM(systemPrompt, userPrompt, responseLength = 420, options =
                 allowPrefill: true,
                 pathName: 'main_api_role_safe',
                 prevErrNote: lastErr?.message || '',
+                visionMode: 'off',
             });
             if (r1g.text) return r1g.text;
             lastErr = r1g.err || lastErr;
@@ -1653,7 +1809,7 @@ async function callLLM(systemPrompt, userPrompt, responseLength = 420, options =
 
             // 3. If raw-first mode failed, still try TauriTavern's native quiet pipeline before giving up
             if (preferRawFirst) {
-                const r2 = await runQuietMainApi(lastErr?.message || '');
+                const r2 = await runQuietMainApi(lastErr?.message || '', 'off');
                 if (r2.text) return r2.text;
                 lastErr = r2.err || lastErr;
             }
@@ -1664,6 +1820,7 @@ async function callLLM(systemPrompt, userPrompt, responseLength = 420, options =
                 allowPrefill: false,
                 pathName: 'raw_preset',
                 prevErrNote: lastErr?.message || '',
+                visionMode: 'off',
             });
             if (r3.text) return r3.text;
             lastErr = r3.err || lastErr;
@@ -1673,6 +1830,7 @@ async function callLLM(systemPrompt, userPrompt, responseLength = 420, options =
                 allowPrefill: !strictJson,
                 pathName: 'raw_preset',
                 prevErrNote: lastErr?.message || '',
+                visionMode: 'off',
             });
             if (rStruct.text) return rStruct.text;
             lastErr = rStruct.err || lastErr;
@@ -1681,6 +1839,7 @@ async function callLLM(systemPrompt, userPrompt, responseLength = 420, options =
                 allowPrefill: !strictJson,
                 pathName: 'main_api_role_safe',
                 prevErrNote: lastErr?.message || '',
+                visionMode: 'off',
             });
             if (rRoleSafe.text) return rRoleSafe.text;
             lastErr = rRoleSafe.err || lastErr;
@@ -1704,6 +1863,7 @@ async function callLLM(systemPrompt, userPrompt, responseLength = 420, options =
                 pathName: 'main_api_prefill_retry',
                 prevErrNote: lastErr?.message || '',
                 forceContinuation: visibleStarter,
+                visionMode: 'off',
             });
             if (rContStruct.text) return rContStruct.text;
 
@@ -1712,6 +1872,7 @@ async function callLLM(systemPrompt, userPrompt, responseLength = 420, options =
                 pathName: 'main_api_prefill_retry',
                 prevErrNote: lastErr?.message || '',
                 forceContinuation: visibleStarter,
+                visionMode: 'off',
             });
             if (rContRoleSafe.text) return rContRoleSafe.text;
 
@@ -1758,6 +1919,43 @@ async function callLLM(systemPrompt, userPrompt, responseLength = 420, options =
     // Non-preset lightweight path (only when user explicitly unchecked "Run AI prompts through active Chat Completion preset")
     let lastErr = null;
     if (typeof ctx.generateRaw === 'function') {
+        if (visionImageUrl) {
+            try {
+                const mmMsgs = attachImageToMessages([
+                    ...(systemPrompt ? [{ role: 'system', content: systemPrompt }] : []),
+                    { role: 'user', content: userPrompt },
+                ], visionImageUrl);
+                const out = await ctx.generateRaw({
+                    prompt: mmMsgs,
+                    api: mainApi,
+                    responseLength,
+                    trimNames: false,
+                });
+                const text = stripReasoningBlocks(out);
+                if (text.length > 0 && !isImageNotSeenResponse(text)) {
+                    state.lastPresetRun = {
+                        path: 'raw_plain',
+                        apiMode: String(mainApi || 'unknown'),
+                        presetName: 'Preset bypassed (Setting off)',
+                        enabledCount: 0,
+                        totalChars: 0,
+                        orderSourceId: null,
+                        usedVision: true,
+                        timestamp: Date.now(),
+                        errorNote: '',
+                    };
+                    return text;
+                }
+                lastErr = new Error('Model reported it could not see the attached image.');
+            } catch (err) {
+                lastErr = err;
+            }
+            if (requireVision) {
+                throw new Error(
+                    'Gemma 4 Vision could not see the attached image. Ensure your local Gemma 4 server has its vision projector (mmproj) loaded and "Send inline images" is enabled in TauriTavern.'
+                );
+            }
+        }
         try {
             const out = await ctx.generateRaw({
                 prompt: userPrompt,
@@ -1775,6 +1973,7 @@ async function callLLM(systemPrompt, userPrompt, responseLength = 420, options =
                     enabledCount: 0,
                     totalChars: 0,
                     orderSourceId: null,
+                    usedVision: false,
                     timestamp: Date.now(),
                     errorNote: '',
                 };
@@ -2087,44 +2286,61 @@ function extractPhotoVisualSummary(item, maxChars = 360) {
         .slice(0, maxChars);
 }
 
-// Gemma 4 31B Native Vision Image Captioner (v3.13.0):
+// Gemma 4 31B Native Vision Image Captioner (v3.13.1):
 // Inspects the ACTUAL rendered or user-uploaded image pixels via Gemma 4 multimodal input,
-// caches `item.visionDesc` for zero-latency reuse across comments/replies/stories,
+// rejects silent image-drop responses (NO_IMAGE_VISIBLE / "I can't see any image"),
+// caches valid `item.visionDesc` for zero-latency reuse across comments/replies/stories,
 // and falls back gracefully to `extractPhotoVisualSummary(item)` on text-only models.
-async function inspectImageWithVision(item, hint = '') {
+async function inspectImageWithVision(item, hint = '', opts = {}) {
     if (!item) return '';
-    if (typeof item === 'object' && item.visionDesc && String(item.visionDesc).trim().length > 10) {
+    const forceRefresh = Boolean(opts?.forceRefresh);
+    const throwOnFailure = Boolean(opts?.throwOnFailure);
+    if (!forceRefresh && typeof item === 'object' && item.visionDesc && String(item.visionDesc).trim().length > 10 && !isImageNotSeenResponse(item.visionDesc)) {
         return String(item.visionDesc).trim();
+    }
+    if (forceRefresh && typeof item === 'object') {
+        item.visionDesc = '';
     }
     const promptFallback = typeof item === 'object' ? extractPhotoVisualSummary(item, 360) : '';
     const dataUrl = typeof item === 'string' ? item : String(item?.dataUrl || '');
     const settings = getSettings();
     if (settings.useVisionCaptioning === false || !dataUrl || !dataUrl.startsWith('data:image/')) {
+        if (throwOnFailure) {
+            throw new Error(settings.useVisionCaptioning === false
+                ? 'Gemma 4 Vision Captioning is turned off in Settings.'
+                : 'No image data available to inspect.');
+        }
         return promptFallback;
     }
 
-    const sys = `You are a sharp visual observer inspecting an Instagram photo for a multimodal AI companion.
-Describe in 2–3 concrete, plain-English sentences ONLY what is actually visible in the image: setting/background, lighting/time of day, outfit/attire/accessories, body pose/action, objects/food/props, and overall mood/vibe.
-Be direct and specific so captions, comments, and replies can react to real visual details. Output ONLY the plain description (no markdown, no bullets, no preamble).`;
+    const sys = `[IMAGE PIXEL INSPECTION ONLY — IGNORE PREVIOUS CHAT SCENES]
+You are inspecting the attached photo directly.
+Describe in 2–3 concrete, plain-English sentences ONLY what is actually visible in the attached image pixels: subject(s), outfit/attire/accessories, pose/action, setting/background, lighting/colors, and objects/props.
+Do NOT guess or invent details from chat history or text.
+If NO image is attached or you cannot see an image, reply ONLY with: NO_IMAGE_VISIBLE
+Output ONLY the plain description (no markdown, no bullets, no preamble).`;
 
-    const user = [
-        'Describe the exact concrete visual details you see in this photo.',
-        hint ? `Caption / context hint: "${String(hint).slice(0, 200)}"` : '',
-    ].filter(Boolean).join('\n');
+    const user = 'Describe the exact concrete visual details you actually see in the attached image pixels.';
 
     try {
-        const raw = await callLLM(sys, user, 180, {
+        const raw = await callLLM(sys, user, 200, {
             preferPresetSandwich: true,
             strictJson: false,
             includeRecentChat: false,
             imageDataUrl: dataUrl,
+            requireVision: true,
         });
         const cleaned = stripReasoningBlocks(raw).replace(/^["'`]+|["'`]+$/g, '').trim().slice(0, 420);
-        if (cleaned.length >= 12) {
+        if (cleaned.length >= 12 && !isImageNotSeenResponse(cleaned)) {
             if (typeof item === 'object') item.visionDesc = cleaned;
             return cleaned;
         }
-    } catch (_) {}
+        if (throwOnFailure) {
+            throw new Error('Gemma 4 Vision returned no visible image description. Check your local Gemma 4 mmproj vision projector.');
+        }
+    } catch (err) {
+        if (throwOnFailure) throw err;
+    }
     return promptFallback;
 }
 
@@ -3733,7 +3949,7 @@ function openUserPostModal(ig, defaultFormat = 'post') {
         statusEl.className = 'crp-status';
         try {
             const tempItem = { dataUrl: uploadedDataUrl, visionDesc: '' };
-            const desc = await inspectImageWithVision(tempItem, backdrop.querySelector('#crp-up-caption').value.trim());
+            const desc = await inspectImageWithVision(tempItem, '', { forceRefresh: true, throwOnFailure: true });
             uploadedVisionDesc = tempItem.visionDesc || desc || '';
             const cap = await callLLM(
                 `Write ONE casual, realistic Instagram ${chosenFormat === 'story' ? 'story' : 'post'} caption (1-2 short natural sentences) from ${userInfo.name}'s POV reacting to the attached photo. Output ONLY the caption text.`,
@@ -3743,7 +3959,7 @@ function openUserPostModal(ig, defaultFormat = 'post') {
             );
             const cleanCap = stripReasoningBlocks(cap).replace(/^["'`]+|["'`]+$/g, '').trim();
             if (cleanCap) backdrop.querySelector('#crp-up-caption').value = cleanCap;
-            statusEl.textContent = uploadedVisionDesc ? `👁️ Vision saw: ${uploadedVisionDesc.slice(0, 120)}` : 'Caption generated from your photo!';
+            statusEl.textContent = uploadedVisionDesc ? `👁️ Vision saw: ${uploadedVisionDesc.slice(0, 140)}` : 'Caption generated from your photo!';
             statusEl.className = 'crp-status ok';
         } catch (err) {
             statusEl.textContent = `Vision caption failed: ${err?.message || err}`;
@@ -4926,7 +5142,7 @@ function buildDraftCardElement(ig, draft, isLatest) {
         b.disabled = true;
         b.textContent = '👁️ Seeing...';
         try {
-            await inspectImageWithVision(draft, draft.caption || '');
+            await inspectImageWithVision(draft, '', { forceRefresh: true, throwOnFailure: true });
             const cap = await generateCaptionForScene(draft.visionDesc || draft.prompt || '', draft.format || 'post', draft.dataUrl);
             if (cap) {
                 draft.caption = cap;
@@ -5122,6 +5338,7 @@ function renderSettingsTab(main, ig, settings) {
                 <span class="crp-preset-name">${escHtml(p.presetName)}</span>
                 <div class="crp-row" style="gap:6px;">
                     <button type="button" class="crp-btn crp-btn-sm" id="crp-ig-preset-test">🧪 Test Preset</button>
+                    <button type="button" class="crp-btn crp-btn-sm" id="crp-ig-vision-test" title="Send a deterministic red square with the number 7 to verify Gemma 4 actually sees image pixels">👁️ Test Vision</button>
                     <button type="button" class="crp-btn crp-btn-sm" id="crp-ig-preset-refresh">Refresh</button>
                 </div>
             </div>
@@ -5133,6 +5350,7 @@ function renderSettingsTab(main, ig, settings) {
                 <span>Prefill: ${effectivePrefill ? `Active (${effectivePrefill.length}c)` : 'None in preset'}</span>
                 <span>Full Size: ${p.totalChars.toLocaleString()} chars</span>
                 <span>Reasoning: ${p.hasReasoningEnabled ? 'Detected (token cap lifted)' : 'Standard'}</span>
+                <span>Inline Images: ${isInlineImagesEnabled(ctx) ? 'On' : 'Off (auto-boosted on Vision)'}</span>
                 <span>Vision: ${settings.useVisionCaptioning !== false ? (run?.usedVision ? 'Active (Image Seen)' : 'Enabled') : 'Off'}</span>
                 <span>Face Lock: ${settings.strictFaceFreeze !== false ? '🔒 Frozen' : 'Standard'}</span>
                 <span>Last Run: ${escHtml(pathLabel)}</span>
@@ -5167,6 +5385,34 @@ function renderSettingsTab(main, ig, settings) {
                 }
             } catch (err) {
                 if (outEl) { outEl.textContent = `Preset test failed: ${err.message}`; outEl.style.color = '#ff8e99'; }
+            }
+        });
+        box.querySelector('#crp-ig-vision-test')?.addEventListener('click', async () => {
+            const outEl = box.querySelector('#crp-ig-preset-test-out');
+            if (outEl) { outEl.textContent = 'Sending test image (red square with "7") to Gemma 4 Vision...'; outEl.style.color = '#a8a8a8'; }
+            try {
+                const testImg = createVisionDiagnosticImageDataUrl();
+                const reply = await callLLM(
+                    '[VISION DIAGNOSTIC] Look ONLY at the attached image pixels and answer in ONE short sentence. If no image is attached or visible to you, reply ONLY with: NO_IMAGE_VISIBLE',
+                    'What background color is the square in this image, and what single digit is drawn in the center?',
+                    80,
+                    { preferPresetSandwich: true, strictJson: false, includeRecentChat: false, imageDataUrl: testImg, requireVision: true },
+                );
+                renderPresetDiag();
+                const updatedOut = wrap.querySelector('#crp-ig-preset-test-out');
+                const matched = /(red|crimson|merah)/i.test(reply) && /(7|seven|tujuh)/i.test(reply);
+                if (updatedOut) {
+                    updatedOut.textContent = matched
+                        ? `👁️ VISION CONFIRMED (${state.lastPresetRun?.path || 'active'}): "${reply.slice(0, 120)}"`
+                        : `👁️ Reply via ${state.lastPresetRun?.path || 'active'} (expected red + 7): "${reply.slice(0, 120)}"`;
+                    updatedOut.style.color = matched ? '#7ee2a8' : '#f5b971';
+                }
+            } catch (err) {
+                const updatedOut = wrap.querySelector('#crp-ig-preset-test-out') || outEl;
+                if (updatedOut) {
+                    updatedOut.textContent = `Vision test failed: ${err.message}`;
+                    updatedOut.style.color = '#ff8e99';
+                }
             }
         });
     };
@@ -5322,7 +5568,7 @@ function init() {
         registerChatHook();
     });
     obs.observe(document.body, { childList: true, subtree: true });
-    console.log('[CharGram / ComfyUI Ref Picker] Loaded v3.13.0.');
+    console.log('[CharGram / ComfyUI Ref Picker] Loaded v3.13.1.');
 }
 
 if (document.readyState === 'loading') {

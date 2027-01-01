@@ -93,6 +93,7 @@ function loadPatchedExtensionFns(mockCtx: Record<string, unknown>, mockSettings:
     inspectImageWithVision,
     attachImageToMessages,
     prepareVisionImageDataUrl,
+    isImageNotSeenResponse,
     DEFAULT_SETTINGS,
     NEGATIVE_TURBO_PROMPT,
     NEGATIVE_DETAIL_PROMPT,
@@ -1602,11 +1603,114 @@ test('ACTUAL extension/index.js v3.13.0 obeys user comment direction bluntly wit
   assert.ok(quietCalls[1].quietPrompt.includes(customDir), 'generateCharRepliesBatch must receive the thread comment direction');
 });
 
+test('ACTUAL extension/index.js v3.13.1 fixes silent Vision drops via temp image_inlining, image-not-seen multimodal fallback, and no blind caching', async () => {
+  const sampleImg = 'data:image/jpeg;base64,/9j/4AAQSkZJRgABAQAAAQABAAD/2wBDAA==';
 
+  // 1) Temporary image_inlining=true guard during generateQuietPrompt({ quietImage }) and exact restoration afterward
+  let sawInliningDuringQuiet = false;
+  const ctxInliningOff: any = {
+    mainApi: 'openai',
+    name1: 'Syaheem',
+    name2: 'Alin',
+    chat: [],
+    extensionSettings: {},
+    chatCompletionSettings: {
+      image_inlining: false,
+      prompt_order: [{ character_id: 100001, order: [{ identifier: 'main', enabled: true }] }],
+      prompts: [{ identifier: 'main', name: 'Main', role: 'system', content: 'Preset active.' }],
+    },
+    generateQuietPrompt: async (opts: any) => {
+      sawInliningDuringQuiet = Boolean(ctxInliningOff.chatCompletionSettings.image_inlining);
+      if (opts.quietImage && ctxInliningOff.chatCompletionSettings.image_inlining) {
+        return 'A woman in a dark emerald kebaya standing under warm lantern light holding a ceramic mug.';
+      }
+      return 'NO_IMAGE_VISIBLE';
+    },
+  };
+  const extInlining = loadPatchedExtensionFns(ctxInliningOff, { useActivePreset: true, useVisionCaptioning: true });
+  const post1: any = { id: 'p_vis1', dataUrl: sampleImg, caption: 'Evening tea', prompt: 'fallback prompt', visionDesc: '' };
+  const desc1 = await extInlining.inspectImageWithVision(post1);
+  assert.equal(sawInliningDuringQuiet, true, 'Must temporarily set chatCompletionSettings.image_inlining=true during Vision quiet call');
+  assert.equal(ctxInliningOff.chatCompletionSettings.image_inlining, false, 'Must restore original image_inlining=false immediately after call');
+  assert.ok(desc1.includes('emerald kebaya'), 'Vision must succeed once image_inlining is enabled');
+  assert.equal(post1.visionDesc, desc1);
 
+  // 2) If generateQuietPrompt silently drops quietImage and replies "I cannot see any image",
+  //    callLLM detects isImageNotSeenResponse and escalates to OpenAI multimodal generateRaw (image_url)!
+  const rawCalls: any[] = [];
+  const ctxQuietDropsImage: any = {
+    mainApi: 'openai',
+    name1: 'Syaheem',
+    name2: 'Alin',
+    chat: [],
+    extensionSettings: {},
+    chatCompletionSettings: {
+      image_inlining: false,
+      prompt_order: [{ character_id: 100001, order: [{ identifier: 'main', enabled: true }] }],
+      prompts: [{ identifier: 'main', name: 'Main', role: 'system', content: 'Preset active.' }],
+    },
+    generateQuietPrompt: async () => {
+      return "I'm sorry, I can't see any image attached to your message.";
+    },
+    generateRaw: async (opts: any) => {
+      rawCalls.push(opts);
+      const hasImagePart = Array.isArray(opts.prompt) && opts.prompt.some(
+        (m: any) => Array.isArray(m.content) && m.content.some((p: any) => p.type === 'image_url' && p.image_url?.url === sampleImg),
+      );
+      if (hasImagePart) {
+        return 'A sunlit wooden balcony with two iced lattes and a folded linen jacket over a chair.';
+      }
+      return 'NO_IMAGE_VISIBLE';
+    },
+  };
+  const extEscalate = loadPatchedExtensionFns(ctxQuietDropsImage, { useActivePreset: true, useVisionCaptioning: true });
+  const post2: any = { id: 'p_vis2', dataUrl: sampleImg, caption: 'Morning', prompt: 'old prompt', visionDesc: '' };
+  const desc2 = await extEscalate.inspectImageWithVision(post2);
+  assert.equal(rawCalls.length, 1, 'Must escalate to multimodal generateRaw when quiet transport reports image not seen');
+  assert.ok(desc2.includes('two iced lattes'), 'Escalated multimodal generateRaw must return real image description');
+  assert.equal(post2.visionDesc, desc2);
+  assert.equal(extEscalate.state.lastPresetRun.usedVision, true);
+  assert.equal(extEscalate.state.lastPresetRun.path, 'main_api_preset_raw');
 
+  // 3) If ALL transports cannot see the image (e.g. missing mmproj), NEVER cache blind text into post.visionDesc!
+  const ctxBlindAll: any = {
+    mainApi: 'openai',
+    name1: 'Syaheem',
+    name2: 'Alin',
+    chat: [],
+    extensionSettings: {},
+    chatCompletionSettings: {
+      prompt_order: [{ character_id: 100001, order: [{ identifier: 'main', enabled: true }] }],
+      prompts: [{ identifier: 'main', name: 'Main', role: 'system', content: 'Preset active.' }],
+    },
+    generateQuietPrompt: async () => 'NO_IMAGE_VISIBLE',
+    generateRaw: async () => 'No image was provided in this message.',
+  };
+  const extBlind = loadPatchedExtensionFns(ctxBlindAll, { useActivePreset: true, useVisionCaptioning: true });
+  const post3: any = { id: 'p_vis3', dataUrl: sampleImg, caption: 'Beach walk', prompt: 'Walking along a quiet sunset pier in a cream linen shirt.', visionDesc: '' };
+  const desc3 = await extBlind.inspectImageWithVision(post3);
+  assert.equal(post3.visionDesc, '', 'Must NEVER cache NO_IMAGE_VISIBLE or blind text into post.visionDesc');
+  assert.ok(desc3.includes('sunset pier'), 'Background callers must gracefully fall back to extractPhotoVisualSummary');
 
+  // And with throwOnFailure: true (explicit Vision Caption button), it surfaces a clear mmproj error!
+  await assert.rejects(
+    () => extBlind.inspectImageWithVision(post3, '', { forceRefresh: true, throwOnFailure: true }),
+    /mmproj/i,
+  );
 
+  // 4) forceRefresh ignores stale cached visionDesc and replaces it with fresh Vision inspection
+  post1.visionDesc = 'Stale wrong description from earlier';
+  const refreshed = await extInlining.inspectImageWithVision(post1, '', { forceRefresh: true });
+  assert.ok(refreshed.includes('emerald kebaya'), 'forceRefresh must bypass stale cached visionDesc');
+  assert.equal(post1.visionDesc, refreshed);
 
+  // 5) Verify isImageNotSeenResponse helper & Settings Test Vision button exist
+  assert.equal(extInlining.isImageNotSeenResponse('NO_IMAGE_VISIBLE'), true);
+  assert.equal(extInlining.isImageNotSeenResponse("I can't see any photo here."), true);
+  assert.equal(extInlining.isImageNotSeenResponse('Tiada gambar dilampirkan.'), true);
+  assert.equal(extInlining.isImageNotSeenResponse('A warm kitchen with fresh pastries on a marble counter.'), false);
 
-
+  const src = fs.readFileSync(path.resolve(process.cwd(), 'index.js'), 'utf8');
+  assert.ok(src.includes('id="crp-ig-vision-test"'), 'Settings must include 1-click Test Vision button');
+  assert.ok(src.includes('Inline Images:'), 'Settings diagnostics must display Inline Images status');
+});

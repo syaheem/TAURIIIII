@@ -2,6 +2,12 @@
 
 Turn your character into a living **Instagram-style feed (`CharGram`)** powered by **Gemma 4** (or any active TauriTavern LLM) + **ComfyUI Qwen-Image-2.1**, with a persistent reference photo library and Lasso/Crop/Resize editor.
 
+## What's New in v3.13.1
+- **Fixed Gemma 4 Vision silently dropping images in TauriTavern / SillyTavern:**
+  - **Automatic temporary `image_inlining` boost:** SillyTavern/TauriTavern's `generateQuietPrompt({ quietImage })` silently drops inline images unless Chat Completion's **"Send inline images"** (`image_inlining`) is enabled. CharGram now temporarily enables `image_inlining` during Vision calls (and restores your exact prior setting immediately afterward).
+  - **Silent image-drop detection & automatic multimodal fallback:** Added `isImageNotSeenResponse` detection (`NO_IMAGE_VISIBLE`, *"I can't see any image"*, *"no image attached"*, etc.) and a Vision-first routing order so if `generateQuietPrompt` silently drops the image, CharGram immediately escalates to OpenAI multimodal `generateRaw` (`image_url`) instead of accepting or caching a blind/hallucinated reply.
+  - **Strict pixel-only inspection & `👁️ Test Vision` diagnostic:** `inspectImageWithVision` now strictly inspects pixels (ignoring unrelated chat history and never caching failed/blind text), supports `forceRefresh` on **👁️ Vision Caption**, and adds a 1-click **👁️ Test Vision** button in **Settings → Active Preset Inspector** (sending a deterministic red square with `"7"`) so you can verify your local Gemma 4 `mmproj` vision projector in seconds.
+
 ## What's New in v3.13.0
 - **Gemma 4 31B Native Vision Image Captioning & Visual Awareness:**
   - **Real pixel-level image inspection:** Gemma 4 31B is natively multimodal—CharGram now inspects actual generated photos AND your own ("Me") uploaded photos via `quietImage` / multimodal `image_url` (with automatic text-only fallback if you switch to a text-only model), caches `visionDesc` per post/story/draft, and feeds real visual details into captions, follower comments, character replies, user-post reactions, and story replies.
