@@ -358,6 +358,7 @@ let state = {
     loreSources: { chat: true, card: true, whatsapp: true, ig: true, plot: true, notes: true },
     loreWorkshop: {
         active: false,
+        mode: 'chat',
         revision: 0,
         messages: [],
         draftEntries: [],
@@ -365,6 +366,17 @@ let state = {
         busy: false,
         error: '',
     },
+    pfEditBio: false,
+    pfEditNote: false,
+    igEditingCaptionPostId: '',
+    waLastGenByChat: {},
+    loreLastGen: null,
+    waHistoryCardsOpen: false,
+    waHistoryCardsBusy: false,
+    waHistoryFloodRunning: false,
+    waHistoryFloodAbort: false,
+    waHistoryFloodProgress: '',
+    waHistoryFloodPct: 0,
     multiverse: {
         sourceType: 'current',
         sourceLabel: '',
@@ -1068,7 +1080,46 @@ function formatWaClock(ts) {
 function defaultWaData() {
     return {
         chats: [],
+        customStickers: [],
+        historyCards: [],
         lastGeneratedAt: 0,
+    };
+}
+
+function normalizeWaHistoryCard(card, idx = 0) {
+    const src = card && typeof card === 'object' ? card : {};
+    const title = String(src.title || src.name || `History Moment ${idx + 1}`).trim().slice(0, 90);
+    const hook = String(src.hook || src.summary || src.description || '').trim().slice(0, 260);
+    if (!title && !hook) return null;
+    const chatType = String(src.chatType || src.type || 'group').toLowerCase() === 'dm' ? 'dm' : 'group';
+    const chatName = String(src.chatName || src.contactName || src.groupName || (chatType === 'dm' ? 'Bestie' : 'Old Friends')).trim().slice(0, 70);
+    const participants = (Array.isArray(src.participants) ? src.participants : [])
+        .map((p) => {
+            if (typeof p === 'string') return { name: p.trim().slice(0, 50), role: '', personality: '' };
+            if (!p || typeof p !== 'object') return null;
+            const n = String(p.name || '').trim().slice(0, 50);
+            if (!n) return null;
+            return {
+                name: n,
+                role: String(p.role || '').trim().slice(0, 60),
+                personality: String(p.personality || '').trim().slice(0, 120),
+            };
+        })
+        .filter(Boolean)
+        .slice(0, 6);
+    return {
+        id: String(src.id || uid(`hc${idx}`)),
+        title: title || `History Moment ${idx + 1}`,
+        chatType,
+        chatName,
+        emoji: String(src.emoji || (chatType === 'dm' ? '💬' : '👥')).trim().slice(0, 4) || '💬',
+        timeframe: String(src.timeframe || src.dayLabel || '2 WEEKS AGO').trim().toUpperCase().slice(0, 28) || '2 WEEKS AGO',
+        hook: hook || title,
+        participants,
+        source: String(src.source || 'lorebook').trim().slice(0, 24),
+        selected: Boolean(src.selected),
+        flooded: Boolean(src.flooded),
+        createdAt: Number(src.createdAt) || Date.now(),
     };
 }
 
@@ -1378,9 +1429,14 @@ function normalizeWaData(raw, charInfo = null) {
         if (Boolean(a.pinned) !== Boolean(b.pinned)) return a.pinned ? -1 : 1;
         return (Number(b.updatedAt) || 0) - (Number(a.updatedAt) || 0);
     });
+    const historyCards = (Array.isArray(src.historyCards) ? src.historyCards : [])
+        .map((c, i) => normalizeWaHistoryCard(c, i))
+        .filter(Boolean)
+        .slice(0, 24);
     return {
         chats,
         customStickers,
+        historyCards,
         lastGeneratedAt: Number(src.lastGeneratedAt) || 0,
     };
 }
@@ -1850,11 +1906,17 @@ function exportLorebookToTauriTavernJson(entries, bookName = 'CharGram Smart Lor
 
 function importTauriTavernLorebookJson(rawText) {
     const parsed = typeof rawText === 'string' ? JSON.parse(rawText) : rawText;
-    const rawEntries = Array.isArray(parsed?.entries)
-        ? parsed.entries
-        : (parsed?.entries && typeof parsed.entries === 'object'
-            ? Object.values(parsed.entries)
-            : (Array.isArray(parsed) ? parsed : []));
+    const candidateEntries = parsed?.entries
+        ?? parsed?.data?.character_book?.entries
+        ?? parsed?.character_book?.entries
+        ?? parsed?.world_info?.entries
+        ?? parsed?.worldInfo?.entries
+        ?? parsed;
+    const rawEntries = Array.isArray(candidateEntries)
+        ? candidateEntries
+        : (candidateEntries && typeof candidateEntries === 'object'
+            ? Object.values(candidateEntries)
+            : []);
     return normalizeLorebookList(rawEntries.map((e, i) => {
         const rawTitle = String(e?.comment || e?.title || e?.name || `Imported Entry ${i + 1}`).trim();
         const catMatch = rawTitle.match(/^\[([^\]]+)\]\s*(.*)$/);
@@ -1865,7 +1927,7 @@ function importTauriTavernLorebookJson(rawText) {
             title: cleanTitle || `Imported Entry ${i + 1}`,
             category,
             keys: e?.key ?? e?.keys ?? [],
-            secondaryKeys: e?.keysecondary ?? e?.secondaryKeys ?? [],
+            secondaryKeys: e?.keysecondary ?? e?.secondary_keys ?? e?.secondaryKeys ?? [],
             content: e?.content || e?.body || '',
             constant: Boolean(e?.constant),
             pinnedToScene: false,
@@ -1874,6 +1936,75 @@ function importTauriTavernLorebookJson(rawText) {
             source: 'import',
         };
     }));
+}
+
+function extractCharacterCardLorebookEntries(ctx = getCtx()) {
+    const charObj = Array.isArray(ctx?.characters) ? ctx.characters[ctx?.characterId] : null;
+    const book = charObj?.data?.character_book || charObj?.character_book || null;
+    if (!book || !book.entries) return { entries: [], bookName: '' };
+    const entries = importTauriTavernLorebookJson(book);
+    const bookName = String(book.name || `${charObj?.name || 'Character'} Card Lorebook`).trim();
+    return { entries, bookName };
+}
+
+function syncOriginalLorebookIntoIg(ig, rawInput, options = {}) {
+    if (!ig || typeof ig !== 'object') {
+        throw new Error('No active character profile found to sync Lorebook into.');
+    }
+    const imported = Array.isArray(rawInput) && rawInput.every((e) => e && typeof e === 'object' && 'content' in e && 'title' in e && Array.isArray(e.keys))
+        ? normalizeLorebookList(rawInput)
+        : importTauriTavernLorebookJson(rawInput);
+    if (!imported.length) {
+        throw new Error('No valid Lorebook entries found in that file.');
+    }
+    const syncMode = options.mode === 'replace' ? 'replace' : 'merge';
+    const sourceName = String(options.sourceName || 'Original Lorebook').trim();
+    let addedCount = 0;
+    let updatedCount = 0;
+
+    if (syncMode === 'replace') {
+        ig.lorebook = imported;
+        addedCount = imported.length;
+    } else {
+        const merged = mergeLorebookEntries(ig.lorebook, imported);
+        ig.lorebook = merged.entries;
+        addedCount = merged.addedCount;
+        updatedCount = merged.updatedCount;
+    }
+
+    ig.lorebookMeta = {
+        syncedSourceName: sourceName,
+        syncedCount: imported.length,
+        syncedAt: Date.now(),
+        syncMode,
+    };
+
+    return {
+        importedCount: imported.length,
+        addedCount,
+        updatedCount,
+        totalCount: ig.lorebook.length,
+        syncMode,
+        sourceName,
+        entries: ig.lorebook,
+    };
+}
+
+function buildSyncedLorebookDigest(ig = state.igCache, maxChars = 2800) {
+    const entries = normalizeLorebookList(ig?.lorebook);
+    if (!entries.length) return '';
+    let out = '';
+    for (const e of entries) {
+        const keysStr = e.keys?.length ? ` [keys: ${e.keys.slice(0, 6).join(', ')}]` : '';
+        const flags = `${e.constant ? ' | Always' : ''}${e.spoiler ? ' | Spoiler' : ''}${e.enabled === false ? ' | Disabled' : ''}`;
+        const line = `- [${e.category}${flags}] ${e.title}${keysStr}: ${String(e.content || '').replace(/\s+/g, ' ').trim()}`;
+        if ((out.length + line.length + 1) > maxChars) {
+            out += `\n... (+${entries.length - out.split('\n').length} more entries)`;
+            break;
+        }
+        out += (out ? '\n' : '') + line;
+    }
+    return out;
 }
 
 function normalizeFollowerLogEntry(entry, idx = 0) {
@@ -8258,6 +8389,7 @@ STRICT DESIGN RULES FOR TOKEN EFFICIENCY & PROSE INTELLIGENCE:
 function createEmptyLoreWorkshop() {
     return {
         active: false,
+        mode: 'chat',
         revision: 0,
         messages: [],
         draftEntries: [],
@@ -8481,6 +8613,638 @@ function commitLorebookWorkshopDraft(ig = state.igCache) {
         updatedCount: merged.updatedCount,
         allEntries: merged.entries,
     };
+}
+
+// --- v3.27.0: Normal Chatbot Back-and-Forth Lorebook Brainstormer (NO entries generated until Satisfied!) ---
+async function chatLorebookWorkshopWithLLM(ig = state.igCache, userMessage = '', options = {}) {
+    const info = getCharInfo();
+    const userInfo = getUserInfo();
+    const customKnowledge = String(options.customKnowledge !== undefined ? options.customKnowledge : (state.loreCustomKnowledgeDraft || '')).trim();
+    const focusHint = String(options.focusHint !== undefined ? options.focusHint : (state.loreFocusDraft || '')).trim();
+    const sources = options.sources || state.loreSources;
+
+    if (!state.loreWorkshop || options.reset || !state.loreWorkshop.active) {
+        state.loreWorkshop = createEmptyLoreWorkshop();
+        state.loreWorkshop.active = true;
+        state.loreWorkshop.mode = 'chat';
+    }
+    const ws = state.loreWorkshop;
+    ws.mode = 'chat';
+    ws.draftEntries = [];
+
+    const contextBlocks = buildLorebookContextBlocks(ig, sources);
+    const trimmedMsg = String(userMessage || '').trim();
+    const isInitialKickoff = ws.messages.length === 0 && !trimmedMsg;
+
+    if (isInitialKickoff && !contextBlocks.length && !customKnowledge && !focusHint) {
+        throw new Error('Write a prompt/idea in Custom Knowledge, type a message, or select at least one context source first.');
+    }
+
+    const userTurnText = trimmedMsg || (
+        customKnowledge
+            ? `Hey! Take a look at my notes/prompt${focusHint ? ` (focus: ${focusHint})` : ''} and tell me what we can sharpen, expand, or fix before we make any Lorebook entries.`
+            : `Hey! Look at our current ${info.name} roleplay context${focusHint ? ` (focus: ${focusHint})` : ''} and let's brainstorm what's worth turning into Lorebook entries and how to improve the prompt first.`
+    );
+
+    ws.messages.push({
+        id: uid('ws_u'),
+        role: 'user',
+        text: userTurnText,
+        questions: [],
+        createdAt: Date.now(),
+    });
+
+    const syncedLoreDigest = buildSyncedLorebookDigest(ig, 2800);
+    const syncedSourceLabel = ig?.lorebookMeta?.syncedSourceName
+        ? ` (synced from ${ig.lorebookMeta.syncedSourceName})`
+        : '';
+    const transcript = ws.messages.slice(-14).map((m) =>
+        `${m.role === 'user' ? 'USER' : 'ASSISTANT'}: ${m.text}`,
+    ).join('\n\n');
+
+    const sys = `You are a sharp, friendly creative co-writer and Lorebook brainstorming partner talking casually back-and-forth with the user about ${info.name}'s roleplay world (with ${userInfo.name}).
+IMPORTANT RULES:
+- Talk like a NORMAL conversational chatbot — plain natural prose, short bullet points only when helpful, NO JSON, NO code blocks, and DO NOT generate formal Lorebook entries yet!
+- The user wants to discuss, critique, and improve their prompt, worldbuilding details, character dynamics, hidden secrets, cultural flavor, and trigger ideas BEFORE clicking the "Satisfied — Generate Entries" button.
+- If a synced Original Lorebook is provided below, reference its real entries specifically — spot gaps, overlaps, weak keywords, or how to sync new ideas cleanly with the original canon!
+- Be concrete and genuinely helpful: point out what's strong, what feels vague or cliché, what details/hooks would make the RP feel richer, and suggest better phrasing for their prompt.
+- Ask 1–2 natural follow-up questions to keep the conversation moving, and keep replies concise, engaging, and easy to read (around 120–260 words).`;
+
+    const user = [
+        customKnowledge ? `USER'S CURRENT PROMPT / CUSTOM KNOWLEDGE DRAFT:\n${customKnowledge}` : '',
+        focusHint ? `USER'S FOCUS / ANGLE:\n${focusHint}` : '',
+        syncedLoreDigest ? `SYNCED ORIGINAL / ACTIVE LOREBOOK ENTRIES${syncedSourceLabel}:\n${syncedLoreDigest}` : '',
+        contextBlocks.length ? `CURRENT RP & PHONE CONTEXT (for reference):\n${contextBlocks.join('\n\n')}` : '',
+        `CONVERSATION SO FAR:\n${transcript}`,
+        `Reply naturally to the user's latest message as a conversational brainstorming partner (remember: do NOT output JSON or build final entries yet — just talk and help improve their ideas/prompt).`,
+    ].filter(Boolean).join('\n\n');
+
+    const raw = await callLLM(sys, user, 900, {
+        subsystem: 'plotDirector',
+        structuralOoc: true,
+        preferPresetSandwich: true,
+        strictJson: false,
+        includeRecentChat: false,
+    });
+
+    const replyText = String(stripReasoningBlocks(raw || '')).trim();
+    if (!replyText) {
+        throw new Error('Model returned an empty reply — please try sending again.');
+    }
+
+    ws.revision += 1;
+    ws.feedbackDraft = '';
+    ws.error = '';
+    ws.messages.push({
+        id: uid('ws_a'),
+        role: 'assistant',
+        text: replyText,
+        questions: [],
+        createdAt: Date.now(),
+    });
+
+    // CRITICAL: NEVER create or save entries into ig.lorebook while chatting!
+    return {
+        reply: replyText,
+        revision: ws.revision,
+        messages: ws.messages,
+    };
+}
+
+async function generateLorebookFromWorkshopChatWithLLM(ig = state.igCache, options = {}) {
+    const ws = state.loreWorkshop;
+    const msgs = Array.isArray(ws?.messages) ? ws.messages : [];
+    const customKnowledge = String(options.customKnowledge !== undefined ? options.customKnowledge : (state.loreCustomKnowledgeDraft || '')).trim();
+    const focusHint = String(options.focusHint !== undefined ? options.focusHint : (state.loreFocusDraft || '')).trim();
+    const count = Math.max(1, Math.min(12, Math.round(Number(options.count || state.loreGenCount) || 5)));
+    const sources = options.sources || state.loreSources;
+
+    if (!msgs.length && !customKnowledge) {
+        throw new Error('Chat with the Lorebook Partner or add Custom Knowledge before generating entries.');
+    }
+
+    const syncedLoreDigest = buildSyncedLorebookDigest(ig, 2200);
+    const transcriptBlock = msgs.length
+        ? `AGREED BRAINSTORM DISCUSSION (FINAL DECISIONS & PROMPT IMPROVEMENTS — HIGHEST PRIORITY):\n${msgs.map((m) => `${m.role === 'user' ? 'USER' : 'PARTNER'}: ${m.text}`).join('\n\n')}`
+        : '';
+
+    const combinedKnowledge = [
+        customKnowledge ? `ORIGINAL USER CUSTOM KNOWLEDGE / PROMPT:\n${customKnowledge}` : '',
+        syncedLoreDigest ? `SYNCED ORIGINAL LOREBOOK (keep consistent with this canon; reuse an exact title ONLY if updating/syncing that entry):\n${syncedLoreDigest}` : '',
+        transcriptBlock,
+    ].filter(Boolean).join('\n\n');
+
+    const res = await generateLorebookEntriesWithLLM(ig, {
+        customKnowledge: combinedKnowledge,
+        focusHint,
+        count,
+        sources,
+    });
+
+    state.loreLastGen = {
+        addedIds: (res.entries || []).map((e) => e.id),
+        customKnowledge: combinedKnowledge,
+        focusHint,
+        count,
+        sources,
+        at: Date.now(),
+    };
+    state.loreWorkshop = createEmptyLoreWorkshop();
+    return {
+        ...res,
+        transcriptTurns: msgs.length,
+    };
+}
+
+// --- v3.27.0: Inline Profile Caption / Status Note & Post Caption Helpers ---
+function updateCharProfileCaption(ig, updates = {}) {
+    if (!ig || typeof ig !== 'object') return null;
+    if (!ig.profile || typeof ig.profile !== 'object') ig.profile = {};
+    if (updates.bio !== undefined) {
+        ig.profile.bio = String(updates.bio || '').trim();
+    }
+    if (updates.statusNote !== undefined) {
+        ig.profile.statusNote = String(updates.statusNote || '').trim().slice(0, 60);
+        ig.profile.statusUpdatedAt = Date.now();
+    }
+    return ig.profile;
+}
+
+function updateIgPostCaption(ig, postId, updates = {}) {
+    if (!ig || !Array.isArray(ig.posts)) return null;
+    const post = ig.posts.find((p) => p && p.id === postId);
+    if (!post) return null;
+    if (updates.caption !== undefined) {
+        post.caption = String(updates.caption || '').trim();
+    }
+    if (updates.location !== undefined) {
+        post.location = String(updates.location || '').trim();
+    }
+    return post;
+}
+
+// --- v3.28.0: Universal Retry (WhatsApp & Lorebook) + Character History Cards -> WhatsApp Flood ---
+function recordWaLastGeneration(chatId, meta = {}) {
+    if (!chatId) return;
+    if (!state.waLastGenByChat || typeof state.waLastGenByChat !== 'object') {
+        state.waLastGenByChat = {};
+    }
+    state.waLastGenByChat[chatId] = {
+        mode: String(meta.mode || 'continue'),
+        msgIds: Array.isArray(meta.msgIds) ? meta.msgIds.filter(Boolean) : [],
+        count: Number(meta.count) || 8,
+        direction: String(meta.direction || ''),
+        query: String(meta.query || ''),
+        sentPayload: meta.sentPayload || null,
+        at: Date.now(),
+    };
+}
+
+async function retryLastWhatsAppGenerationWithLLM(ig = state.igCache, chat = null, options = {}) {
+    const info = getCharInfo();
+    const userInfo = getUserInfo();
+    const liveChat = resolveLiveWaChat(ig, chat?.id || chat);
+    if (!liveChat) throw new Error('Active WhatsApp chat could not be found.');
+
+    const prev = state.waLastGenByChat?.[liveChat.id] || null;
+    let removedCount = 0;
+
+    if (prev && Array.isArray(prev.msgIds) && prev.msgIds.length) {
+        const dropSet = new Set(prev.msgIds);
+        const before = liveChat.messages.length;
+        liveChat.messages = liveChat.messages.filter((m) => !dropSet.has(m.id));
+        removedCount = before - liveChat.messages.length;
+    } else if (liveChat.messages.length) {
+        // Safe fallback when retrying a chat without a tracked batch: remove trailing burst of up to 4 messages
+        const dropN = Math.min(4, Math.max(1, liveChat.messages.length));
+        liveChat.messages.splice(liveChat.messages.length - dropN, dropN);
+        removedCount = dropN;
+    }
+
+    const mode = prev?.mode || options.mode || 'continue';
+    const freshNote = '[RETRY — take a fresh, more natural angle with different dialogue and reactions than before]';
+
+    if (mode === 'webdrop') {
+        const q = [prev?.query || '', freshNote].filter(Boolean).join(' ');
+        const res = await generateWaWebDropWithLLM(ig, liveChat, q);
+        recordWaLastGeneration(liveChat.id, {
+            mode: 'webdrop',
+            msgIds: (res.added || []).map((m) => m.id),
+            query: prev?.query || '',
+        });
+        return { mode, removedCount, added: res.added || [], chat: res.chat || liveChat };
+    }
+
+    if (mode === 'reply' && prev?.sentPayload) {
+        const replies = await triggerWaLiveReply(ig, liveChat, prev.sentPayload, info, userInfo);
+        const pushed = appendWaMessages(liveChat, replies, {
+            charName: info.name,
+            userName: userInfo.name,
+            markUnread: false,
+            customStickers: ig?.whatsapp?.customStickers || [],
+        });
+        recordWaLastGeneration(liveChat.id, {
+            mode: 'reply',
+            msgIds: pushed.map((m) => m.id),
+            sentPayload: prev.sentPayload,
+        });
+        return { mode, removedCount, added: pushed, chat: liveChat };
+    }
+
+    const retryDir = [prev?.direction || '', freshNote].filter(Boolean).join(' ');
+    const res = await generateWhatsAppHistoryWithLLM(ig, liveChat, {
+        mode: mode === 'backfill' ? 'backfill' : 'continue',
+        count: prev?.count || (mode === 'backfill' ? 15 : 8),
+        direction: retryDir,
+    });
+    recordWaLastGeneration(liveChat.id, {
+        mode: mode === 'backfill' ? 'backfill' : 'continue',
+        msgIds: (res.added || []).map((m) => m.id),
+        count: prev?.count || (mode === 'backfill' ? 15 : 8),
+        direction: prev?.direction || '',
+    });
+    return { mode, removedCount, added: res.added || [], chat: res.chat || liveChat };
+}
+
+async function retryLastLorebookGenerationWithLLM(ig = state.igCache) {
+    const last = state.loreLastGen;
+    if (!last) {
+        throw new Error('Generate Smart Lorebook entries first before retrying.');
+    }
+    const dropSet = new Set(Array.isArray(last.addedIds) ? last.addedIds : []);
+    if (ig && Array.isArray(ig.lorebook) && dropSet.size) {
+        ig.lorebook = ig.lorebook.filter((e) => !dropSet.has(e.id));
+    }
+    const retryKnowledge = [
+        last.customKnowledge || '',
+        'RETRY NOTE: Generate a fresh, sharper, better-angled set of Lorebook entries without repeating weak phrasing from the previous attempt.',
+    ].filter(Boolean).join('\n\n');
+
+    const res = await generateLorebookEntriesWithLLM(ig, {
+        customKnowledge: retryKnowledge,
+        focusHint: last.focusHint || '',
+        count: last.count || 5,
+        sources: last.sources || state.loreSources,
+    });
+    state.loreLastGen = {
+        ...last,
+        addedIds: (res.entries || []).map((e) => e.id),
+        at: Date.now(),
+    };
+    return res;
+}
+
+async function generateWhatsAppHistoryCardsWithLLM(ig = state.igCache, options = {}) {
+    const info = getCharInfo();
+    const userInfo = getUserInfo();
+    ig.whatsapp = normalizeWaData(ig.whatsapp, info);
+    const count = Math.max(4, Math.min(14, Math.round(Number(options.count) || 10)));
+    const sourceTag = String(options.source || 'lorebook').trim();
+    const focusHint = String(options.focusHint || '').trim();
+    const loreDigest = buildSyncedLorebookDigest(ig, 2400);
+    const plotSnippet = ig?.plot ? buildPlotContextSnippet(ig) : '';
+    const charLore = getCharacterLoreContext(1400, { hideSpoilers: false });
+    const existingChats = (ig.whatsapp.chats || []).slice(0, 8).map((c) => `- ${c.type.toUpperCase()} "${c.name}"`).join('\n');
+
+    const sys = `You are designing a rich deck of ${count} selectable "Character History Cards" to flood ${info.name}'s WhatsApp phone with authentic lived-in past chats (showing her history, relationships, family, friends, workplace/school life, inside jokes, past dramas, and plot-linked secrets).
+Follow the active Chat Completion Preset above as #1 authority for cultural setting, slang, tone, and grounded realism.
+Return ONLY valid JSON:
+{
+  "cards": [
+    {
+      "title": "Crisp evocative moment title (4–9 words)",
+      "chatType": "group" or "dm",
+      "chatName": "Realistic WhatsApp Group or Contact name",
+      "emoji": "1 fitting emoji",
+      "timeframe": "PAST DAY LABEL e.g. 3 MONTHS AGO, 6 WEEKS AGO, LAST MONTH, 2 WEEKS AGO, LAST FRIDAY",
+      "hook": "1–2 concrete sentences describing the exact past chat conversation/event that happened here.",
+      "participants": [
+        { "name": "Contact Name", "role": "e.g. Best Friend / Sister / Coworker", "personality": "Short texting style" }
+      ]
+    }
+  ]
+}
+STRICT VARIETY RULES:
+- Produce EXACTLY ${count} distinct, non-overlapping history cards across DIFFERENT timeframes (months ago up to last week) and DIFFERENT circles of her life (mix of DMs and Groups).
+- Ground the cards directly in the Smart Lorebook, Story Plot, and Character Card below so flooding WhatsApp reveals rich, canon-accurate character history!
+- Include a mix of lighthearted everyday chaos, meaningful backstory, family/workplace moments, and subtle plot-foreshadowing moments.
+- Do NOT include ${userInfo.name} in every single card — most of her phone history should be her own real life with friends, family, and coworkers (include ${userInfo.name} in at most 1–2 cards if canonically appropriate).`;
+
+    const user = [
+        loreDigest ? `SMART LOREBOOK CANON:\n${loreDigest}` : '',
+        plotSnippet ? `ACTIVE STORY / PLOT ARC:\n${plotSnippet}` : '',
+        charLore ? `CHARACTER CARD:\n${charLore}` : '',
+        existingChats ? `EXISTING WHATSAPP CHATS ON HER PHONE (you can reference these chat names OR invent fitting new ones):\n${existingChats}` : '',
+        focusHint ? `EXTRA FOCUS / ANGLE:\n${focusHint}` : '',
+        options.retry ? `RETRY REQUEST: Invent a completely fresh, even more vivid and varied set of ${count} character history cards!` : '',
+        `Generate ${count} rich, selectable WhatsApp Character History Cards in JSON now.`,
+    ].filter(Boolean).join('\n\n');
+
+    const raw = await callLLM(sys, user, Math.max(1400, count * 210), {
+        subsystem: 'whatsapp',
+        structuralOoc: true,
+        preferPresetSandwich: true,
+        strictJson: true,
+        includeRecentChat: false,
+        continuationPrefill: '{"cards": [',
+    });
+
+    const obj = cleanJsonBlock(raw);
+    const list = Array.isArray(obj?.cards) ? obj.cards : (Array.isArray(obj) ? obj : []);
+    if (!list.length) {
+        throw new Error('Model returned no Character History Cards — try again.');
+    }
+
+    const cards = list.slice(0, 14).map((c, i) => normalizeWaHistoryCard({
+        ...c,
+        id: uid(`hc${i}`),
+        source: sourceTag,
+        selected: i < 4, // Pre-select top 4 for instant 1-tap flood convenience, user can toggle any!
+        flooded: false,
+        createdAt: Date.now(),
+    }, i)).filter(Boolean);
+
+    ig.whatsapp.historyCards = cards;
+    return { cards, count: cards.length };
+}
+
+async function floodWhatsAppFromHistoryCardsWithLLM(ig = state.igCache, cardIds = [], options = {}) {
+    const info = getCharInfo();
+    const userInfo = getUserInfo();
+    ig.whatsapp = normalizeWaData(ig.whatsapp, info);
+    const deck = Array.isArray(ig.whatsapp.historyCards) ? ig.whatsapp.historyCards : [];
+    const idSet = new Set(Array.isArray(cardIds) && cardIds.length
+        ? cardIds
+        : deck.filter((c) => c.selected).map((c) => c.id));
+    const chosen = deck.filter((c) => idSet.has(c.id));
+    if (!chosen.length) {
+        throw new Error('Select at least 1 Character History Card to flood into WhatsApp.');
+    }
+
+    const messagesPerCard = Math.max(5, Math.min(18, Math.round(Number(options.messagesPerCard) || 10)));
+    const results = [];
+    let totalMessagesAdded = 0;
+    let chatsCreated = 0;
+
+    for (let i = 0; i < chosen.length; i++) {
+        if (options.shouldAbort?.()) break;
+        const card = chosen[i];
+        options.onProgress?.({
+            index: i + 1,
+            total: chosen.length,
+            card,
+            pct: Math.round((i / chosen.length) * 100),
+            label: `Flooding ${i + 1}/${chosen.length}: "${card.title}" (${card.chatName})...`,
+        });
+
+        // Match existing chat by name (case-insensitive) OR create a new Group/DM cleanly
+        const nameKey = card.chatName.toLowerCase();
+        let targetChat = ig.whatsapp.chats.find((c) => String(c.name || '').trim().toLowerCase() === nameKey);
+
+        if (!targetChat) {
+            const firstOther = card.participants.find((p) => p.name.toLowerCase() !== info.name.toLowerCase()) || {
+                name: card.chatName,
+                role: card.chatType === 'dm' ? 'Friend' : 'Member',
+                personality: 'Natural, expressive texter',
+            };
+            if (card.chatType === 'dm') {
+                const isUserContact = firstOther.name.toLowerCase() === userInfo.name.toLowerCase()
+                    || card.chatName.toLowerCase() === userInfo.name.toLowerCase();
+                const dmRes = createWaDm(ig.whatsapp, {
+                    name: card.chatName,
+                    emoji: card.emoji,
+                    contactRole: firstOther.role || (isUserContact ? 'You' : 'Friend'),
+                    contactPersonality: firstOther.personality || '',
+                    isUserDm: isUserContact,
+                }, info, userInfo);
+                ig.whatsapp = dmRes.wa;
+                targetChat = dmRes.chat;
+            } else {
+                const members = card.participants.length
+                    ? card.participants
+                    : [
+                        { name: 'Farah', role: 'Friend', personality: 'Witty and blunt' },
+                        { name: 'Nadia', role: 'Friend', personality: 'Chaotic double-texter' },
+                    ];
+                const grpRes = createWaGroup(ig.whatsapp, {
+                    name: card.chatName,
+                    emoji: card.emoji,
+                    description: card.hook.slice(0, 120),
+                    includeUser: members.some((p) => p.name.toLowerCase() === userInfo.name.toLowerCase()),
+                    members,
+                }, info, userInfo);
+                ig.whatsapp = grpRes.wa;
+                targetChat = grpRes.chat;
+            }
+            chatsCreated += 1;
+        }
+
+        const direction = `CHARACTER HISTORY FLASHBACK [${card.timeframe}] — "${card.title}": ${card.hook}. Set ALL message dayLabels strictly to "${card.timeframe}" (or chronologically right around it) and play out this authentic past conversation naturally!`;
+        const histRes = await generateWhatsAppHistoryWithLLM(ig, targetChat, {
+            mode: 'backfill',
+            count: messagesPerCard,
+            direction,
+        });
+        const liveCard = ig.whatsapp.historyCards.find((c) => c.id === card.id);
+        if (liveCard) {
+            liveCard.flooded = true;
+            liveCard.selected = false;
+        }
+        const addedCount = Array.isArray(histRes.added) ? histRes.added.length : 0;
+        totalMessagesAdded += addedCount;
+        results.push({
+            cardId: card.id,
+            title: card.title,
+            chatId: targetChat.id,
+            chatName: targetChat.name,
+            addedCount,
+        });
+        if (typeof options.onCardDone === 'function') {
+            await options.onCardDone({ ig, result: results[results.length - 1], index: i + 1, total: chosen.length });
+        }
+    }
+
+    return {
+        floodedCount: results.length,
+        totalMessagesAdded,
+        chatsCreated,
+        aborted: Boolean(options.shouldAbort?.()),
+        results,
+    };
+}
+
+function renderHistoryCardsDeckSection(container, ig, options = {}) {
+    if (!container) return;
+    const info = getCharInfo();
+    ig.whatsapp = normalizeWaData(ig.whatsapp, info);
+    const cards = Array.isArray(ig.whatsapp.historyCards) ? ig.whatsapp.historyCards : [];
+    const selectedCount = cards.filter((c) => c.selected).length;
+    const sourceTag = String(options.source || 'lorebook');
+    const titleText = options.title || 'Character History Cards — Flood WhatsApp';
+
+    const box = document.createElement('div');
+    box.className = 'crp-hc-deck';
+    box.innerHTML = `
+        <div class="crp-hc-head">
+            <div style="min-width:0;flex:1;">
+                <div class="crp-hc-title">🃏 ${escHtml(titleText)}</div>
+                <div class="crp-hc-sub">
+                    ${cards.length
+                        ? `${cards.length} cards ready · Pick any moments below to flood ${escHtml(info.name)}'s WhatsApp with lived-in history`
+                        : `Generate a deck of 10 selectable backstory cards from your Lorebook & Story to flood ${escHtml(info.name)}'s WhatsApp`}
+                </div>
+            </div>
+            <div class="crp-row" style="gap:5px;flex-shrink:0;">
+                <button type="button" class="crp-btn crp-btn-sm" data-hc-gen="${cards.length ? 'retry' : 'fresh'}" ${state.waHistoryCardsBusy || state.waHistoryFloodRunning ? 'disabled' : ''}>
+                    ${state.waHistoryCardsBusy ? 'Generating...' : (cards.length ? '↻ Retry Cards' : '✨ Generate Cards')}
+                </button>
+            </div>
+        </div>
+
+        ${cards.length ? `
+            <div class="crp-hc-bar">
+                <div class="crp-row" style="gap:5px;">
+                    <button type="button" class="crp-btn crp-btn-sm" data-hc-sel="all" ${state.waHistoryFloodRunning ? 'disabled' : ''}>Select All</button>
+                    <button type="button" class="crp-btn crp-btn-sm" data-hc-sel="none" ${state.waHistoryFloodRunning ? 'disabled' : ''}>Clear</button>
+                </div>
+                <div class="crp-row" style="gap:5px;margin-left:auto;">
+                    ${state.waHistoryFloodRunning ? `<button type="button" class="crp-btn crp-btn-sm crp-btn-danger" data-hc-stop="1">Stop</button>` : ''}
+                    <button type="button" class="crp-btn crp-btn-sm crp-btn-wa" data-hc-flood="1" ${state.waHistoryFloodRunning || !selectedCount ? 'disabled' : ''}>
+                        ⚡ Flood WhatsApp (${selectedCount})
+                    </button>
+                </div>
+            </div>
+        ` : ''}
+
+        ${state.waHistoryFloodProgress ? `
+            <div class="crp-mv-progress">
+                <div class="crp-mv-progress-bar"><div class="crp-mv-progress-fill" style="width:${Number(state.waHistoryFloodPct) || 0}%;"></div></div>
+                <div class="crp-mv-progress-txt">${escHtml(state.waHistoryFloodProgress)}</div>
+            </div>
+        ` : ''}
+
+        ${cards.length ? `
+            <div class="crp-hc-grid">
+                ${cards.map((c) => `
+                    <div class="crp-hc-card ${c.selected ? 'is-selected' : ''} ${c.flooded ? 'is-flooded' : ''}" data-hc-card="${escHtml(c.id)}">
+                        <div class="crp-hc-card-top">
+                            <input type="checkbox" class="crp-hc-cb" ${c.selected ? 'checked' : ''} ${state.waHistoryFloodRunning ? 'disabled' : ''} />
+                            <span class="crp-hc-time">${escHtml(c.timeframe)}</span>
+                            ${c.flooded ? `<span class="crp-hc-done">Flooded ✓</span>` : ''}
+                        </div>
+                        <div class="crp-hc-card-title">${escHtml(c.title)}</div>
+                        <div class="crp-hc-card-meta">${escHtml(c.emoji)} ${c.chatType === 'dm' ? 'DM' : 'Group'} · ${escHtml(c.chatName)}</div>
+                        <div class="crp-hc-card-hook">${escHtml(c.hook)}</div>
+                    </div>
+                `).join('')}
+            </div>
+        ` : ''}
+    `;
+
+    container.appendChild(box);
+
+    box.querySelector('[data-hc-gen]')?.addEventListener('click', async (e) => {
+        const isRetry = e.currentTarget.dataset.hcGen === 'retry';
+        if (state.waHistoryCardsBusy || state.waHistoryFloodRunning) return;
+        state.waHistoryCardsBusy = true;
+        state.waHistoryFloodProgress = isRetry
+            ? 'Generating a fresh deck of 10 Character History Cards...'
+            : 'Building 10 Character History Cards from your Lorebook & Story...';
+        state.waHistoryFloodPct = 15;
+        renderIgApp();
+        try {
+            const liveIg = await loadIgData();
+            const res = await generateWhatsAppHistoryCardsWithLLM(liveIg, {
+                count: 10,
+                source: sourceTag,
+                retry: isRetry,
+            });
+            await saveIgData(liveIg);
+            state.waHistoryFloodProgress = '';
+            state.waHistoryFloodPct = 0;
+            state.waHistoryCardsOpen = true;
+            window.toastr?.success?.(`Generated ${res.count} Character History Cards! Pick any and click Flood WhatsApp.`, 'WhatsApp History');
+        } catch (err) {
+            state.waHistoryFloodProgress = '';
+            state.waHistoryFloodPct = 0;
+            window.toastr?.error?.(err?.message || String(err), 'WhatsApp History');
+        } finally {
+            state.waHistoryCardsBusy = false;
+        }
+        renderIgApp();
+    });
+
+    box.querySelectorAll('[data-hc-card]').forEach((cardEl) => {
+        cardEl.addEventListener('click', async (e) => {
+            if (state.waHistoryFloodRunning) return;
+            const cid = cardEl.dataset.hcCard;
+            const target = ig.whatsapp.historyCards.find((c) => c.id === cid);
+            if (!target) return;
+            if (e.target.tagName !== 'INPUT') {
+                target.selected = !target.selected;
+            } else {
+                target.selected = Boolean(e.target.checked);
+            }
+            await saveIgData(ig);
+            renderIgApp();
+        });
+    });
+
+    box.querySelector('[data-hc-sel="all"]')?.addEventListener('click', async () => {
+        ig.whatsapp.historyCards.forEach((c) => { c.selected = true; });
+        await saveIgData(ig);
+        renderIgApp();
+    });
+    box.querySelector('[data-hc-sel="none"]')?.addEventListener('click', async () => {
+        ig.whatsapp.historyCards.forEach((c) => { c.selected = false; });
+        await saveIgData(ig);
+        renderIgApp();
+    });
+    box.querySelector('[data-hc-stop]')?.addEventListener('click', () => {
+        state.waHistoryFloodAbort = true;
+        state.waHistoryFloodProgress = 'Stopping after current card...';
+        renderIgApp();
+    });
+    box.querySelector('[data-hc-flood]')?.addEventListener('click', async () => {
+        if (state.waHistoryFloodRunning) return;
+        const chosenIds = ig.whatsapp.historyCards.filter((c) => c.selected).map((c) => c.id);
+        if (!chosenIds.length) return;
+        state.waHistoryFloodRunning = true;
+        state.waHistoryFloodAbort = false;
+        state.waHistoryFloodProgress = `Preparing to flood ${chosenIds.length} history moments into WhatsApp...`;
+        state.waHistoryFloodPct = 5;
+        renderIgApp();
+        try {
+            const liveIg = await loadIgData();
+            const res = await floodWhatsAppFromHistoryCardsWithLLM(liveIg, chosenIds, {
+                messagesPerCard: 10,
+                shouldAbort: () => Boolean(state.waHistoryFloodAbort),
+                onProgress: ({ label, pct }) => {
+                    state.waHistoryFloodProgress = label;
+                    state.waHistoryFloodPct = Math.max(8, pct);
+                    renderIgApp();
+                },
+                onCardDone: async ({ ig: curIg }) => {
+                    await saveIgData(curIg);
+                },
+            });
+            await saveIgData(liveIg);
+            state.waHistoryFloodProgress = `Flooded ${res.floodedCount} history moments (+${res.totalMessagesAdded} messages across WhatsApp)!`;
+            state.waHistoryFloodPct = 100;
+            window.toastr?.success?.(
+                `Flooded WhatsApp with ${res.floodedCount} history cards (+${res.totalMessagesAdded} messages${res.chatsCreated ? `, ${res.chatsCreated} new chats` : ''})!`,
+                'WhatsApp History',
+            );
+        } catch (err) {
+            state.waHistoryFloodProgress = '';
+            state.waHistoryFloodPct = 0;
+            window.toastr?.error?.(err?.message || String(err), 'WhatsApp History');
+        } finally {
+            state.waHistoryFloodRunning = false;
+            state.waHistoryFloodAbort = false;
+        }
+        renderIgApp();
+    });
 }
 
 // --- v3.26.0: Multiverse Chat Rewriter (Current Chat or .jsonl -> Plot-Faithful AU Rewrite) ---
@@ -11209,6 +11973,7 @@ function openStoryViewer(ig, startIdx = 0, storyFilter = 'all') {
                         </div>
                         <div class="crp-row">
                             <button class="crp-btn crp-btn-sm" id="crp-sv-gen-replies" title="Generate replies from ${escHtml(info.name)} & followers" style="padding:4px 8px;font-size:11px;">✨ Replies</button>
+                            <button class="crp-btn crp-btn-sm" id="crp-sv-retry-replies" title="Retry / regenerate the last batch of story replies" style="padding:4px 8px;font-size:11px;">↻ Retry</button>
                             <button class="crp-ig-icon-btn" id="crp-sv-del" title="Delete story"><i class="fa-solid fa-trash"></i></button>
                             <button class="crp-ig-icon-btn" id="crp-sv-close">&times;</button>
                         </div>
@@ -11267,15 +12032,32 @@ function openStoryViewer(ig, startIdx = 0, storyFilter = 'all') {
             renderIgApp();
         });
 
-        viewer.querySelector('#crp-sv-gen-replies').addEventListener('click', async (e) => {
-            const b = e.currentTarget;
+        const runStoryRepliesGen = async (b, isRetry = false) => {
+            const origTxt = b.textContent;
             b.disabled = true;
             b.textContent = '...';
             try {
+                if (isRetry) {
+                    const prevIds = new Set(Array.isArray(st.lastGenReplyIds) ? st.lastGenReplyIds : []);
+                    if (prevIds.size) {
+                        st.replies = st.replies.filter((r) => !prevIds.has(r.id));
+                    } else {
+                        let dropped = 0;
+                        for (let i = st.replies.length - 1; i >= 0 && dropped < 3; i--) {
+                            if (!st.replies[i].isUser) {
+                                st.replies.splice(i, 1);
+                                dropped++;
+                            }
+                        }
+                    }
+                }
                 const replies = await generateStoryReplies(st, ig.profile);
+                const addedIds = [];
                 for (const r of replies) {
+                    const rid = uid('sr');
+                    addedIds.push(rid);
                     st.replies.push({
-                        id: uid('sr'),
+                        id: rid,
                         author: r.author,
                         text: r.text,
                         persona: r.persona || '',
@@ -11285,15 +12067,19 @@ function openStoryViewer(ig, startIdx = 0, storyFilter = 'all') {
                         createdAt: Date.now(),
                     });
                 }
+                st.lastGenReplyIds = addedIds;
                 await saveIgData(ig);
                 render();
                 renderIgApp();
             } catch (err) {
                 window.toastr?.error?.(err.message, 'CharGram');
                 b.disabled = false;
-                b.textContent = '✨ Replies';
+                b.textContent = origTxt;
             }
-        });
+        };
+
+        viewer.querySelector('#crp-sv-gen-replies').addEventListener('click', (e) => runStoryRepliesGen(e.currentTarget, false));
+        viewer.querySelector('#crp-sv-retry-replies')?.addEventListener('click', (e) => runStoryRepliesGen(e.currentTarget, true));
 
         viewer.querySelectorAll('[data-sv-char-reply]').forEach((btn) => {
             btn.addEventListener('click', async () => {
@@ -12454,7 +13240,7 @@ function openEditProfileModal(ig) {
                 <label class="crp-label">Status Note (floating bubble)
                     <input class="crp-input" id="crp-ep-note" maxlength="60" value="${escHtml(ig.profile.statusNote || '')}" />
                 </label>
-                <label class="crp-label">Bio<textarea class="crp-textarea" id="crp-ep-bio">${escHtml(ig.profile.bio || '')}</textarea></label>
+                <label class="crp-label">Bio / Profile Caption<textarea class="crp-textarea" id="crp-ep-bio" placeholder="Write her Instagram profile caption / bio...">${escHtml(ig.profile.bio || '')}</textarea></label>
                 <div class="crp-row">
                     <label class="crp-label" style="flex:1;">Followers<input class="crp-input" id="crp-ep-followers" type="number" value="${Number(ig.profile.followers) || 0}" /></label>
                     <label class="crp-label" style="flex:1;">Following<input class="crp-input" id="crp-ep-following" type="number" value="${Number(ig.profile.following) || 0}" /></label>
@@ -12765,6 +13551,7 @@ function buildPostCardElement(ig, post, onUpdate) {
                 </div>
             </div>
             <div class="crp-row">
+                <button type="button" class="crp-ig-icon-btn" data-act="edit-caption" title="Edit Caption & Location" style="font-size:13.5px;"><i class="fa-solid fa-pen"></i></button>
                 <button class="crp-ig-icon-btn" data-act="to-story" title="Copy to Story" style="font-size:14px;"><i class="fa-solid fa-circle-plus"></i></button>
                 <button class="crp-ig-icon-btn" data-act="delete" title="Delete Post" style="font-size:14px;"><i class="fa-solid fa-trash"></i></button>
             </div>
@@ -12795,7 +13582,26 @@ function buildPostCardElement(ig, post, onUpdate) {
         </div>
         <div class="crp-ig-post-meta">
             <div class="crp-ig-likes">${(Number(post.likes) || 0).toLocaleString()} likes</div>
-            ${post.caption ? `<div class="crp-ig-caption"><b>${escHtml(postHandle)}</b>${formatIgCommentTextHtml(post.caption)}</div>` : ''}
+            ${state.igEditingCaptionPostId === post.id ? `
+                <div class="crp-ig-caption-editor" data-act="caption-edit-box">
+                    <textarea class="crp-textarea" data-act="caption-edit-input" rows="2" placeholder="Write caption..." style="font-size:12.5px;">${escHtml(post.caption || '')}</textarea>
+                    <input type="text" class="crp-input" data-act="caption-loc-input" value="${escHtml(post.location || '')}" placeholder="Optional location (e.g. Bangsar, KL)" style="font-size:11.5px;" />
+                    <div class="crp-row-between" style="gap:6px;">
+                        <button type="button" class="crp-btn crp-btn-sm" data-act="caption-ai-rewrite" title="Generate a fresh caption with AI">✨ AI Caption</button>
+                        <div class="crp-row" style="gap:6px;">
+                            <button type="button" class="crp-btn crp-btn-sm" data-act="caption-cancel">Cancel</button>
+                            <button type="button" class="crp-btn crp-btn-sm crp-btn-primary" data-act="caption-save">Save</button>
+                        </div>
+                    </div>
+                </div>
+            ` : `
+                <div class="crp-ig-caption-row">
+                    ${post.caption
+                        ? `<div class="crp-ig-caption"><b>${escHtml(postHandle)}</b>${formatIgCommentTextHtml(post.caption)}</div>`
+                        : `<div class="crp-ig-caption crp-muted"><b>${escHtml(postHandle)}</b>No caption yet</div>`}
+                    <button type="button" class="crp-ig-inline-edit-btn" data-act="edit-caption" title="Edit caption"><i class="fa-solid fa-pen"></i></button>
+                </div>
+            `}
             ${comments.length ? `
                 <div class="crp-ig-comments-section">
                     ${hiddenRootCount > 0 ? `
@@ -12857,6 +13663,7 @@ function buildPostCardElement(ig, post, onUpdate) {
                 </div>
                 <div class="crp-ig-ai-btns-row">
                     <button type="button" class="crp-btn crp-btn-sm" data-act="ai-comments-gen" title="Generate chosen number of follower comments">✨ Comments</button>
+                    <button type="button" class="crp-btn crp-btn-sm" data-act="ai-comments-retry" title="Retry / regenerate the last generated batch of comments">↻ Retry</button>
                     <button type="button" class="crp-btn crp-btn-sm" data-act="ai-friend-comment" title="Add realistic IRL friend/bestie comments from her circle">👯 Friend</button>
                     <button type="button" class="crp-btn crp-btn-sm" data-act="ai-char-reply" title="Make ${escHtml(info.name)} reply naturally to unanswered comments">💬 ${escHtml(info.name)} Reply</button>
                     <button type="button" class="crp-btn crp-btn-sm crp-btn-argue" data-act="ai-argue" title="Spark or continue a long back-and-forth argument in the comments">🔥 Argue</button>
@@ -12903,6 +13710,39 @@ function buildPostCardElement(ig, post, onUpdate) {
         await saveIgData(ig);
         el.remove();
         onUpdate?.({ type: 'delete', postId: post.id });
+    });
+    el.querySelectorAll('[data-act="edit-caption"]').forEach((btn) => {
+        btn.addEventListener('click', () => {
+            state.igEditingCaptionPostId = state.igEditingCaptionPostId === post.id ? '' : post.id;
+            onUpdate?.({ type: 'edit-caption', postId: post.id });
+        });
+    });
+    el.querySelector('[data-act="caption-cancel"]')?.addEventListener('click', () => {
+        state.igEditingCaptionPostId = '';
+        onUpdate?.({ type: 'edit-caption-cancel', postId: post.id });
+    });
+    el.querySelector('[data-act="caption-save"]')?.addEventListener('click', async () => {
+        const nextCaption = el.querySelector('[data-act="caption-edit-input"]')?.value ?? '';
+        const nextLoc = el.querySelector('[data-act="caption-loc-input"]')?.value ?? '';
+        updateIgPostCaption(ig, post.id, { caption: nextCaption, location: nextLoc });
+        state.igEditingCaptionPostId = '';
+        await saveIgData(ig);
+        window.toastr?.success?.('Caption updated!', 'CharGram');
+        onUpdate?.({ type: 'caption-saved', postId: post.id });
+    });
+    el.querySelector('[data-act="caption-ai-rewrite"]')?.addEventListener('click', async (e) => {
+        const b = e.currentTarget;
+        const capEl = el.querySelector('[data-act="caption-edit-input"]');
+        b.disabled = true; b.textContent = '...';
+        try {
+            const visualHint = post.visionDesc || post.prompt || post.caption || 'casual candid photo';
+            const fresh = await generateCaptionForScene(visualHint);
+            if (fresh && capEl) capEl.value = fresh;
+        } catch (err) {
+            window.toastr?.error?.(err?.message || String(err), 'CharGram');
+        } finally {
+            b.disabled = false; b.textContent = '✨ AI Caption';
+        }
     });
     el.querySelector('[data-act="share-chat"]')?.addEventListener('click', async () => {
         await insertImageIntoChat(post.dataUrl, `[Shared IG Post — ${postHandle}: ${post.caption || ''}]`);
@@ -12976,7 +13816,7 @@ function buildPostCardElement(ig, post, onUpdate) {
         state.igCommentCount = Math.max(1, Math.min(10, Math.round(Number(e.target.value) || 4)));
     });
 
-    const runAiComments = async (btn, friendOnly = false) => {
+    const runAiComments = async (btn, friendOnly = false, isRetry = false) => {
         const dirInp = el.querySelector('[data-act="ai-comment-dir"]');
         const dir = dirInp ? dirInp.value.trim() : '';
         const countSel = el.querySelector('[data-act="ai-comment-count"]');
@@ -12984,7 +13824,24 @@ function buildPostCardElement(ig, post, onUpdate) {
         const reqCount = friendOnly ? Math.min(2, chosenCount) : chosenCount;
         if (btn) { btn.disabled = true; btn.style.opacity = '0.5'; }
         try {
-            const newComments = await generateAiCommentsForPost(post, '', dir, { count: reqCount, friendOnly });
+            if (isRetry && Array.isArray(post.comments) && post.comments.length) {
+                const prevIds = new Set(Array.isArray(post.lastGenCommentIds) ? post.lastGenCommentIds : []);
+                if (prevIds.size) {
+                    post.comments = post.comments.filter((c) => !prevIds.has(c.id));
+                } else {
+                    let dropped = 0;
+                    for (let i = post.comments.length - 1; i >= 0 && dropped < reqCount; i--) {
+                        if (!post.comments[i].isUser) {
+                            post.comments.splice(i, 1);
+                            dropped++;
+                        }
+                    }
+                }
+            }
+            const retryDir = isRetry
+                ? [dir, 'Write a fresh, different set of comments than before.'].filter(Boolean).join(' ')
+                : dir;
+            const newComments = await generateAiCommentsForPost(post, '', retryDir, { count: reqCount, friendOnly });
             const added = newComments.map((c) => ({
                 id: uid('c'),
                 author: String(c.author || 'friend').replace(/^@/, ''),
@@ -12995,7 +13852,10 @@ function buildPostCardElement(ig, post, onUpdate) {
                 isUser: false,
                 createdAt: Date.now(),
             }));
+            const trackedIds = added.map((c) => c.id);
             post.comments = [...(post.comments || []), ...added];
+            post.lastGenCommentIds = trackedIds;
+            post.lastGenCommentFriendOnly = Boolean(friendOnly);
             await saveIgData(ig);
 
             // Automatically let the character reply to 1-2 of those random follower comments too!
@@ -13004,8 +13864,10 @@ function buildPostCardElement(ig, post, onUpdate) {
                     const batchReplies = await generateCharRepliesBatch(post, ig.profile, 2, dir, { replyTone: state.igReplyTone || 'auto' });
                     if (batchReplies.length) {
                         for (const r of batchReplies) {
+                            const repId = uid('c');
+                            trackedIds.push(repId);
                             post.comments.push({
-                                id: uid('c'),
+                                id: repId,
                                 author: ig.profile.handle,
                                 text: r.text,
                                 isChar: true,
@@ -13018,6 +13880,7 @@ function buildPostCardElement(ig, post, onUpdate) {
                                 if (orig) orig.repliedByChar = true;
                             }
                         }
+                        post.lastGenCommentIds = trackedIds;
                         await saveIgData(ig);
                     }
                 } catch (replyErr) {
@@ -13099,9 +13962,10 @@ function buildPostCardElement(ig, post, onUpdate) {
         }
     };
 
-    el.querySelector('[data-act="ai-comments"]')?.addEventListener('click', (e) => runAiComments(e.currentTarget, false));
-    el.querySelector('[data-act="ai-comments-gen"]')?.addEventListener('click', (e) => runAiComments(e.currentTarget, false));
-    el.querySelector('[data-act="ai-friend-comment"]')?.addEventListener('click', (e) => runAiComments(e.currentTarget, true));
+    el.querySelector('[data-act="ai-comments"]')?.addEventListener('click', (e) => runAiComments(e.currentTarget, false, false));
+    el.querySelector('[data-act="ai-comments-gen"]')?.addEventListener('click', (e) => runAiComments(e.currentTarget, false, false));
+    el.querySelector('[data-act="ai-comments-retry"]')?.addEventListener('click', (e) => runAiComments(e.currentTarget, Boolean(post.lastGenCommentFriendOnly), true));
+    el.querySelector('[data-act="ai-friend-comment"]')?.addEventListener('click', (e) => runAiComments(e.currentTarget, true, false));
     el.querySelector('[data-act="ai-char-reply"]')?.addEventListener('click', (e) => runCharBatchReply(e.currentTarget));
     el.querySelector('[data-act="ai-argue"]')?.addEventListener('click', (e) => {
         const list = Array.isArray(post.comments) ? post.comments : [];
@@ -13844,11 +14708,33 @@ function renderLorebookTab(main, ig, settings) {
 
         <div class="crp-ig-card">
             <div class="crp-ig-card-title">
-                <span>✨ Interactive Lorebook Workshop + Custom Knowledge</span>
-                <span style="font-size:11px;color:#8e8e8e;">Back-and-Forth · Saves Only When Satisfied</span>
+                <span>💬 Lorebook Brainstorm Chat + Sync Original Lorebook</span>
+                <span style="font-size:11px;color:#8e8e8e;">Talk First · Generates Only When Satisfied</span>
             </div>
-            <label class="crp-label">Inject Your Own Knowledge (world facts, character secrets, relationships, locations, slang, rules)
-                <textarea class="crp-textarea" id="crp-lore-custom-knowledge" rows="3" placeholder="Paste any custom facts you want turned into compact keyword-triggered Lorebook entries (e.g. 'Her father owns a kopitiam in Section 13 Shah Alam; she secretly hates durian; her best friend Nadia works at Pavilion KL...')..." style="font-size:12px;margin-top:4px;">${escHtml(state.loreCustomKnowledgeDraft || '')}</textarea>
+            <div class="crp-lore-sync-bar">
+                <div class="crp-row-between" style="gap:6px;flex-wrap:wrap;">
+                    <span class="crp-lore-sync-label">
+                        ${ig.lorebookMeta?.syncedSourceName
+                            ? `Synced: <strong>${escHtml(ig.lorebookMeta.syncedSourceName)}</strong> (${ig.lorebook.length} total)`
+                            : 'Import your original Lorebook (.json) to sync it with Brainstorm Chat, Smart Recall & Multiverse'}
+                    </span>
+                    <select class="crp-select" id="crp-lore-sync-mode" style="width:auto;padding:3px 7px;font-size:11px;" title="Choose whether importing merges into existing entries or replaces them">
+                        <option value="merge" ${(state.loreSyncMode || 'merge') === 'merge' ? 'selected' : ''}>Sync: Merge</option>
+                        <option value="replace" ${state.loreSyncMode === 'replace' ? 'selected' : ''}>Sync: Replace</option>
+                    </select>
+                </div>
+                <div class="crp-row" style="gap:6px;flex-wrap:wrap;">
+                    <label class="crp-btn crp-btn-sm crp-btn-primary" style="cursor:pointer;flex:1;text-align:center;" title="Import an original SillyTavern / TauriTavern World Info or Character Card .json lorebook">
+                        ⬆ Import Original Lorebook (.json)
+                        <input type="file" id="crp-lore-sync-file" accept=".json,application/json" style="display:none;" />
+                    </label>
+                    <button type="button" class="crp-btn crp-btn-sm" id="crp-lore-sync-card" title="Pull embedded character_book entries directly from the active character card">
+                        ↻ Sync Card Lorebook
+                    </button>
+                </div>
+            </div>
+            <label class="crp-label">Your Prompt / Custom Knowledge (world facts, character secrets, relationships, locations, slang, rules)
+                <textarea class="crp-textarea" id="crp-lore-custom-knowledge" rows="3" placeholder="Paste any prompt ideas or facts you want to discuss and improve first (e.g. 'Her father owns a kopitiam in Section 13 Shah Alam; she secretly hates durian; her best friend Nadia works at Pavilion KL...')..." style="font-size:12px;margin-top:4px;">${escHtml(state.loreCustomKnowledgeDraft || '')}</textarea>
             </label>
             <div class="crp-row" style="gap:6px;">
                 <input class="crp-input" id="crp-lore-focus" value="${escHtml(state.loreFocusDraft || '')}" placeholder="Optional focus (e.g. 'family & friends', 'college locations', 'secret backstory')" style="flex:1;font-size:12px;" />
@@ -13873,81 +14759,47 @@ function renderLorebookTab(main, ig, settings) {
                 `).join('')}
             </div>
             <button type="button" class="crp-btn crp-btn-ig" id="crp-lore-gen-btn" style="width:100%;" ${state.loreWorkshop?.busy ? 'disabled' : ''}>
-                ${state.loreWorkshop?.active ? '↻ Restart Lorebook Workshop Session' : '✨ Start Back-and-Forth Lorebook Session'}
+                ${state.loreWorkshop?.active ? '↻ Restart Brainstorm Chat' : '💬 Start Back-and-Forth Brainstorm Chat'}
             </button>
             ${state.loreBusyMsg ? `<div class="crp-status" style="color:#a78bfa;font-weight:600;">${escHtml(state.loreBusyMsg)}</div>` : ''}
 
-            ${state.loreWorkshop?.active ? `
-                <div class="crp-lore-workshop" id="crp-lore-workshop">
-                    <div class="crp-lore-ws-head">
-                        <div class="crp-lore-ws-title">Lorebook Co-Creation Workshop</div>
-                        <div class="crp-lore-ws-meta">
-                            <span>Round ${state.loreWorkshop.revision}</span>
-                            <span aria-hidden="true">·</span>
-                            <span>${state.loreWorkshop.draftEntries.length} staged</span>
-                            <span aria-hidden="true">·</span>
-                            <span class="crp-lore-ws-pending-txt">Not saved yet</span>
-                        </div>
+            <div class="crp-lore-workshop" id="crp-lore-workshop">
+                <div class="crp-lore-ws-head">
+                    <div class="crp-lore-ws-title">Lorebook Brainstorm Chat</div>
+                    <div class="crp-lore-ws-meta">
+                        <span>${(state.loreWorkshop?.messages || []).length} ${(state.loreWorkshop?.messages || []).length === 1 ? 'message' : 'messages'}</span>
+                        <span aria-hidden="true">·</span>
+                        <span class="crp-lore-ws-pending-txt">Chatting — no entries created yet</span>
                     </div>
+                </div>
 
-                    <div class="crp-lore-ws-chat" id="crp-lore-ws-chat">
-                        ${(state.loreWorkshop.messages || []).map((msg) => `
-                            <div class="crp-lore-ws-msg ${msg.role === 'user' ? 'is-user' : 'is-ai'}">
-                                <div class="crp-lore-ws-sender">${msg.role === 'user' ? 'You' : 'Lorebook Architect'}</div>
-                                <div class="crp-lore-ws-text">${escHtml(msg.text)}</div>
-                                ${msg.role === 'assistant' && Array.isArray(msg.questions) && msg.questions.length ? `
-                                    <div class="crp-lore-ws-qs">
-                                        <div class="crp-lore-ws-qs-label">Tap a question to reply:</div>
-                                        ${msg.questions.map((q) => `
-                                            <button type="button" class="crp-lore-ws-qbtn" data-ws-q="${escHtml(q)}">${escHtml(q)}</button>
-                                        `).join('')}
-                                    </div>
-                                ` : ''}
-                            </div>
-                        `).join('')}
-                    </div>
-
-                    ${state.loreWorkshop.draftEntries.length ? `
-                        <div class="crp-lore-ws-drafts">
-                            <div class="crp-lore-ws-drafts-head">
-                                Staged Draft Entries (${state.loreWorkshop.draftEntries.length}) — review or ask for changes below
-                            </div>
-                            ${state.loreWorkshop.draftEntries.map((d, di) => `
-                                <div class="crp-lore-ws-draft-item" data-ws-draft-idx="${di}">
-                                    <div class="crp-row-between" style="gap:6px;align-items:flex-start;">
-                                        <div style="min-width:0;flex:1;">
-                                            <div class="crp-lore-ws-draft-title">#${di + 1} ${escHtml(d.title)}</div>
-                                            <div class="crp-lore-ws-draft-sub">
-                                                ${escHtml(d.category)}${d.constant ? ' · Always Active' : ' · Keyword-Triggered'}${d.spoiler ? ' · Spoiler Held' : ''}
-                                            </div>
-                                        </div>
-                                        <div class="crp-row" style="gap:4px;">
-                                            <button type="button" class="crp-btn crp-btn-sm ${d.constant ? 'crp-btn-primary' : ''}" data-ws-toggle-const="${di}" title="Toggle Always Active vs Keyword-Triggered">${d.constant ? 'Always' : 'Keyed'}</button>
-                                            <button type="button" class="crp-btn crp-btn-sm ${d.spoiler ? 'crp-btn-danger' : ''}" data-ws-toggle-spoiler="${di}" title="Toggle Spoiler Shield">${d.spoiler ? '🔒' : '🔓'}</button>
-                                            <button type="button" class="crp-btn crp-btn-sm" data-ws-drop="${di}" title="Remove from draft">&times;</button>
-                                        </div>
-                                    </div>
-                                    <div class="crp-lore-ws-draft-body">${escHtml(d.content)}</div>
-                                    ${d.keys?.length ? `<div class="crp-lore-ws-draft-keys">Keys: ${escHtml(d.keys.join(', '))}</div>` : ''}
-                                </div>
-                            `).join('')}
+                <div class="crp-lore-ws-chat" id="crp-lore-ws-chat">
+                    ${(state.loreWorkshop?.messages || []).length ? (state.loreWorkshop.messages || []).map((msg) => `
+                        <div class="crp-lore-ws-msg ${msg.role === 'user' ? 'is-user' : 'is-ai'}">
+                            <div class="crp-lore-ws-sender">${msg.role === 'user' ? 'You' : 'Lorebook Partner'}</div>
+                            <div class="crp-lore-ws-text">${escHtml(msg.text)}</div>
                         </div>
-                    ` : ''}
+                    `).join('') : `
+                        <div class="crp-lore-ws-empty">
+                            Ask how to improve your prompt, brainstorm world details, or hit <strong>Start Back-and-Forth Brainstorm Chat</strong> above. No Lorebook entries will be generated until you click <strong>Satisfied — Generate Entries</strong>.
+                        </div>
+                    `}
+                </div>
 
-                    <div class="crp-lore-ws-composer">
-                        <textarea class="crp-textarea" id="crp-lore-ws-input" rows="2" placeholder="Reply with changes, answer a question, add/remove entries, or adjust tone (e.g. 'Make #2 a secret spoiler, add a new entry for her brother, use more Malay nicknames')..." style="font-size:12px;">${escHtml(state.loreWorkshop.feedbackDraft || '')}</textarea>
-                        <div class="crp-lore-ws-actions">
-                            <button type="button" class="crp-btn crp-btn-sm" id="crp-lore-ws-send" ${state.loreWorkshop.busy ? 'disabled' : ''}>Send Feedback</button>
-                            <div class="crp-row" style="gap:6px;margin-left:auto;">
-                                <button type="button" class="crp-btn crp-btn-sm" id="crp-lore-ws-discard" ${state.loreWorkshop.busy ? 'disabled' : ''}>Discard</button>
-                                <button type="button" class="crp-btn crp-btn-sm crp-btn-satisfied" id="crp-lore-ws-satisfied" ${state.loreWorkshop.busy || !state.loreWorkshop.draftEntries.length ? 'disabled' : ''}>
-                                    ✓ Satisfied — Save (${state.loreWorkshop.draftEntries.length})
-                                </button>
-                            </div>
+                <div class="crp-lore-ws-composer">
+                    <textarea class="crp-textarea" id="crp-lore-ws-input" rows="2" placeholder="Chat naturally (e.g. 'How can I make my prompt sharper? What secrets or locations am I missing?') — Enter to send..." style="font-size:12px;">${escHtml(state.loreWorkshop?.feedbackDraft || '')}</textarea>
+                    <div class="crp-lore-ws-actions">
+                        <button type="button" class="crp-btn crp-btn-sm crp-btn-primary" id="crp-lore-ws-send" ${state.loreWorkshop?.busy ? 'disabled' : ''}>Send</button>
+                        <div class="crp-row" style="gap:6px;margin-left:auto;flex-wrap:wrap;">
+                            ${state.loreLastGen ? `<button type="button" class="crp-btn crp-btn-sm" id="crp-lore-retry-btn" title="Replace the last generated Lorebook batch with a fresh retry" ${state.loreWorkshop?.busy ? 'disabled' : ''}>↻ Retry Last</button>` : ''}
+                            ${(state.loreWorkshop?.messages || []).length ? `<button type="button" class="crp-btn crp-btn-sm" id="crp-lore-ws-discard" ${state.loreWorkshop?.busy ? 'disabled' : ''}>Clear</button>` : ''}
+                            <button type="button" class="crp-btn crp-btn-sm crp-btn-satisfied" id="crp-lore-ws-satisfied" ${state.loreWorkshop?.busy || (!(state.loreWorkshop?.messages || []).length && !String(state.loreCustomKnowledgeDraft || '').trim()) ? 'disabled' : ''}>
+                                ✓ Satisfied — Generate Entries
+                            </button>
                         </div>
                     </div>
                 </div>
-            ` : ''}
+            </div>
 
             <details id="crp-lore-manual-box">
                 <summary style="cursor:pointer;font-size:11.5px;color:#d4d4d8;font-weight:600;">+ Add Manual Lorebook Entry</summary>
@@ -13970,6 +14822,8 @@ function renderLorebookTab(main, ig, settings) {
                 </div>
             </details>
         </div>
+
+        <div id="crp-lore-history-cards-slot"></div>
 
         <div class="crp-ig-card">
             <div class="crp-ig-card-title">
@@ -14025,110 +14879,121 @@ function renderLorebookTab(main, ig, settings) {
         renderIgApp();
     });
 
-    const triggerWorkshopTurn = async (feedbackText = '', reset = false) => {
+    const triggerBrainstormChat = async (messageText = '', reset = false) => {
         if (state.loreWorkshop?.busy) return;
         if (!state.loreWorkshop) state.loreWorkshop = createEmptyLoreWorkshop();
         state.loreWorkshop.busy = true;
         state.loreBusyMsg = reset
-            ? 'Drafting initial Lorebook proposal for your review (nothing saved yet)...'
-            : 'Updating staged Lorebook draft based on your feedback...';
+            ? 'Reviewing your prompt & context to kick off the brainstorm chat (no entries created yet)...'
+            : 'Thinking...';
         renderIgApp();
         try {
-            await runLorebookWorkshopTurnWithLLM(ig, feedbackText, {
+            await chatLorebookWorkshopWithLLM(ig, messageText, {
                 reset,
                 customKnowledge: state.loreCustomKnowledgeDraft,
                 focusHint: state.loreFocusDraft,
-                count: state.loreGenCount || 5,
                 sources: state.loreSources,
             });
             state.loreBusyMsg = '';
         } catch (err) {
             state.loreBusyMsg = '';
-            window.toastr?.error?.(err?.message || String(err), 'Lorebook Workshop');
+            window.toastr?.error?.(err?.message || String(err), 'Lorebook Chat');
         } finally {
             if (state.loreWorkshop) state.loreWorkshop.busy = false;
         }
         renderIgApp();
+        const chatBox = document.getElementById('crp-lore-ws-chat');
+        if (chatBox) chatBox.scrollTop = chatBox.scrollHeight;
     };
 
     wrap.querySelector('#crp-lore-gen-btn')?.addEventListener('click', () => {
-        triggerWorkshopTurn('', true);
+        triggerBrainstormChat('', true);
     });
 
     const wsInput = wrap.querySelector('#crp-lore-ws-input');
     wsInput?.addEventListener('input', (e) => {
-        if (state.loreWorkshop) state.loreWorkshop.feedbackDraft = e.target.value;
+        if (!state.loreWorkshop) state.loreWorkshop = createEmptyLoreWorkshop();
+        state.loreWorkshop.feedbackDraft = e.target.value;
     });
     wsInput?.addEventListener('keydown', (e) => {
-        if ((e.ctrlKey || e.metaKey) && e.key === 'Enter') {
+        if (e.key === 'Enter' && !e.shiftKey) {
             e.preventDefault();
             const txt = wsInput.value.trim();
-            if (txt) triggerWorkshopTurn(txt, false);
+            if (txt) triggerBrainstormChat(txt, false);
         }
     });
     wrap.querySelector('#crp-lore-ws-send')?.addEventListener('click', () => {
         const txt = String(wsInput?.value || state.loreWorkshop?.feedbackDraft || '').trim();
         if (!txt) {
-            window.toastr?.info?.('Type your feedback or answer a question first, or click Satisfied if it looks good!', 'Lorebook Workshop');
+            window.toastr?.info?.('Type a message to chat, or tap Start Back-and-Forth Brainstorm Chat above.', 'Lorebook Chat');
             return;
         }
-        triggerWorkshopTurn(txt, false);
-    });
-    wrap.querySelectorAll('[data-ws-q]').forEach((qb) => {
-        qb.addEventListener('click', () => {
-            const q = qb.dataset.wsQ || '';
-            if (!wsInput) return;
-            const prefix = wsInput.value.trim() ? `${wsInput.value.trim()}\n` : '';
-            wsInput.value = `${prefix}Re: "${q}" -> `;
-            if (state.loreWorkshop) state.loreWorkshop.feedbackDraft = wsInput.value;
-            wsInput.focus();
-        });
-    });
-    wrap.querySelectorAll('[data-ws-toggle-const]').forEach((btn) => {
-        btn.addEventListener('click', () => {
-            const idx = Number(btn.dataset.wsToggleConst);
-            const item = state.loreWorkshop?.draftEntries?.[idx];
-            if (!item) return;
-            item.constant = !item.constant;
-            renderIgApp();
-        });
-    });
-    wrap.querySelectorAll('[data-ws-toggle-spoiler]').forEach((btn) => {
-        btn.addEventListener('click', () => {
-            const idx = Number(btn.dataset.wsToggleSpoiler);
-            const item = state.loreWorkshop?.draftEntries?.[idx];
-            if (!item) return;
-            item.spoiler = !item.spoiler;
-            renderIgApp();
-        });
-    });
-    wrap.querySelectorAll('[data-ws-drop]').forEach((btn) => {
-        btn.addEventListener('click', () => {
-            const idx = Number(btn.dataset.wsDrop);
-            if (!Array.isArray(state.loreWorkshop?.draftEntries)) return;
-            state.loreWorkshop.draftEntries.splice(idx, 1);
-            renderIgApp();
-        });
+        triggerBrainstormChat(txt, false);
     });
     wrap.querySelector('#crp-lore-ws-discard')?.addEventListener('click', () => {
         resetLorebookWorkshop();
         state.loreBusyMsg = '';
-        window.toastr?.info?.('Staged draft discarded — your active Lorebook was not changed.', 'Lorebook Workshop');
+        window.toastr?.info?.('Brainstorm chat cleared — your active Lorebook was not changed.', 'Lorebook Chat');
         renderIgApp();
     });
     wrap.querySelector('#crp-lore-ws-satisfied')?.addEventListener('click', async () => {
+        if (state.loreWorkshop?.busy) return;
+        if (!state.loreWorkshop) state.loreWorkshop = createEmptyLoreWorkshop();
+        state.loreWorkshop.busy = true;
+        state.loreBusyMsg = `Generating ${state.loreGenCount || 5} Smart Lorebook entries from your brainstorm chat...`;
+        renderIgApp();
         try {
-            const res = commitLorebookWorkshopDraft(ig);
+            const res = await generateLorebookFromWorkshopChatWithLLM(ig, {
+                customKnowledge: state.loreCustomKnowledgeDraft,
+                focusHint: state.loreFocusDraft,
+                count: state.loreGenCount || 5,
+                sources: state.loreSources,
+            });
             await saveIgData(ig);
             syncExtensionPromptsToChat(ig);
+            let hcCount = 0;
+            try {
+                state.loreBusyMsg = 'Building 10 Character History Cards for WhatsApp flood...';
+                renderIgApp();
+                const hc = await generateWhatsAppHistoryCardsWithLLM(ig, { count: 10, source: 'lorebook' });
+                hcCount = hc.count || 0;
+                state.waHistoryCardsOpen = true;
+                await saveIgData(ig);
+            } catch (_) {
+                // Non-fatal: Lorebook entries are already saved cleanly.
+            }
+            state.loreBusyMsg = '';
             window.toastr?.success?.(
-                `Saved to Smart Lorebook: +${res.addedCount} new${res.updatedCount ? `, ${res.updatedCount} updated` : ''}!`,
+                `Saved Smart Lorebook (+${res.addedCount} new${res.updatedCount ? `, ${res.updatedCount} updated` : ''})${hcCount ? ` + ${hcCount} WhatsApp History Cards ready!` : '!'}`,
                 'Smart Lorebook',
             );
-            renderIgApp();
         } catch (err) {
-            window.toastr?.error?.(err?.message || String(err), 'Lorebook Workshop');
+            state.loreBusyMsg = '';
+            if (state.loreWorkshop) state.loreWorkshop.busy = false;
+            window.toastr?.error?.(err?.message || String(err), 'Lorebook Chat');
         }
+        renderIgApp();
+    });
+
+    wrap.querySelector('#crp-lore-retry-btn')?.addEventListener('click', async () => {
+        if (state.loreWorkshop?.busy) return;
+        if (!state.loreWorkshop) state.loreWorkshop = createEmptyLoreWorkshop();
+        state.loreWorkshop.busy = true;
+        state.loreBusyMsg = 'Retrying last Smart Lorebook generation with a fresh angle...';
+        renderIgApp();
+        try {
+            const res = await retryLastLorebookGenerationWithLLM(ig);
+            await saveIgData(ig);
+            syncExtensionPromptsToChat(ig);
+            state.loreBusyMsg = '';
+            window.toastr?.success?.(`Retried Smart Lorebook: ${res.addedCount} fresh entries generated!`, 'Smart Lorebook');
+        } catch (err) {
+            state.loreBusyMsg = '';
+            window.toastr?.error?.(err?.message || String(err), 'Smart Lorebook');
+        } finally {
+            if (state.loreWorkshop) state.loreWorkshop.busy = false;
+        }
+        renderIgApp();
     });
 
     wrap.querySelector('#crp-lore-add-btn')?.addEventListener('click', async () => {
@@ -14179,25 +15044,56 @@ function renderLorebookTab(main, ig, settings) {
         window.toastr?.success?.(`Exported ${ig.lorebook.length} entries as TauriTavern World Info JSON!`, 'Smart Lorebook');
     });
 
-    wrap.querySelector('#crp-lore-import-file')?.addEventListener('change', async (e) => {
-        const file = e.target.files?.[0];
+    const handleLorebookFileSync = async (file) => {
         if (!file) return;
         try {
             const text = await file.text();
             const parsed = JSON.parse(text);
-            const imported = importTauriTavernLorebookJson(parsed);
-            if (!imported.length) {
-                window.toastr?.warning?.('No valid Lorebook entries found in that JSON file.', 'Smart Lorebook');
-                return;
-            }
-            const merged = mergeLorebookEntries(ig.lorebook, imported);
-            ig.lorebook = merged.entries;
+            const res = syncOriginalLorebookIntoIg(ig, parsed, {
+                mode: state.loreSyncMode || 'merge',
+                sourceName: file.name || 'Original Lorebook.json',
+            });
             await saveIgData(ig);
             syncExtensionPromptsToChat(ig);
-            window.toastr?.success?.(`Imported +${merged.addedCount} new (${merged.updatedCount} updated) Lorebook entries!`, 'Smart Lorebook');
+            window.toastr?.success?.(
+                `Synced "${res.sourceName}" (${res.syncMode}): +${res.addedCount} new${res.updatedCount ? `, ${res.updatedCount} updated` : ''} (${res.totalCount} total)!`,
+                'Smart Lorebook',
+            );
             renderIgApp();
         } catch (err) {
             window.toastr?.error?.(`Import failed: ${err?.message || err}`, 'Smart Lorebook');
+        }
+    };
+
+    wrap.querySelector('#crp-lore-sync-mode')?.addEventListener('change', (e) => {
+        state.loreSyncMode = e.target.value === 'replace' ? 'replace' : 'merge';
+    });
+    wrap.querySelector('#crp-lore-sync-file')?.addEventListener('change', async (e) => {
+        await handleLorebookFileSync(e.target.files?.[0]);
+    });
+    wrap.querySelector('#crp-lore-import-file')?.addEventListener('change', async (e) => {
+        await handleLorebookFileSync(e.target.files?.[0]);
+    });
+    wrap.querySelector('#crp-lore-sync-card')?.addEventListener('click', async () => {
+        try {
+            const { entries, bookName } = extractCharacterCardLorebookEntries(getCtx());
+            if (!entries.length) {
+                window.toastr?.info?.('No embedded character_book found on this card — use "Import Original Lorebook (.json)" instead.', 'Smart Lorebook');
+                return;
+            }
+            const res = syncOriginalLorebookIntoIg(ig, entries, {
+                mode: state.loreSyncMode || 'merge',
+                sourceName: bookName || 'Character Card Lorebook',
+            });
+            await saveIgData(ig);
+            syncExtensionPromptsToChat(ig);
+            window.toastr?.success?.(
+                `Synced "${res.sourceName}": +${res.addedCount} new${res.updatedCount ? `, ${res.updatedCount} updated` : ''} (${res.totalCount} total)!`,
+                'Smart Lorebook',
+            );
+            renderIgApp();
+        } catch (err) {
+            window.toastr?.error?.(err?.message || String(err), 'Smart Lorebook');
         }
     });
 
@@ -14323,6 +15219,14 @@ function renderLorebookTab(main, ig, settings) {
         });
     };
     renderLoreEntriesList();
+
+    const loreHcSlot = wrap.querySelector('#crp-lore-history-cards-slot');
+    if (loreHcSlot) {
+        renderHistoryCardsDeckSection(loreHcSlot, ig, {
+            source: 'lorebook',
+            title: 'Character History Cards from Lorebook — Flood WhatsApp',
+        });
+    }
 
     main.innerHTML = '';
     main.appendChild(wrap);
@@ -15068,6 +15972,7 @@ function renderWhatsAppTab(main, ig, settings) {
     const totalGroups = wa.chats.filter((c) => c.type === 'group').length;
     const totalDms = wa.chats.filter((c) => c.type === 'dm').length;
     const totalUnreadChats = wa.chats.filter((c) => (c.unreadCount || 0) > 0).length;
+    const hcCount = Array.isArray(wa.historyCards) ? wa.historyCards.length : 0;
 
     wrap.innerHTML = `
         <div class="crp-wa-toolbar">
@@ -15078,12 +15983,14 @@ function renderWhatsAppTab(main, ig, settings) {
                 <button class="crp-wa-filter-btn ${state.waFilter === 'dms' ? 'active' : ''}" data-f="dms">Personal DMs (${totalDms})</button>
                 <button class="crp-wa-filter-btn ${state.waFilter === 'unread' ? 'active' : ''}" data-f="unread">Unread (${totalUnreadChats})</button>
             </div>
-            <div class="crp-row" style="gap:6px;">
+            <div class="crp-row" style="gap:6px;flex-wrap:wrap;">
                 <button class="crp-btn crp-btn-wa" id="crp-wa-new-group" style="flex:1;" title="Prompt group type & members to generate one WhatsApp group"><i class="fa-solid fa-wand-magic-sparkles"></i> + New Group</button>
                 <button class="crp-btn" id="crp-wa-new-dm" title="Create Personal DM"><i class="fa-solid fa-user-plus"></i> + New DM</button>
+                <button class="crp-btn ${state.waHistoryCardsOpen ? 'crp-btn-wa' : ''}" id="crp-wa-toggle-hc" title="Pick Character History Cards to flood WhatsApp with lived-in past chats">🃏 History Cards${hcCount ? ` (${hcCount})` : ''}</button>
             </div>
             ${state.waBusyMsg ? `<div class="crp-status" style="color:#25d366;font-weight:600;">${escHtml(state.waBusyMsg)}</div>` : ''}
         </div>
+        <div id="crp-wa-hc-slot"></div>
         <div class="crp-wa-list" id="crp-wa-list"></div>
     `;
 
@@ -15103,6 +16010,18 @@ function renderWhatsAppTab(main, ig, settings) {
 
     wrap.querySelector('#crp-wa-new-group').addEventListener('click', () => openWaCreateModal(ig, 'group'));
     wrap.querySelector('#crp-wa-new-dm').addEventListener('click', () => openWaCreateModal(ig, 'dm'));
+    wrap.querySelector('#crp-wa-toggle-hc')?.addEventListener('click', () => {
+        state.waHistoryCardsOpen = !state.waHistoryCardsOpen;
+        renderIgApp();
+    });
+
+    const waHcSlot = wrap.querySelector('#crp-wa-hc-slot');
+    if (waHcSlot && state.waHistoryCardsOpen) {
+        renderHistoryCardsDeckSection(waHcSlot, ig, {
+            source: 'whatsapp',
+            title: 'Character History Cards — Flood WhatsApp',
+        });
+    }
 
     renderWaChatList(listEl, ig, info);
 
@@ -15289,6 +16208,9 @@ function renderWhatsAppConversation(main, ig, chat, info, userInfo, settings) {
                 <button class="crp-btn crp-btn-wa" id="crp-wa-continue" style="padding:5px 9px;font-size:11px;flex:1;">
                     <i class="fa-solid fa-bolt"></i> Continue (+8)
                 </button>
+                <button class="crp-btn" id="crp-wa-retry-last" style="padding:5px 9px;font-size:11px;" title="Retry / regenerate the last AI-generated batch of WhatsApp messages">
+                    <i class="fa-solid fa-rotate-right"></i> Retry
+                </button>
                 ${state.waConfirmDeleteId === chat.id
                     ? `<button class="crp-btn crp-btn-danger" id="crp-wa-del-confirm" style="padding:5px 9px;font-size:11px;">Confirm Delete?</button>
                        <button class="crp-btn" id="crp-wa-del-cancel" style="padding:5px 8px;font-size:11px;">Cancel</button>`
@@ -15436,6 +16358,7 @@ function renderWhatsAppConversation(main, ig, chat, info, userInfo, settings) {
     // Backfill & Continue generators — ALWAYS resolve LIVE chat from fresh ig after renderIgApp() so normalizeWaData never detaches mutations!
     const chatId = chat.id;
     view.querySelector('#crp-wa-backfill').addEventListener('click', async () => {
+        const dirUsed = state.waDirectionDraft;
         state.waBusyMsg = 'Generating 15 earlier multi-day history messages...';
         await renderIgApp();
         try {
@@ -15445,7 +16368,13 @@ function renderWhatsAppConversation(main, ig, chat, info, userInfo, settings) {
             const res = await generateWhatsAppHistoryWithLLM(liveIg, liveChat, {
                 mode: 'backfill',
                 count: 15,
-                direction: state.waDirectionDraft,
+                direction: dirUsed,
+            });
+            recordWaLastGeneration(chatId, {
+                mode: 'backfill',
+                msgIds: (res.added || []).map((m) => m.id),
+                count: 15,
+                direction: dirUsed,
             });
             await saveIgData(liveIg);
             state.waBusyMsg = '';
@@ -15460,13 +16389,19 @@ function renderWhatsAppConversation(main, ig, chat, info, userInfo, settings) {
     });
 
     view.querySelector('#crp-wa-web-drop')?.addEventListener('click', async () => {
+        const dirUsed = state.waDirectionDraft;
         state.waBusyMsg = 'Searching web for something fitting this group & dropping photo/link...';
         await renderIgApp();
         try {
             const liveIg = await loadIgData();
             const liveChat = resolveLiveWaChat(liveIg, chatId);
             if (!liveChat) throw new Error('Active WhatsApp chat could not be found.');
-            const res = await generateWaWebDropWithLLM(liveIg, liveChat, state.waDirectionDraft);
+            const res = await generateWaWebDropWithLLM(liveIg, liveChat, dirUsed);
+            recordWaLastGeneration(chatId, {
+                mode: 'webdrop',
+                msgIds: (res.added || []).map((m) => m.id),
+                direction: dirUsed,
+            });
             state.waDirectionDraft = '';
             await saveIgData(liveIg);
             state.waBusyMsg = '';
@@ -15481,6 +16416,7 @@ function renderWhatsAppConversation(main, ig, chat, info, userInfo, settings) {
     });
 
     view.querySelector('#crp-wa-continue').addEventListener('click', async () => {
+        const dirUsed = state.waDirectionDraft;
         state.waBusyMsg = 'Generating live WhatsApp replies...';
         await renderIgApp();
         try {
@@ -15490,13 +16426,40 @@ function renderWhatsAppConversation(main, ig, chat, info, userInfo, settings) {
             const res = await generateWhatsAppHistoryWithLLM(liveIg, liveChat, {
                 mode: 'continue',
                 count: 8,
-                direction: state.waDirectionDraft,
+                direction: dirUsed,
+            });
+            recordWaLastGeneration(chatId, {
+                mode: 'continue',
+                msgIds: (res.added || []).map((m) => m.id),
+                count: 8,
+                direction: dirUsed,
             });
             state.waDirectionDraft = '';
             await saveIgData(liveIg);
             state.waBusyMsg = '';
             state.waScrollToBottom = true;
             window.toastr?.success?.(`Added ${res.added.length} new messages (${res.chat.messages.length} total)!`, 'WhatsApp');
+            await renderIgApp();
+        } catch (err) {
+            state.waBusyMsg = '';
+            window.toastr?.error?.(String(err?.message || err), 'WhatsApp');
+            renderIgApp();
+        }
+    });
+
+    view.querySelector('#crp-wa-retry-last')?.addEventListener('click', async () => {
+        state.waBusyMsg = 'Retrying last WhatsApp messages with a fresh take...';
+        await renderIgApp();
+        try {
+            const liveIg = await loadIgData();
+            const liveChat = resolveLiveWaChat(liveIg, chatId);
+            if (!liveChat) throw new Error('Active WhatsApp chat could not be found.');
+            const res = await retryLastWhatsAppGenerationWithLLM(liveIg, liveChat);
+            await saveIgData(liveIg);
+            state.waBusyMsg = '';
+            if (res.mode === 'backfill') state.waScrollToTop = true;
+            else state.waScrollToBottom = true;
+            window.toastr?.success?.(`Retried ${res.added.length} messages (replaced ${res.removedCount})!`, 'WhatsApp');
             await renderIgApp();
         } catch (err) {
             state.waBusyMsg = '';
@@ -16097,6 +17060,13 @@ function renderWhatsAppConversation(main, ig, chat, info, userInfo, settings) {
                             markUnread: !isViewingThis,
                             customStickers: freshIg.whatsapp?.customStickers || [],
                         });
+                        if (pushed.length) {
+                            recordWaLastGeneration(chat.id, {
+                                mode: 'reply',
+                                msgIds: pushed.map((m) => m.id),
+                                sentPayload,
+                            });
+                        }
                         await saveIgData(freshIg);
                         if (pushed.length) {
                             state.waScrollToBottom = isViewingThis;
@@ -16337,16 +17307,49 @@ function renderProfileTab(main, ig, avatarSrc) {
             </div>
         </div>
         <div class="crp-ig-bio">
-            <div class="crp-ig-bio-name">${escHtml(ig.profile.displayName)}</div>
-            <div style="color:#8e8e8e;font-size:12px;">@${escHtml(ig.profile.handle)}</div>
-            <div style="margin-top:4px; white-space:pre-wrap;">${escHtml(ig.profile.bio || '')}</div>
+            <div class="crp-row-between" style="align-items:flex-start;gap:8px;">
+                <div>
+                    <div class="crp-ig-bio-name">${escHtml(ig.profile.displayName)}</div>
+                    <div style="color:#8e8e8e;font-size:12px;">@${escHtml(ig.profile.handle)}</div>
+                </div>
+                <button type="button" class="crp-ig-inline-link-btn" id="crp-pf-edit-bio" title="Edit her profile caption / bio">
+                    <i class="fa-solid fa-pen"></i> ${state.pfEditBio ? 'Close' : 'Edit caption'}
+                </button>
+            </div>
+            ${state.pfEditBio ? `
+                <div class="crp-pf-inline-editor">
+                    <textarea class="crp-textarea" id="crp-pf-bio-input" rows="3" placeholder="Write her Instagram profile caption / bio..." style="font-size:12.5px;">${escHtml(ig.profile.bio || '')}</textarea>
+                    <div class="crp-row-between" style="gap:6px;">
+                        <button type="button" class="crp-btn crp-btn-sm" id="crp-pf-bio-ai" title="Generate profile caption with AI">✨ AI Bio</button>
+                        <div class="crp-row" style="gap:6px;">
+                            <button type="button" class="crp-btn crp-btn-sm" id="crp-pf-bio-cancel">Cancel</button>
+                            <button type="button" class="crp-btn crp-btn-sm crp-btn-primary" id="crp-pf-bio-save">Save</button>
+                        </div>
+                    </div>
+                </div>
+            ` : `
+                <div class="crp-pf-bio-text" id="crp-pf-bio-display" title="Tap to edit profile caption">${ig.profile.bio ? escHtml(ig.profile.bio) : '<span class="crp-muted">No profile caption yet — tap Edit caption to write one.</span>'}</div>
+            `}
         </div>
         <div class="crp-ig-note-card">
-            <div>
+            <div style="flex:1;min-width:0;">
                 <div style="font-size:10px;color:#8e8e8e;text-transform:uppercase;margin-bottom:2px;">Status Note</div>
-                <div>${escHtml(ig.profile.statusNote || 'No status yet — tap refresh!')}</div>
+                ${state.pfEditNote ? `
+                    <div class="crp-pf-note-editor">
+                        <input type="text" class="crp-input" id="crp-pf-note-input" maxlength="60" value="${escHtml(ig.profile.statusNote || '')}" placeholder="Short floating status note (max 60 chars)..." style="font-size:12px;" />
+                        <div class="crp-row" style="gap:6px;margin-top:6px;">
+                            <button type="button" class="crp-btn crp-btn-sm crp-btn-primary" id="crp-pf-note-save">Save</button>
+                            <button type="button" class="crp-btn crp-btn-sm" id="crp-pf-note-cancel">Cancel</button>
+                        </div>
+                    </div>
+                ` : `
+                    <div>${escHtml(ig.profile.statusNote || 'No status yet — tap edit or ✨!')}</div>
+                `}
             </div>
-            <button class="crp-btn crp-btn-sm" id="crp-pf-refresh-note" title="Generate status note with Gemma 4">✨</button>
+            <div class="crp-row" style="gap:5px;flex-shrink:0;">
+                <button type="button" class="crp-btn crp-btn-sm" id="crp-pf-edit-note" title="Edit status note"><i class="fa-solid fa-pen"></i></button>
+                <button class="crp-btn crp-btn-sm" id="crp-pf-refresh-note" title="Generate status note with Gemma 4">✨</button>
+            </div>
         </div>
         <div class="crp-row" style="flex-wrap:wrap;">
             <button class="crp-btn crp-btn-ig" style="flex:1;" id="crp-pf-upload-char">📤 Upload Post</button>
@@ -16366,6 +17369,55 @@ function renderProfileTab(main, ig, avatarSrc) {
         else openEditProfileModal(ig);
     });
     wrap.querySelector('#crp-pf-edit').addEventListener('click', () => openEditProfileModal(ig));
+    wrap.querySelector('#crp-pf-edit-bio')?.addEventListener('click', () => {
+        state.pfEditBio = !state.pfEditBio;
+        renderIgApp();
+    });
+    wrap.querySelector('#crp-pf-bio-display')?.addEventListener('click', () => {
+        state.pfEditBio = true;
+        renderIgApp();
+    });
+    wrap.querySelector('#crp-pf-bio-cancel')?.addEventListener('click', () => {
+        state.pfEditBio = false;
+        renderIgApp();
+    });
+    wrap.querySelector('#crp-pf-bio-save')?.addEventListener('click', async () => {
+        const val = wrap.querySelector('#crp-pf-bio-input')?.value ?? '';
+        updateCharProfileCaption(ig, { bio: val });
+        state.pfEditBio = false;
+        await saveIgData(ig);
+        window.toastr?.success?.('Profile caption updated!', 'CharGram');
+        renderIgApp();
+    });
+    wrap.querySelector('#crp-pf-bio-ai')?.addEventListener('click', async (e) => {
+        const b = e.currentTarget;
+        const bioEl = wrap.querySelector('#crp-pf-bio-input');
+        b.disabled = true; b.textContent = '...';
+        try {
+            const bio = await generateBioWithGemma();
+            if (bio && bioEl) bioEl.value = bio;
+        } catch (err) {
+            window.toastr?.error?.(err?.message || String(err), 'CharGram');
+        } finally {
+            b.disabled = false; b.textContent = '✨ AI Bio';
+        }
+    });
+    wrap.querySelector('#crp-pf-edit-note')?.addEventListener('click', () => {
+        state.pfEditNote = !state.pfEditNote;
+        renderIgApp();
+    });
+    wrap.querySelector('#crp-pf-note-cancel')?.addEventListener('click', () => {
+        state.pfEditNote = false;
+        renderIgApp();
+    });
+    wrap.querySelector('#crp-pf-note-save')?.addEventListener('click', async () => {
+        const val = wrap.querySelector('#crp-pf-note-input')?.value ?? '';
+        updateCharProfileCaption(ig, { statusNote: val });
+        state.pfEditNote = false;
+        await saveIgData(ig);
+        window.toastr?.success?.('Status note updated!', 'CharGram');
+        renderIgApp();
+    });
     wrap.querySelector('#crp-pf-followers-stat')?.addEventListener('click', () => openFollowersInsightsModal(ig));
     wrap.querySelector('#crp-pf-following-stat')?.addEventListener('click', () => openFollowingModal(ig));
     wrap.querySelector('#crp-pf-upload-char').addEventListener('click', () => openUserPostModal(ig, 'post', 'char'));
@@ -16376,8 +17428,8 @@ function renderProfileTab(main, ig, avatarSrc) {
         b.disabled = true; b.textContent = '...';
         try {
             const note = await generateStatusNoteWithGemma();
-            ig.profile.statusNote = note;
-            ig.profile.statusUpdatedAt = Date.now();
+            updateCharProfileCaption(ig, { statusNote: note });
+            state.pfEditNote = false;
             await saveIgData(ig);
             renderIgApp();
         } catch (err) {
@@ -17059,8 +18111,11 @@ function renderPlotTab(main, ig, settings) {
                     </select>
                 </label>
                 <button type="button" class="crp-btn crp-btn-ig" id="crp-plot-generate" style="flex:1;">✨ AI Structure Plot (Active Preset)</button>
+                ${stats.total ? `<button type="button" class="crp-btn" id="crp-plot-retry" title="Retry / regenerate a fresh take on this story plot">↻ Retry</button>` : ''}
             </div>
         </div>
+
+        <div id="crp-plot-history-cards-slot"></div>
 
         <div class="crp-ig-card">
             <div class="crp-ig-card-title">
@@ -17270,8 +18325,22 @@ function renderPlotTab(main, ig, settings) {
             if (generated.usedSeedBeatsCount) summaryBits.push(`using all ${generated.usedSeedBeatsCount} of your beats`);
             if (generated.usedChatHistory) summaryBits.push(`from ${chatLabel || 'chat history'} (${plot.replayMode})`);
             plot.lastSyncSummary = `${summaryBits.join(' ')} — synced to RP chat! Edit or extend below.`;
-            await persistPlot(true);
-            window.toastr?.success?.(`Plot structured (${generated.beats.length} beats)!`, 'Plot Director');
+            await persistPlot(false);
+            let hcCount = 0;
+            try {
+                statusEl.textContent = 'Building 10 Character History Cards from your story for WhatsApp flood...';
+                const hc = await generateWhatsAppHistoryCardsWithLLM(ig, { count: 10, source: 'story' });
+                hcCount = hc.count || 0;
+                state.waHistoryCardsOpen = true;
+                await saveIgData(ig);
+            } catch (_) {
+                // Non-fatal: Story beats are already safely persisted.
+            }
+            window.toastr?.success?.(
+                `Plot structured (${generated.beats.length} beats)${hcCount ? ` + ${hcCount} WhatsApp History Cards ready!` : '!'}`,
+                'Plot Director',
+            );
+            renderIgApp();
         } catch (err) {
             statusEl.textContent = `Plot generation failed: ${err?.message || err}`;
             statusEl.className = 'crp-status err';
@@ -17280,6 +18349,18 @@ function renderPlotTab(main, ig, settings) {
             btn.textContent = '✨ AI Structure Plot (Active Preset)';
         }
     });
+
+    wrap.querySelector('#crp-plot-retry')?.addEventListener('click', () => {
+        wrap.querySelector('#crp-plot-generate')?.click();
+    });
+
+    const plotHcSlot = wrap.querySelector('#crp-plot-history-cards-slot');
+    if (plotHcSlot) {
+        renderHistoryCardsDeckSection(plotHcSlot, ig, {
+            source: 'story',
+            title: 'Story History Cards — Flood WhatsApp',
+        });
+    }
 
     wrap.querySelector('#crp-plot-ai-edit-btn')?.addEventListener('click', async (e) => {
         const btn = e.currentTarget;
@@ -18477,7 +19558,7 @@ function init() {
         registerChatHook();
     });
     obs.observe(document.body, { childList: true, subtree: true });
-    console.log('[CharGram / ComfyUI Ref Picker] Loaded v3.26.0.');
+    console.log('[CharGram / ComfyUI Ref Picker] Loaded v3.28.0.');
 }
 
 if (document.readyState === 'loading') {

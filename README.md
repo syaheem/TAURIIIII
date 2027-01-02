@@ -2,6 +2,24 @@
 
 Turn your character's smartphone into a living **Instagram (`CharGram`) + WhatsApp (`CharWA`) + Private Notes + Plot Director** suite powered by **Gemma 4** (or any active TauriTavern LLM / per-subsystem Connection Profile) + **ComfyUI Qwen-Image-2.1**, with a persistent reference photo library and Lasso/Crop/Resize editor.
 
+## What's New in v3.28.0
+- **Universal 1-Click Retry Across WhatsApp, CharGram Comments, Stories, Smart Lorebook & Plot:**
+  - Tap **`↻ Retry`** inside any WhatsApp chat (`retryLastWhatsAppGenerationWithLLM`) to cleanly undo and regenerate the last backfill, Continue (+8), Web Find, or Live Reply burst with a fresh angle.
+  - Tap **`↻ Retry`** inside CharGram post comments (`data-act="ai-comments-retry"`), Story Viewer replies (`#crp-sv-retry-replies`), Smart Lorebook (`#crp-lore-retry-btn` — replaces only the last generated batch while keeping your synced original & manual entries intact), and Plot Director (`#crp-plot-retry`).
+- **Character History Cards Deck -> Flood WhatsApp with Her Backstory:**
+  - Generating your **Smart Lorebook** or **Story / Plot Arc** (or tapping **`🃏 History Cards`** inside WhatsApp) automatically produces a selectable 2-column deck of **10 Character History Cards** (`generateWhatsAppHistoryCardsWithLLM`) grounded in her Lorebook, Story, and Character Card.
+  - Check any cards you like (or tap **`↻ Retry Cards`** for a brand-new deck) and hit **`⚡ Flood WhatsApp (N)`** (`floodWhatsAppFromHistoryCardsWithLLM`) to automatically populate matching or brand-new WhatsApp Groups & DMs with timestamped historical chats showing her lived-in past.
+
+## What's New in v3.27.0
+- **Normal Chatbot Back-and-Forth Lorebook Brainstormer (No Entries Created Until Satisfied):**
+  - The Smart Lorebook Workshop now talks back and forth with you like a normal conversational chatbot (`chatLorebookWorkshopWithLLM`) — critiquing and improving your prompt, suggesting sharper hooks/worldbuilding details, and answering questions **without generating any Lorebook entries yet**.
+  - Only when you explicitly click **`✓ Satisfied — Generate Entries`** (`generateLorebookFromWorkshopChatWithLLM`) does it synthesize your full brainstorm chat + custom knowledge + synced lorebook into final keyword-triggered Lorebook entries.
+- **Import & Sync Original Lorebook (World Info `.json` or Character Card `character_book`):**
+  - Import your original SillyTavern / TauriTavern World Info `.json` OR Character Card V2/V3 `.json` (`syncOriginalLorebookIntoIg`), or tap **`↻ Sync Card Lorebook`** (`extractCharacterCardLorebookEntries`) to pull embedded lore directly from the active character card in **Merge** or **Replace** mode.
+  - The synced Original Lorebook is automatically read by the Brainstorm Chat, Smart Selective Recall, and Multiverse Rewriter so everything stays in sync.
+- **Direct Inline Editing for Her Profile Caption, Status Note & Post Captions:**
+  - Tap **`Edit caption`** (or click her bio directly) on her CharGram Profile tab to edit her **Profile Caption / Bio** or **Status Note** inline (with optional **✨ AI Bio** rewrite), and tap the pencil button on any CharGram post (Feed or Profile Grid) to edit its **caption & location** inline (`updateCharProfileCaption`, `updateIgPostCaption`).
+
 ## What's New in v3.26.0
 - **Interactive Back-and-Forth Lorebook Workshop (Saves Only When You Hit Satisfied):**
   - The AI Lorebook Generator now opens a live back-and-forth **Lorebook Co-Creation Workshop** (`runLorebookWorkshopTurnWithLLM`) instead of silently overwriting or dumping entries straight into your Lorebook.

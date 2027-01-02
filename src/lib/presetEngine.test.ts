@@ -269,6 +269,19 @@ function loadPatchedExtensionFns(
     resetLorebookWorkshop,
     runLorebookWorkshopTurnWithLLM,
     commitLorebookWorkshopDraft,
+    chatLorebookWorkshopWithLLM,
+    generateLorebookFromWorkshopChatWithLLM,
+    extractCharacterCardLorebookEntries,
+    syncOriginalLorebookIntoIg,
+    buildSyncedLorebookDigest,
+    updateCharProfileCaption,
+    updateIgPostCaption,
+    normalizeWaHistoryCard,
+    recordWaLastGeneration,
+    retryLastWhatsAppGenerationWithLLM,
+    retryLastLorebookGenerationWithLLM,
+    generateWhatsAppHistoryCardsWithLLM,
+    floodWhatsAppFromHistoryCardsWithLLM,
     MULTIVERSE_PRESET_IDEAS,
     parseChatForMultiverse,
     loadCurrentChatForMultiverse,
@@ -3672,7 +3685,7 @@ test('v3.17.0 R2 Malaysian Prose Migration, Phone Awareness KV-Guard, Private No
   const css = fs.readFileSync(path.resolve(process.cwd(), 'style.css'), 'utf8');
   const idxSrc = fs.readFileSync(path.resolve(process.cwd(), 'index.js'), 'utf8');
   const manifest = JSON.parse(fs.readFileSync(path.resolve(process.cwd(), 'manifest.json'), 'utf8'));
-  assert.equal(manifest.version, '3.26.0');
+  assert.equal(manifest.version, '3.28.0');
   const pillCssMatch = css.match(/#crp-phone-pill\s*\{[\s\S]*?\}/);
   assert.ok(pillCssMatch && /top\s*:/i.test(pillCssMatch[0]) && /right\s*:/i.test(pillCssMatch[0]), 'Pill must be docked top-right clear of bottom #form_sheld composer');
   assert.ok(!/bottom\s*:/i.test(pillCssMatch[0]), 'Pill must not be docked at bottom over #form_sheld');
@@ -4379,7 +4392,7 @@ test('ACTUAL extension/index.js v3.20.0 delivers dynamic AI-generated context/me
   assert.ok(src.includes('data-act="dyn-comment-reply"') && src.includes('data-act="gen-comment-dyn-btns"'));
   assert.ok(src.includes('data-act="dyn-post-reply"') && src.includes('data-act="gen-post-dyn-btns"'));
   assert.ok(src.includes('data-sv-dyn-reply') && src.includes('data-sv-dyn-gen'));
-  assert.ok(src.includes('Loaded v3.26.0.'));
+  assert.ok(src.includes('Loaded v3.28.0.'));
   assert.ok(css.includes('.crp-dyn-chip') && css.includes('.crp-dyn-gen-btn') && css.includes('.crp-tone-fallback-details'));
 });
 
@@ -5424,6 +5437,333 @@ test('ACTUAL extension/index.js v3.26.0 runs interactive back-and-forth Lorebook
   assert.ok(src.includes('id="crp-mv-import-file"') && src.includes('id="crp-mv-run-btn"') && src.includes('id="crp-mv-export-jsonl"') && src.includes('id="crp-mv-apply-chat"') && src.includes('id="crp-mv-undo-apply"'));
   assert.ok(css.includes('.crp-lore-workshop') && css.includes('.crp-btn-satisfied') && css.includes('.crp-mv-msg-card'));
 });
+
+test('ACTUAL extension/index.js v3.27.0 provides normal chatbot Lorebook Brainstormer (no entries until Satisfied), Original Lorebook Sync, and inline Profile/Post Caption editing', async () => {
+  const capturedCalls: Array<{ sys: string; user: string }> = [];
+  let chatTurns = 0;
+
+  const mockCtx: any = {
+    characterId: 0,
+    characters: [{
+      name: 'Alin',
+      description: 'Malaysian pharmacist in Shah Alam.',
+      personality: 'Dry wit, guarded warmth.',
+      data: {
+        character_book: {
+          name: 'Alin Embedded Card Book',
+          entries: [
+            {
+              comment: '[Location] Klinik Malam Section 7',
+              keys: ['klinik', 'section 7', 'shift'],
+              content: 'Alin works late-evening shifts at Klinik Malam Section 7.',
+              constant: false,
+              enabled: true,
+            },
+          ],
+        },
+      },
+    }],
+    name1: 'Syaheem',
+    name2: 'Alin',
+    chat: [],
+    extensionSettings: { comfy_ref_picker: { smartContextRouting: true } },
+    setExtensionPrompt: () => {},
+    saveSettingsDebounced: () => {},
+    generateRaw: async (opts: any) => {
+      const sys = String(opts?.systemPrompt || '');
+      const promptPart = typeof opts?.prompt === 'string' ? opts.prompt : JSON.stringify(opts?.prompt || '');
+      const fullPrompt = typeof opts === 'string' ? opts : `${sys}\n${promptPart}`;
+      capturedCalls.push({ sys, user: fullPrompt });
+
+      // Normal chatbot brainstorm turns -> plain text (NOT JSON!)
+      if (fullPrompt.includes('Talk like a NORMAL conversational chatbot')) {
+        chatTurns += 1;
+        if (chatTurns === 1) {
+          return 'Your prompt has a strong base with Kopitiam Section 13! To sharpen it, try clarifying why Alin hides her Penang transfer from her dad, and add a few everyday Malay trigger keywords. Want to keep her dad gruff on the surface or openly teasing?';
+        }
+        return 'Love that angle — keeping Pak Cik Halim gruff on the surface makes his quiet approval of Syaheem hit much harder. Whenever you feel ready, hit Satisfied and I will turn all of this into clean Lorebook entries!';
+      }
+
+      // Final entry generation ONLY when user hits Satisfied
+      return JSON.stringify({
+        entries: [
+          {
+            title: 'Pak Cik Halim',
+            category: 'Character',
+            keys: ['halim', 'ayah', 'pak cik'],
+            content: 'Alin’s gruff father who runs Kopitiam Section 13 and quietly approves of Syaheem.',
+            constant: false,
+            spoiler: false,
+          },
+          {
+            title: 'Penang Transfer Secret',
+            category: 'Secret',
+            keys: ['penang', 'transfer', 'letter'],
+            content: 'Alin hides her Penang hospital transfer offer from her dad so he does not worry.',
+            constant: false,
+            spoiler: true,
+          },
+        ],
+      });
+    },
+  };
+
+  const ext = loadPatchedExtensionFns(mockCtx, mockCtx.extensionSettings.comfy_ref_picker);
+  const ig: any = ext.defaultIgData(ext.getCharInfo());
+  ig.lorebook = [];
+  ig.posts = [{ id: 'post_1', caption: 'Old caption', location: 'Old loc', dataUrl: 'data:image/png;base64,AA==' }];
+
+  // 1) Import & Sync Original Lorebook (World Info JSON + Character Card embedded character_book)
+  const originalWorldInfoJson = JSON.stringify({
+    name: 'Original Shah Alam Lore',
+    entries: {
+      '0': {
+        uid: 0,
+        key: ['kopitiam', 'section 13'],
+        comment: '[Location] Kopitiam Section 13',
+        content: 'Corner kopitiam in Section 13 famous for kopi O kaw and roti bakar.',
+        constant: false,
+        disable: false,
+      },
+    },
+  });
+  const sync1 = ext.syncOriginalLorebookIntoIg(ig, originalWorldInfoJson, {
+    mode: 'merge',
+    sourceName: 'shah_alam_original.json',
+  });
+  assert.equal(sync1.addedCount, 1);
+  assert.equal(ig.lorebook.length, 1);
+  assert.equal(ig.lorebookMeta.syncedSourceName, 'shah_alam_original.json');
+
+  // Pull embedded character_book from active character card and merge cleanly
+  const cardBook = ext.extractCharacterCardLorebookEntries(mockCtx);
+  assert.equal(cardBook.entries.length, 1);
+  assert.equal(cardBook.bookName, 'Alin Embedded Card Book');
+  const sync2 = ext.syncOriginalLorebookIntoIg(ig, cardBook.entries, { mode: 'merge', sourceName: cardBook.bookName });
+  assert.equal(sync2.totalCount, 2, 'Merge sync must keep original imported entry + add card lorebook entry');
+
+  // Character Card V2 JSON import must also parse cleanly
+  const cardV2Parsed = ext.importTauriTavernLorebookJson({
+    spec: 'chara_card_v2',
+    data: {
+      character_book: {
+        entries: [{ name: 'Nadia Bestie', keys: ['nadia'], content: 'Works near Pavilion KL.' }],
+      },
+    },
+  });
+  assert.equal(cardV2Parsed.length, 1);
+  assert.equal(cardV2Parsed[0].title, 'Nadia Bestie');
+
+  // 2) Normal Chatbot Back-and-Forth Brainstormer — ZERO entries generated while chatting!
+  const beforeCount = ig.lorebook.length;
+  const c1 = await ext.chatLorebookWorkshopWithLLM(ig, 'How can I improve my prompt before we generate anything?', {
+    customKnowledge: 'Alin hides her Penang transfer from her dad at Kopitiam Section 13.',
+    reset: true,
+  });
+  assert.ok(c1.reply.includes('strong base'), 'Turn 1 must return normal plain-text conversational advice');
+  assert.equal(ig.lorebook.length, beforeCount, 'Chat Turn 1 MUST NOT generate or save any Lorebook entries');
+  assert.equal(ext.state.loreWorkshop.draftEntries.length, 0, 'Normal chatbot mode must keep draftEntries empty');
+  assert.ok(capturedCalls[0].user.includes('SYNCED ORIGINAL / ACTIVE LOREBOOK ENTRIES') && capturedCalls[0].user.includes('Kopitiam Section 13'), 'Chatbot must read the synced Original Lorebook');
+
+  const c2 = await ext.chatLorebookWorkshopWithLLM(ig, 'Keep her dad gruff on the surface but secretly supportive of Syaheem.');
+  assert.ok(c2.reply.includes('Pak Cik Halim'));
+  assert.equal(ig.lorebook.length, beforeCount, 'Chat Turn 2 MUST STILL NOT create any entries until Satisfied is clicked');
+  assert.ok(capturedCalls[1].user.includes('How can I improve my prompt before we generate anything?'), 'Turn 2 must preserve full chat history');
+
+  // 3) ONLY when user clicks Satisfied -> generate entries from the entire brainstorm chat + synced original lorebook
+  const finalRes = await ext.generateLorebookFromWorkshopChatWithLLM(ig, {
+    customKnowledge: 'Alin hides her Penang transfer from her dad at Kopitiam Section 13.',
+    count: 2,
+  });
+  assert.equal(finalRes.addedCount, 2);
+  assert.equal(finalRes.transcriptTurns, 4, 'Must synthesize all 4 back-and-forth messages');
+  assert.equal(ig.lorebook.length, beforeCount + 2, 'Satisfied must merge new entries cleanly alongside synced Original Lorebook');
+  assert.equal(ext.state.loreWorkshop.active, false);
+  assert.ok(capturedCalls[2].user.includes('AGREED BRAINSTORM DISCUSSION') && capturedCalls[2].user.includes('gruff on the surface'), 'Generator must consume the full brainstorm chat');
+
+  // Replace mode test: replaces active lorebook cleanly
+  const replaced = ext.syncOriginalLorebookIntoIg(ig, originalWorldInfoJson, { mode: 'replace', sourceName: 'clean_reset.json' });
+  assert.equal(replaced.totalCount, 1);
+  assert.equal(ig.lorebook.length, 1);
+
+  // 4) Inline Profile Caption / Status Note & Post Caption Editing
+  ext.updateCharProfileCaption(ig, { bio: 'Pharmacist by day, kopi O hunter by night ✨', statusNote: 'On shift at Section 7' });
+  assert.equal(ig.profile.bio, 'Pharmacist by day, kopi O hunter by night ✨');
+  assert.equal(ig.profile.statusNote, 'On shift at Section 7');
+
+  const updatedPost = ext.updateIgPostCaption(ig, 'post_1', { caption: 'Rainy evening kopi O #ShahAlam', location: 'Section 13' });
+  assert.equal(updatedPost.caption, 'Rainy evening kopi O #ShahAlam');
+  assert.equal(updatedPost.location, 'Section 13');
+
+  // 5) Static UI & CSS hooks
+  const src = fs.readFileSync(path.resolve(process.cwd(), 'index.js'), 'utf8');
+  const css = fs.readFileSync(path.resolve(process.cwd(), 'style.css'), 'utf8');
+  assert.ok(src.includes('id="crp-lore-sync-file"') && src.includes('id="crp-lore-sync-card"') && src.includes('id="crp-lore-sync-mode"'));
+  assert.ok(src.includes('id="crp-pf-edit-bio"') && src.includes('id="crp-pf-bio-input"') && src.includes('id="crp-pf-edit-note"'));
+  assert.ok(src.includes('data-act="edit-caption"') && src.includes('data-act="caption-save"'));
+  assert.ok(css.includes('.crp-lore-sync-bar') && css.includes('.crp-pf-inline-editor') && css.includes('.crp-ig-caption-editor'));
+});
+
+test('ACTUAL extension/index.js v3.28.0 provides Universal Retry (WhatsApp, Lorebook, IG, Stories, Plot) and Character History Cards Deck -> Flood WhatsApp', async () => {
+  let waGenCall = 0;
+  let loreGenCall = 0;
+  let cardGenCall = 0;
+
+  const mockCtx: any = {
+    mainApi: 'openai',
+    name1: 'Syaheem',
+    name2: 'Alin',
+    characterId: 0,
+    characters: [{ name: 'Alin', avatar: 'alin.png', data: { description: 'Pharmacist in Shah Alam.' } }],
+    chat: [{ is_user: true, is_system: false, name: 'Syaheem', mes: 'Tell me about your clinic days.' }],
+    extensionSettings: {},
+    chatCompletionSettings: {
+      prompts: [{ identifier: 'main', enabled: true, content: 'Preset' }],
+      prompt_order: [{ character_id: 100001, order: [{ identifier: 'main', enabled: true }] }],
+    },
+    generateQuietPrompt: async (opts: any) => {
+      const q = String(opts.quietPrompt || '');
+      if (q.includes('Character History Cards')) {
+        cardGenCall++;
+        return JSON.stringify({
+          cards: Array.from({ length: 10 }, (_, idx) => ({
+            title: idx === 0
+              ? 'First Day Meltdown at Klinik'
+              : idx === 1
+                ? 'Late Night Teh Tarik Gossip'
+                : `Backstory Moment #${idx + 1}`,
+            chatType: idx % 2 === 0 ? 'group' : 'dm',
+            chatName: idx === 0 ? 'Klinik Squad' : idx === 1 ? 'Nadia' : `Circle ${idx + 1}`,
+            emoji: idx % 2 === 0 ? '🏥' : '🧋',
+            timeframe: idx === 0 ? '3 MONTHS AGO' : `${idx + 1} WEEKS AGO`,
+            hook: `Detailed past chat moment #${idx + 1} showing Alin's real backstory (attempt ${cardGenCall}).`,
+            participants: [{ name: idx === 1 ? 'Nadia' : `Friend ${idx + 1}`, role: 'Colleague', personality: 'Warm and chatty' }],
+          })),
+        });
+      }
+      if (q.includes('Smart Lorebook')) {
+        loreGenCall++;
+        return JSON.stringify({
+          entries: [
+            {
+              title: loreGenCall === 1 ? 'Weak Draft Fact' : 'Sharper Retried Lore Fact',
+              category: 'Location',
+              keys: ['klinik', 'shah alam'],
+              content: loreGenCall === 1 ? 'Old weak draft content.' : 'Retried sharper lore content about the clinic.',
+              constant: false,
+              spoiler: false,
+            },
+          ],
+        });
+      }
+      waGenCall++;
+      return JSON.stringify({
+        messages: [
+          {
+            sender: 'Alin',
+            isChar: true,
+            text: `WhatsApp gen batch #${waGenCall} line 1`,
+            time: '09:15',
+            dayLabel: q.includes('3 MONTHS AGO') ? '3 MONTHS AGO' : 'TODAY',
+          },
+          {
+            sender: 'Farah',
+            isChar: false,
+            text: `WhatsApp gen batch #${waGenCall} line 2`,
+            time: '09:16',
+            dayLabel: q.includes('3 MONTHS AGO') ? '3 MONTHS AGO' : 'TODAY',
+          },
+        ],
+      });
+    },
+  };
+
+  const ext = loadPatchedExtensionFns(mockCtx, { useActivePreset: true });
+  const ig: any = ext.defaultIgData({ name: 'Alin', handle: 'alin' });
+  ig.lorebook = [
+    ext.normalizeLorebookEntry({
+      id: 'lore_orig_keep',
+      title: 'Original Synced Entry',
+      category: 'Place',
+      keys: ['kopitiam'],
+      content: 'Must never be removed by Retry Last.',
+      source: 'synced',
+    }),
+  ];
+
+  // 1) WhatsApp Continue + Retry replaces old msgIds cleanly with a fresh take
+  const createdGrp = ext.createWaGroup(ig.whatsapp, {
+    name: 'Klinik Squad',
+    groupType: 'Work',
+    members: [{ name: 'Farah', role: 'Nurse' }],
+  }, { name: 'Alin' }, { name: 'Syaheem' });
+  ig.whatsapp = createdGrp.wa;
+  const grp = createdGrp.chat;
+
+  const firstGen = await ext.generateWhatsAppHistoryWithLLM(ig, grp, { mode: 'continue', count: 2, direction: 'clinic banter' });
+  assert.equal(firstGen.added.length, 2);
+  const firstIds = firstGen.added.map((m: any) => m.id);
+  ext.recordWaLastGeneration(grp.id, { mode: 'continue', msgIds: firstIds, count: 2, direction: 'clinic banter' });
+
+  const retriedWa = await ext.retryLastWhatsAppGenerationWithLLM(ig, grp);
+  assert.equal(retriedWa.removedCount, 2, 'WhatsApp Retry must remove the previous generated batch');
+  assert.equal(retriedWa.added.length, 2, 'WhatsApp Retry must generate fresh replacement messages');
+  assert.ok(grp.messages.every((m: any) => !firstIds.includes(m.id)), 'Old message IDs must be gone after retry');
+  assert.match(grp.messages[0].text, /batch #2/);
+
+  // 2) Smart Lorebook Retry replaces ONLY the last generated batch, keeping synced original entries intact
+  const firstLore = await ext.generateLorebookEntriesWithLLM(ig, { customKnowledge: 'Clinic lore', count: 1 });
+  assert.equal(firstLore.addedCount, 1);
+  ext.state.loreLastGen = {
+    addedIds: firstLore.entries.map((e: any) => e.id),
+    customKnowledge: 'Clinic lore',
+    focusHint: '',
+    count: 1,
+    sources: { chat: true, card: true, whatsapp: true, ig: true, plot: true, notes: true },
+    at: Date.now(),
+  };
+
+  const retriedLore = await ext.retryLastLorebookGenerationWithLLM(ig);
+  assert.equal(retriedLore.addedCount, 1);
+  assert.ok(ig.lorebook.some((e: any) => e.id === 'lore_orig_keep'), 'Synced original entry must remain untouched');
+  assert.ok(!ig.lorebook.some((e: any) => e.title === 'Weak Draft Fact'), 'Previous AI batch entry must be replaced');
+  assert.ok(ig.lorebook.some((e: any) => e.title === 'Sharper Retried Lore Fact'), 'New retried entry must be saved');
+
+  // 3) Generate 10 selectable Character History Cards & persist through normalizeWaData
+  const deck = await ext.generateWhatsAppHistoryCardsWithLLM(ig, { count: 10, source: 'lorebook' });
+  assert.equal(deck.count, 10, 'Must generate 10 selectable Character History Cards');
+  assert.equal(ig.whatsapp.historyCards.length, 10);
+  assert.equal(ig.whatsapp.historyCards.filter((c: any) => c.selected).length, 4, 'Top 4 cards should be pre-selected');
+
+  const renorm = ext.normalizeWaData(ig.whatsapp, { name: 'Alin' });
+  assert.equal(renorm.historyCards.length, 10, 'historyCards must persist cleanly across normalizeWaData');
+
+  // 4) Flood WhatsApp from 2 selected cards (1 existing group "Klinik Squad" + 1 brand-new DM "Nadia")
+  const pickIds = [ig.whatsapp.historyCards[0].id, ig.whatsapp.historyCards[1].id];
+  const progressEvents: number[] = [];
+  const floodRes = await ext.floodWhatsAppFromHistoryCardsWithLLM(ig, pickIds, {
+    messagesPerCard: 2,
+    onProgress: (p: any) => progressEvents.push(p.pct),
+  });
+  assert.equal(floodRes.floodedCount, 2, 'Must flood both selected cards');
+  assert.equal(floodRes.chatsCreated, 1, 'Card 0 matches existing Klinik Squad; Card 1 creates new Nadia DM');
+  assert.ok(floodRes.totalMessagesAdded >= 4, 'Must backfill messages for both cards');
+  assert.ok(ig.whatsapp.chats.some((c: any) => c.type === 'dm' && c.name === 'Nadia'), 'Must create new DM for Nadia');
+  assert.equal(ig.whatsapp.historyCards[0].flooded, true);
+  assert.equal(ig.whatsapp.historyCards[0].selected, false);
+  assert.equal(ig.whatsapp.historyCards[1].flooded, true);
+  assert.ok(progressEvents.length >= 2);
+
+  // 5) Static UI & CSS hooks for v3.28.0
+  const src = fs.readFileSync(path.resolve(process.cwd(), 'index.js'), 'utf8');
+  const css = fs.readFileSync(path.resolve(process.cwd(), 'style.css'), 'utf8');
+  assert.ok(src.includes('id="crp-wa-retry-last"') && src.includes('id="crp-wa-toggle-hc"'));
+  assert.ok(src.includes('id="crp-lore-retry-btn"') && src.includes('id="crp-plot-retry"'));
+  assert.ok(src.includes('data-act="ai-comments-retry"') && src.includes('id="crp-sv-retry-replies"'));
+  assert.ok(src.includes('id="crp-lore-history-cards-slot"') && src.includes('id="crp-plot-history-cards-slot"'));
+  assert.ok(css.includes('.crp-hc-deck') && css.includes('.crp-hc-grid') && css.includes('.crp-hc-card'));
+});
+
 
 
 
