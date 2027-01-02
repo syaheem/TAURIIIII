@@ -2,6 +2,21 @@
 
 Turn your character's smartphone into a living **Instagram (`CharGram`) + WhatsApp (`CharWA`) + Private Notes + Plot Director** suite powered by **Gemma 4** (or any active TauriTavern LLM / per-subsystem Connection Profile) + **ComfyUI Qwen-Image-2.1**, with a persistent reference photo library and Lasso/Crop/Resize editor.
 
+## What's New in v3.26.0
+- **Interactive Back-and-Forth Lorebook Workshop (Saves Only When You Hit Satisfied):**
+  - The AI Lorebook Generator now opens a live back-and-forth **Lorebook Co-Creation Workshop** (`runLorebookWorkshopTurnWithLLM`) instead of silently overwriting or dumping entries straight into your Lorebook.
+  - Review staged draft entries, tap AI clarifying questions to answer them, send unlimited rounds of feedback (edit, split, drop, re-tone, toggle `Always` / `Spoiler`), and **nothing is committed to your active Lorebook until you explicitly click `✓ Satisfied — Save`** (`commitLorebookWorkshopDraft`).
+- **Multiverse Chat Rewriter (Current RP Chat or `.jsonl` -> Plot-Faithful AU Adaptation):**
+  - Open the new **Multiverse** tab (`#crp-ig-top-multiverse` or directly from Smart Lorebook) to load your **current RP chat session** OR import any **`.jsonl` / chat file** (`parseChatForMultiverse`).
+  - Rewrite the entire chat (or a chosen turn range) in chunked, continuity-bridged batches (`rewriteMultiverseChatWithLLM`) to match your **Smart Lorebook**, **custom Universe / AU prompt**, and **Character Dynamic** while locking onto the **Original Plot Spine** (`Strict`, `Balanced`, or `Flexible` fidelity) so the story stays true to its original plot.
+  - Compare rewritten turns against the original canon, inline-edit or AI-redo individual turns (`rewriteSingleMultiverseMessageWithLLM`), **Export as a ready-to-import `.jsonl` branch** (`exportMultiverseToJsonl`), or **Apply to Current Chat** with 1-click **Undo Apply** backup restoration.
+
+## What's New in v3.25.0
+- **Zero Preloaded WhatsApp Stickers + Multi-Upload Custom Sticker Tray:**
+  - Removed all preloaded emoji/meme stickers (`WA_BUILT_IN_STICKERS = []`) and the meme maker. Your WhatsApp sticker tray is now 100% yours: batch-upload multiple PNG, WebP (transparent cutouts preserved), or animated GIF stickers at once (up to 60 stickers), and AI characters only reference stickers you actually uploaded (0 prompt tokens spent when empty).
+- **Authentic Instagram (`CharGram`) Threaded Comment Section:**
+  - Rebuilt the CharGram comment section to look and feel just like real Instagram: circular 32px/24px comment avatars, inline bold handle + quiet `Author` tag + comment text with `@mention` & `#hashtag` highlighting, muted timestamp / likes / `Reply` metadata strip, right-aligned interactive Heart like buttons, indented nested reply threads with Instagram's hairline `——— View N replies` / `Hide replies` toggle, `View all N comments` collapse, `Replying to @handle` banner with clean bottom blue `Post` composer, and a collapsible **`✨ AI Comments & Replies`** drawer that keeps all dynamic AI reply, argument, and tone controls cleanly tucked out of the way.
+
 ## What's New in v3.24.0
 - **Zero-Cost Smart Selective Context Router (`routeSelectiveContext`):**
   - Instead of dumping every WhatsApp chat, CharGram post, Private Note, and Lorebook fact into every small roleplay reply, the extension now runs a zero-latency local keyword & entity matcher across your last **1–6 RP turns** (default: **3**) right before generation (`MESSAGE_SENT` / `GENERATION_STARTED`).

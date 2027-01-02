@@ -250,8 +250,12 @@ function loadPatchedExtensionFns(
     normalizeWaCustomSticker,
     normalizeWaSticker,
     buildWaStickerCatalogHint,
+    prepareUploadedStickerDataUrl,
     rewriteWaMessagesWithLLM,
     triggerWaLiveReply,
+    formatIgShortTime,
+    formatIgCommentTextHtml,
+    groupIgCommentsIntoThreads,
     LOREBOOK_CATEGORIES,
     parseKeywordList,
     normalizeLorebookEntry,
@@ -261,6 +265,20 @@ function loadPatchedExtensionFns(
     importTauriTavernLorebookJson,
     routeSelectiveContext,
     generateLorebookEntriesWithLLM,
+    createEmptyLoreWorkshop,
+    resetLorebookWorkshop,
+    runLorebookWorkshopTurnWithLLM,
+    commitLorebookWorkshopDraft,
+    MULTIVERSE_PRESET_IDEAS,
+    parseChatForMultiverse,
+    loadCurrentChatForMultiverse,
+    buildMultiversePlotSpine,
+    buildMultiverseLoreContext,
+    rewriteMultiverseChatWithLLM,
+    rewriteSingleMultiverseMessageWithLLM,
+    exportMultiverseToJsonl,
+    applyMultiverseToCurrentChat,
+    undoMultiverseApply,
     clampSteps,
     resolveGenerationSteps,
     buildWorkflow,
@@ -3654,7 +3672,7 @@ test('v3.17.0 R2 Malaysian Prose Migration, Phone Awareness KV-Guard, Private No
   const css = fs.readFileSync(path.resolve(process.cwd(), 'style.css'), 'utf8');
   const idxSrc = fs.readFileSync(path.resolve(process.cwd(), 'index.js'), 'utf8');
   const manifest = JSON.parse(fs.readFileSync(path.resolve(process.cwd(), 'manifest.json'), 'utf8'));
-  assert.equal(manifest.version, '3.24.0');
+  assert.equal(manifest.version, '3.26.0');
   const pillCssMatch = css.match(/#crp-phone-pill\s*\{[\s\S]*?\}/);
   assert.ok(pillCssMatch && /top\s*:/i.test(pillCssMatch[0]) && /right\s*:/i.test(pillCssMatch[0]), 'Pill must be docked top-right clear of bottom #form_sheld composer');
   assert.ok(!/bottom\s*:/i.test(pillCssMatch[0]), 'Pill must not be docked at bottom over #form_sheld');
@@ -4361,7 +4379,7 @@ test('ACTUAL extension/index.js v3.20.0 delivers dynamic AI-generated context/me
   assert.ok(src.includes('data-act="dyn-comment-reply"') && src.includes('data-act="gen-comment-dyn-btns"'));
   assert.ok(src.includes('data-act="dyn-post-reply"') && src.includes('data-act="gen-post-dyn-btns"'));
   assert.ok(src.includes('data-sv-dyn-reply') && src.includes('data-sv-dyn-gen'));
-  assert.ok(src.includes('Loaded v3.24.0.'));
+  assert.ok(src.includes('Loaded v3.26.0.'));
   assert.ok(css.includes('.crp-dyn-chip') && css.includes('.crp-dyn-gen-btn') && css.includes('.crp-tone-fallback-details'));
 });
 
@@ -4832,23 +4850,28 @@ test('ACTUAL extension/index.js v3.23.0 adds Malaysian/TikTok WhatsApp stickers,
   const ext = loadPatchedExtensionFns(mockCtx, { useActivePreset: true, plotHideSpoilers: true, apiPricingPreset: 'deepseek_v3' });
   extRef = ext;
 
-  // 1) Malaysian + TikTok viral sticker pack & custom sticker persistence
-  assert.ok(ext.WA_BUILT_IN_STICKERS.length >= 28, 'Should include a rich pack of Malaysian & TikTok viral stickers');
-  const myStickers = ext.WA_BUILT_IN_STICKERS.filter((s: any) => s.cat === 'my');
-  const tiktokStickers = ext.WA_BUILT_IN_STICKERS.filter((s: any) => s.cat === 'tiktok');
-  assert.ok(myStickers.some((s: any) => s.id === 'koyak') && myStickers.some((s: any) => s.id === 'bawang') && myStickers.some((s: any) => s.id === 'otw_tipu') && myStickers.some((s: any) => s.id === 'tiberr'));
-  assert.ok(tiktokStickers.some((s: any) => s.id === 'side_eye') && tiktokStickers.some((s: any) => s.id === 'cat_stare') && tiktokStickers.some((s: any) => s.id === 'delulu'));
+  // 1) User-uploaded custom sticker persistence & resolution (preloaded stickers removed in v3.25.0)
+  const uploadedPack = [
+    { id: 'koyak', label: 'Koyak', dataUrl: 'data:image/webp;base64,AA==' },
+    { id: 'penat_lah', label: 'Penat Lah', dataUrl: 'data:image/webp;base64,AA==' },
+    { id: 'kopi_dulu', label: 'Kopi Dulu', dataUrl: 'data:image/webp;base64,AA==' },
+    { id: 'otw_tipu', label: 'OTW Tipu', dataUrl: 'data:image/webp;base64,AA==' },
+    { id: 'bawang', label: 'Geng Bawang', dataUrl: 'data:image/webp;base64,AA==' },
+    { id: 'duit_habis', label: 'Duit Habis', dataUrl: 'data:image/webp;base64,AA==' },
+    { id: 'side_eye', label: 'Side Eye', dataUrl: 'data:image/webp;base64,AA==' },
+    { id: 'blush_shy', label: 'Blush Shy', dataUrl: 'data:image/webp;base64,AA==' },
+  ].map((s) => ext.normalizeWaCustomSticker(s));
 
-  const customStk = ext.normalizeWaCustomSticker({ id: 'stk_my_1', emoji: '🍜', topText: 'MAGGI GORENG', bottomText: 'DOUBLE TELUR' });
-  assert.equal(customStk.topText, 'MAGGI GORENG');
-  assert.equal(ext.normalizeWaSticker('koyak').topText, 'KOYAK');
-  assert.equal(ext.normalizeWaSticker('stk_my_1', [customStk]).bottomText, 'DOUBLE TELUR');
-  assert.ok(ext.buildWaStickerCatalogHint().includes('koyak') && ext.buildWaStickerCatalogHint().includes('side_eye'));
+  const customStk = ext.normalizeWaCustomSticker({ id: 'stk_my_1', label: 'Maggi Goreng', dataUrl: 'data:image/png;base64,AA==' });
+  assert.equal(customStk.label, 'Maggi Goreng');
+  assert.equal(ext.normalizeWaSticker('koyak', uploadedPack).label, 'Koyak');
+  assert.equal(ext.normalizeWaSticker('stk_my_1', [...uploadedPack, customStk]).id, 'stk_my_1');
+  assert.ok(ext.buildWaStickerCatalogHint(uploadedPack).includes('koyak') && ext.buildWaStickerCatalogHint(uploadedPack).includes('side_eye'));
 
   // Sticker-only messages must survive normalizeWaChat, appendWaMessages & prependWaHistoryMessages
   const ig: any = ext.defaultIgData({ id: 'alin', name: 'Alin' });
   ig.whatsapp = ext.normalizeWaData({
-    customStickers: [customStk],
+    customStickers: [...uploadedPack, customStk],
     chats: [
       {
         id: 'grp_clinic',
@@ -4890,7 +4913,7 @@ test('ACTUAL extension/index.js v3.23.0 adds Malaysian/TikTok WhatsApp stickers,
   const grp = ig.whatsapp.chats.find((c: any) => c.id === 'grp_clinic');
   assert.equal(grp.messages.length, 4, 'Sticker-only message m_4 must be preserved by normalizeWaChat');
   assert.equal(grp.messages[3].sticker.id, 'bawang');
-  const prepAdded = ext.prependWaHistoryMessages(grp, [{ sender: 'Faris', text: '', sticker: 'duit_habis', dayLabel: 'YESTERDAY' }], { charName: 'Alin', userName: 'Syaheem' });
+  const prepAdded = ext.prependWaHistoryMessages(grp, [{ sender: 'Faris', text: '', sticker: 'duit_habis', dayLabel: 'YESTERDAY' }], { charName: 'Alin', userName: 'Syaheem', customStickers: ig.whatsapp.customStickers });
   assert.equal(prepAdded.length, 1, 'prependWaHistoryMessages must preserve sticker-only history messages');
 
   // 2) Single-message AND Multi-Select AI Rewrite (preserving untouched messages & sanitizing stranger kinship even across mid-flight normalizeWaData!)
@@ -4943,7 +4966,7 @@ test('ACTUAL extension/index.js v3.23.0 adds Malaysian/TikTok WhatsApp stickers,
   const src = fs.readFileSync(path.resolve(process.cwd(), 'index.js'), 'utf8');
   const css = fs.readFileSync(path.resolve(process.cwd(), 'style.css'), 'utf8');
   assert.ok(src.includes('id="crp-wa-toggle-select"') && src.includes('id="crp-wa-sel-rewrite"') && src.includes('data-act="ai-rewrite"'));
-  assert.ok(src.includes('id="crp-wa-sticker-btn"') && src.includes('id="crp-wa-sticker-tray"') && src.includes('id="crp-wa-sticker-upload"') && src.includes('id="crp-wa-stk-create"'));
+  assert.ok(src.includes('id="crp-wa-sticker-btn"') && src.includes('id="crp-wa-sticker-tray"') && src.includes('id="crp-wa-sticker-upload"'));
   assert.ok(src.includes('id="crp-wa-auto-reply-toggle"') && src.includes('id="crp-ig-s-pricing-preset"') && src.includes('id="crp-ig-rp-cost-box"'));
   assert.ok(css.includes('.crp-wa-sticker-card') && css.includes('.crp-wa-select-bar') && css.includes('.crp-cost-estimate-box'));
 });
@@ -5076,6 +5099,332 @@ test('ACTUAL extension/index.js v3.24.0 delivers Smart Selective Context Router,
   assert.ok(src.includes('GENERATION_STARTED') && src.includes('MESSAGE_SENT'));
   assert.ok(css.includes('.crp-lore-recall-card') && css.includes('.crp-lore-entry-card') && css.includes('.crp-wa-pin-active'));
 });
+
+test('ACTUAL extension/index.js v3.25.0 removes all preloaded WhatsApp stickers and upgrades CharGram comments to authentic Instagram threaded layout', () => {
+  const mockCtx: any = {
+    characterId: 0,
+    characters: [{ name: 'Alin', description: 'Malaysian pharmacist', personality: 'Sharp wit' }],
+    name1: 'Syaheem',
+    name2: 'Alin',
+    chat: [],
+    extensionSettings: { comfy_ref_picker: {} },
+    setExtensionPrompt: () => {},
+    saveSettingsDebounced: () => {},
+  };
+
+  const ext = loadPatchedExtensionFns(mockCtx, {});
+
+  // 1) Zero preloaded stickers — user-uploaded stickers only
+  assert.equal(ext.WA_BUILT_IN_STICKERS.length, 0, 'All preloaded stickers must be completely removed');
+  assert.equal(ext.buildWaStickerCatalogHint([]), '', 'Sticker prompt hint must be empty (0 tokens) when no user stickers are uploaded');
+  assert.equal(ext.buildWaStickerCatalogHint(), '', 'Default sticker prompt hint with no args must be empty');
+
+  const userSticker = ext.normalizeWaCustomSticker({
+    id: 'stk_user_cat',
+    label: 'Crying Cat',
+    dataUrl: 'data:image/webp;base64,UklGRh4AAABXRUJQVlA4TBEAAAAvAAAAAAfQ//73v/+BiOh/AAA=',
+  });
+  assert.equal(ext.normalizeWaSticker('koyak', [userSticker]), null, 'Old preloaded sticker IDs must not resolve when not uploaded by user');
+  assert.equal(ext.normalizeWaSticker('stk_user_cat', [userSticker]).label, 'Crying Cat');
+  const catalogHint = ext.buildWaStickerCatalogHint([userSticker]);
+  assert.ok(catalogHint.includes('stk_user_cat') && catalogHint.includes('Crying Cat'), 'Sticker hint must list ONLY uploaded custom stickers');
+  assert.ok(!catalogHint.includes('koyak') && !catalogHint.includes('side_eye'), 'Sticker hint must never contain removed preloaded sticker IDs');
+
+  // 2) Authentic Instagram comment thread grouping (handles multi-level nested reply chains & interleaved roots)
+  const comments = [
+    { id: 'c1', handle: '@nadia.kl', text: 'Cantik gila baju ni!', createdAt: Date.now() - 3600000 },
+    { id: 'c2', handle: '@faris_99', text: 'Lokasi mana ni?', createdAt: Date.now() - 3000000 },
+    { id: 'c3', handle: '@alin.official', text: '@nadia.kl beli kat Bangsar je', replyToId: 'c1', isChar: true, createdAt: Date.now() - 2400000 },
+    { id: 'c4', handle: '@nadia.kl', text: '@alin.official jom pergi weekend ni', replyToId: 'c3', createdAt: Date.now() - 1800000 },
+    { id: 'c5', handle: '@ghost_user', text: 'Orphaned reply still shows cleanly', replyToId: 'missing_parent', createdAt: Date.now() - 1200000 },
+  ];
+  const threads = ext.groupIgCommentsIntoThreads(comments);
+  assert.equal(threads.length, 3, 'Should produce 2 real roots + 1 promoted orphan root');
+  assert.equal(threads[0].root.id, 'c1');
+  assert.deepEqual(Array.from(threads[0].replies.map((r: any) => r.id)), ['c3', 'c4'], 'Nested reply-to-reply (c4 -> c3 -> c1) must flatten cleanly under root c1 like Instagram');
+  assert.equal(threads[1].root.id, 'c2');
+  assert.equal(threads[1].replies.length, 0);
+  assert.equal(threads[2].root.id, 'c5');
+
+  // 3) Safe @mention & #hashtag highlighting + compact Instagram timestamps
+  const formatted = ext.formatIgCommentTextHtml('Omg @alin.official check <script>alert(1)</script> #PenangFood!');
+  assert.ok(!formatted.includes('<script>'), 'Must escape raw HTML tags to prevent XSS');
+  assert.ok(formatted.includes('<span class="crp-ig-mention">@alin.official</span>'), 'Must highlight @mentions in Instagram blue');
+  assert.ok(formatted.includes('<span class="crp-ig-mention">#PenangFood</span>'), 'Must highlight #hashtags in Instagram blue');
+
+  const now = Date.now();
+  assert.equal(ext.formatIgShortTime(now - 10_000), 'now');
+  assert.equal(ext.formatIgShortTime(now - 5 * 60_000), '5m');
+  assert.equal(ext.formatIgShortTime(now - 2 * 3600_000), '2h');
+  assert.equal(ext.formatIgShortTime(now - 3 * 86400_000), '3d');
+  assert.equal(ext.formatIgShortTime(now - 14 * 86400_000), '2w');
+
+  // 4) Static UI & CSS hooks check
+  const src = fs.readFileSync(path.resolve(process.cwd(), 'index.js'), 'utf8');
+  const css = fs.readFileSync(path.resolve(process.cwd(), 'style.css'), 'utf8');
+  assert.ok(src.includes('id="crp-wa-sticker-upload" accept="image/png,image/webp,image/gif,image/jpeg,image/*" multiple'), 'Sticker uploader must support multi-file PNG/WebP/GIF batch upload');
+  assert.ok(!src.includes('id="crp-wa-stk-create"'), 'Meme maker UI must be removed');
+  assert.ok(src.includes('data-act="like-comment"') && src.includes('data-act="toggle-thread-replies"') && src.includes('data-act="toggle-all-comments"'));
+  assert.ok(src.includes('crp-ig-replying-banner') && src.includes('crp-ig-composer-bar') && src.includes('data-act="ai-tools-drawer"'));
+  assert.ok(css.includes('.crp-ig-thread-replies') && css.includes('.crp-ig-c-like-btn') && css.includes('.crp-ig-view-replies-btn') && css.includes('.crp-ig-ai-drawer'));
+});
+
+test('ACTUAL extension/index.js v3.26.0 runs interactive back-and-forth Lorebook Workshop (saving only on Satisfied) and Multiverse Chat Rewriter (.jsonl + live chat)', async () => {
+  const capturedCalls: Array<{ sys: string; user: string }> = [];
+  let workshopTurn = 0;
+  let saveChatCount = 0;
+  let reloadChatCount = 0;
+
+  const mockCtx: any = {
+    characterId: 0,
+    characters: [{
+      name: 'Alin',
+      description: 'Sharp-witted Malaysian pharmacist in Shah Alam.',
+      personality: 'Warm, grounded, observant.',
+    }],
+    name1: 'Syaheem',
+    name2: 'Alin',
+    chat: [
+      { is_user: true, is_system: false, name: 'Syaheem', mes: 'Original live turn 1: Syaheem arrives at the clinic in heavy rain.', swipes: ['Original live turn 1: Syaheem arrives at the clinic in heavy rain.'], swipe_id: 0 },
+      { is_user: false, is_system: false, name: 'Alin', mes: 'Original live turn 2: Alin hands him a dry towel and locks the front door.', swipes: ['Original live turn 2: Alin hands him a dry towel and locks the front door.'], swipe_id: 0 },
+    ],
+    extensionSettings: { comfy_ref_picker: { smartContextRouting: true } },
+    setExtensionPrompt: () => {},
+    saveSettingsDebounced: () => {},
+    saveChat: async () => { saveChatCount += 1; },
+    reloadCurrentChat: async () => { reloadChatCount += 1; },
+    generateRaw: async (opts: any) => {
+      const sys = String(opts?.systemPrompt || '');
+      const promptPart = typeof opts?.prompt === 'string' ? opts.prompt : JSON.stringify(opts?.prompt || '');
+      const fullUser = typeof opts === 'string' ? opts : `${sys}\n${promptPart}`;
+      capturedCalls.push({ sys, user: fullUser });
+
+      // 1) Interactive Back-and-Forth Lorebook Workshop turns
+      if (fullUser.includes('Lorebook Architect working BACK-AND-FORTH')) {
+        workshopTurn += 1;
+        if (workshopTurn === 1) {
+          return JSON.stringify({
+            assistantReply: 'Drafted 2 initial Lorebook entries from your custom knowledge. Should the transfer letter stay a hidden spoiler, and do you want an entry for her father too?',
+            questions: [
+              'Keep the Penang transfer offer marked as a hidden Spoiler?',
+              'Add a separate entry for Pak Cik Halim?',
+            ],
+            draftEntries: [
+              {
+                title: 'Kopitiam Section 13',
+                category: 'Location',
+                keys: ['kopitiam', 'section 13', 'roti bakar'],
+                content: 'Corner kopitiam in Section 13 Shah Alam where Alin stops after late shifts.',
+                constant: false,
+                spoiler: false,
+              },
+              {
+                title: 'Penang Transfer Offer',
+                category: 'Secret',
+                keys: ['penang', 'transfer', 'hospital'],
+                content: 'Alin received a quiet transfer offer to Penang General Hospital next month.',
+                constant: false,
+                spoiler: false,
+              },
+            ],
+          });
+        }
+        return JSON.stringify({
+          assistantReply: 'Done! Marked Penang Transfer Offer as Spoiler and added Pak Cik Halim as entry #3. Click Satisfied whenever you are happy to save.',
+          questions: ['Ready to lock these 3 entries in?'],
+          draftEntries: [
+            {
+              title: 'Kopitiam Section 13',
+              category: 'Location',
+              keys: ['kopitiam', 'section 13', 'roti bakar'],
+              content: 'Corner kopitiam in Section 13 Shah Alam where Alin stops after late shifts.',
+              constant: false,
+              spoiler: false,
+            },
+            {
+              title: 'Penang Transfer Offer',
+              category: 'Secret',
+              keys: ['penang', 'transfer', 'hospital'],
+              content: 'Alin received a quiet transfer offer to Penang General Hospital next month.',
+              constant: false,
+              spoiler: true,
+            },
+            {
+              title: 'Pak Cik Halim',
+              category: 'Character',
+              keys: ['halim', 'ayah', 'pak cik'],
+              content: 'Alin’s father who brews kopi O kaw at Section 13 and secretly approves of Syaheem.',
+              constant: false,
+              spoiler: false,
+            },
+          ],
+        });
+      }
+
+      // 2) Single-turn Multiverse Redo
+      if (fullUser.includes('refining ONE single rewritten turn')) {
+        return JSON.stringify({
+          mes: 'AU Turn #3 (Surgical Redo): Syaheem leans against the neon-lit apothecary counter, eyeing the encrypted transfer dossier.',
+        });
+      }
+
+      // 3) Batch Multiverse Chat Rewriter
+      if (fullUser.includes('Multiverse Roleplay Adaptation Writer')) {
+        const idxMatches = Array.from(fullUser.matchAll(/TURN idx=(\d+)/g)).map((m) => Number(m[1]));
+        return JSON.stringify({
+          rewrites: idxMatches.map((idx) => ({
+            idx,
+            mes: `AU Turn #${idx + 1}: Cyberpunk-clinic adaptation preserving original beat #${idx + 1} with guarded rival tension.`,
+          })),
+        });
+      }
+
+      return '{}';
+    },
+  };
+
+  const ext = loadPatchedExtensionFns(mockCtx, mockCtx.extensionSettings.comfy_ref_picker);
+  const ig: any = ext.defaultIgData(ext.getCharInfo());
+  ig.lorebook = [];
+
+  // === PART A: Interactive Back-and-Forth Lorebook Workshop ===
+  // Turn 1: Draft initial entries — MUST NOT save to ig.lorebook!
+  const wsTurn1 = await ext.runLorebookWorkshopTurnWithLLM(ig, '', {
+    customKnowledge: 'Alin visits her father Pak Cik Halim at Kopitiam Section 13 and secretly has a Penang transfer offer.',
+    focusHint: 'Locations & hidden secrets',
+    count: 2,
+    reset: true,
+  });
+  assert.equal(ig.lorebook.length, 0, 'Turn 1 MUST NOT commit entries to ig.lorebook before user hits Satisfied');
+  assert.equal(wsTurn1.revision, 1);
+  assert.equal(wsTurn1.draftEntries.length, 2);
+  assert.equal(wsTurn1.questions.length, 2);
+  assert.equal(ext.state.loreWorkshop.active, true);
+
+  // Turn 2: Back-and-forth user feedback — STILL MUST NOT save to ig.lorebook!
+  const wsTurn2 = await ext.runLorebookWorkshopTurnWithLLM(ig, 'Make #2 a Spoiler and add entry #3 for Pak Cik Halim.');
+  assert.equal(ig.lorebook.length, 0, 'Turn 2 MUST STILL NOT commit entries before user clicks Satisfied');
+  assert.equal(wsTurn2.revision, 2);
+  assert.equal(wsTurn2.draftEntries.length, 3);
+  assert.equal(wsTurn2.draftEntries[1].spoiler, true);
+  assert.equal(wsTurn2.draftEntries[2].title, 'Pak Cik Halim');
+  const turn2Prompt = capturedCalls[1].user;
+  assert.ok(turn2Prompt.includes('CURRENT STAGED DRAFT ENTRIES') && turn2Prompt.includes('Kopitiam Section 13'), 'Follow-up turn must carry staged draft entries');
+  assert.ok(turn2Prompt.includes('Make #2 a Spoiler and add entry #3 for Pak Cik Halim.'), 'Follow-up turn must carry conversation history');
+
+  // Explicit Satisfied commit -> NOW entries save into ig.lorebook and workshop closes cleanly!
+  const committed = ext.commitLorebookWorkshopDraft(ig);
+  assert.equal(committed.committedCount, 3);
+  assert.equal(committed.addedCount, 3);
+  assert.equal(ig.lorebook.length, 3, 'Clicking Satisfied must commit all 3 staged entries into ig.lorebook');
+  assert.equal(ext.state.loreWorkshop.active, false, 'Workshop must close cleanly after commit');
+
+  // === PART B: Multiverse Chat Rewriter (.jsonl import + Current Chat) ===
+  assert.ok(ext.MULTIVERSE_PRESET_IDEAS.length >= 4, 'Should provide starter Multiverse AU presets');
+
+  // 1) Parse 9-turn SillyTavern .jsonl file (header + system + 9 RP turns)
+  const sampleJsonl = [
+    JSON.stringify({ user_name: 'Syaheem', character_name: 'Alin', create_date: '2026-06-01T12:00:00Z', chat_metadata: { note_prompt: 'original' } }),
+    JSON.stringify({ name: 'System', is_system: true, mes: 'Ignored system notice' }),
+    ...Array.from({ length: 9 }, (_, i) => JSON.stringify({
+      name: i % 2 === 0 ? 'Syaheem' : 'Alin',
+      is_user: i % 2 === 0,
+      is_system: false,
+      send_date: `2026-06-01 20:0${i}`,
+      mes: `Original beat ${i + 1}: ${i === 0 ? 'Rainy arrival at Section 13' : i === 4 ? 'He discovers the Penang letter' : i === 8 ? 'They make a midnight pact' : 'Plot dialogue unfolds.'}`,
+    })),
+  ].join('\n');
+
+  const parsedMv = ext.parseChatForMultiverse(sampleJsonl);
+  assert.equal(parsedMv.messageCount, 9, 'Must parse all 9 non-system RP turns 1:1');
+  assert.equal(parsedMv.headerMeta.character_name, 'Alin');
+  assert.equal(parsedMv.messages[0].is_user, true);
+  assert.equal(parsedMv.messages[1].is_user, false);
+
+  const mvSession: any = {
+    sourceType: 'jsonl',
+    sourceLabel: 'rainy_campaign.jsonl',
+    headerMeta: parsedMv.headerMeta,
+    sourceMessages: parsedMv.messages,
+    rewrittenMessages: [],
+    useLorebook: true,
+    universePrompt: 'Cyberpunk rain-soaked Shah Alam apothecary AU',
+    dynamicPrompt: 'Guarded rivals who slowly earn reluctant trust',
+    plotFidelity: 'strict',
+    batchSize: 4,
+    rangeStart: 1,
+    rangeEnd: 9,
+  };
+
+  const progressLog: number[] = [];
+  const mvCallStart = capturedCalls.length;
+  const mvRes = await ext.rewriteMultiverseChatWithLLM(mvSession, ig, {
+    onProgress: (p: any) => progressLog.push(p.batchIndex),
+  });
+
+  assert.equal(mvRes.batchesRun, 3, '9 turns with batchSize=4 must execute in 3 sequential batches (4 + 4 + 1)');
+  assert.deepEqual(progressLog, [1, 2, 3]);
+  assert.equal(mvRes.rewrittenMessages.length, 9);
+  assert.equal(mvRes.rewrittenMessages[0].is_user, true);
+  assert.equal(mvRes.rewrittenMessages[1].is_user, false);
+  assert.ok(mvRes.rewrittenMessages[8].mes.includes('AU Turn #9'));
+
+  const batch1Prompt = capturedCalls[mvCallStart].user;
+  const batch2Prompt = capturedCalls[mvCallStart + 1].user;
+  assert.ok(batch1Prompt.includes('SMART LOREBOOK CANON') && batch1Prompt.includes('Kopitiam Section 13'), 'Batch 1 must inject active Smart Lorebook canon');
+  assert.ok(batch1Prompt.includes('Cyberpunk rain-soaked Shah Alam apothecary AU'), 'Batch 1 must inject Universe prompt');
+  assert.ok(batch1Prompt.includes('Guarded rivals who slowly earn reluctant trust'), 'Batch 1 must inject Character Dynamic');
+  assert.ok(batch1Prompt.includes('ORIGINAL FULL PLOT SPINE') && batch1Prompt.includes('midnight pact'), 'Batch 1 must anchor on full original Plot Spine');
+  assert.ok(batch2Prompt.includes('ALREADY-REWRITTEN PREVIOUS TURNS') && batch2Prompt.includes('AU Turn #4'), 'Batch 2 must include rolling continuity bridge from Batch 1');
+
+  // 2) Surgical Single-Turn Redo on turn #3 (idx = 2)
+  const redoneTurn = await ext.rewriteSingleMultiverseMessageWithLLM(mvSession, 2, 'Add neon lighting and tension around the dossier');
+  assert.ok(redoneTurn.mes.includes('Surgical Redo'));
+  assert.equal(mvSession.rewrittenMessages[2].mes, redoneTurn.mes);
+
+  // 3) Valid SillyTavern .jsonl Export & Round-Trip Parse
+  const exportedJsonl = ext.exportMultiverseToJsonl(mvSession);
+  const roundTripped = ext.parseChatForMultiverse(exportedJsonl);
+  assert.equal(roundTripped.messageCount, 9, 'Exported .jsonl must round-trip all 9 rewritten turns');
+  assert.equal(roundTripped.headerMeta.chat_metadata.multiverse_rewritten, true);
+  assert.ok(roundTripped.messages[2].mes.includes('Surgical Redo'));
+
+  // 4) Load Current RP Chat -> Rewrite -> Apply to Current Chat -> 1-Click Undo restores exact original chat
+  const liveLoaded = ext.loadCurrentChatForMultiverse(mockCtx);
+  assert.equal(liveLoaded.messageCount, 2);
+  const liveSession: any = {
+    sourceType: 'current',
+    headerMeta: liveLoaded.headerMeta,
+    sourceMessages: liveLoaded.messages,
+    rewrittenMessages: [],
+    useLorebook: true,
+    universePrompt: 'Same plot in cyberpunk apothecary AU',
+    dynamicPrompt: 'Sharp banter',
+    plotFidelity: 'strict',
+    batchSize: 4,
+    rangeStart: 1,
+    rangeEnd: 2,
+  };
+  await ext.rewriteMultiverseChatWithLLM(liveSession, ig);
+  const applied = await ext.applyMultiverseToCurrentChat(liveSession, mockCtx);
+  assert.equal(applied.appliedCount, 2);
+  assert.ok(mockCtx.chat[0].mes.includes('AU Turn #1'), 'Apply must update live ctx.chat messages');
+  assert.equal(mockCtx.chat[0].swipes[0], mockCtx.chat[0].mes, 'Apply must sync active swipe slot');
+  assert.equal(saveChatCount, 1);
+  assert.equal(reloadChatCount, 1);
+
+  const restoredCount = await ext.undoMultiverseApply(applied.backupChat, mockCtx);
+  assert.equal(restoredCount, 2);
+  assert.ok(mockCtx.chat[0].mes.includes('Original live turn 1'), '1-click Undo must restore exact original live chat');
+
+  // 5) Static UI & CSS hooks check
+  const src = fs.readFileSync(path.resolve(process.cwd(), 'index.js'), 'utf8');
+  const css = fs.readFileSync(path.resolve(process.cwd(), 'style.css'), 'utf8');
+  assert.ok(src.includes('id="crp-ig-top-multiverse"') && src.includes('id="crp-lore-workshop"') && src.includes('id="crp-lore-ws-satisfied"') && src.includes('id="crp-lore-ws-send"'));
+  assert.ok(src.includes('id="crp-mv-import-file"') && src.includes('id="crp-mv-run-btn"') && src.includes('id="crp-mv-export-jsonl"') && src.includes('id="crp-mv-apply-chat"') && src.includes('id="crp-mv-undo-apply"'));
+  assert.ok(css.includes('.crp-lore-workshop') && css.includes('.crp-btn-satisfied') && css.includes('.crp-mv-msg-card'));
+});
+
 
 
 

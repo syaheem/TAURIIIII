@@ -346,6 +346,9 @@ let state = {
     phoneBannerTimer: null,
     igCommentCount: 4,
     igReplyTone: 'auto',
+    igExpandedPosts: {}, // { [postId]: true } for "View all N comments"
+    igExpandedThreads: {}, // { [rootCommentId]: true|false } for "View N replies"
+    igReplyTargetByPost: {}, // { [postId]: { id, author } } for Instagram "Replying to @handle"
     loreSearch: '',
     loreCustomKnowledgeDraft: '',
     loreFocusDraft: '',
@@ -353,6 +356,38 @@ let state = {
     loreBusyMsg: '',
     loreEditingId: '',
     loreSources: { chat: true, card: true, whatsapp: true, ig: true, plot: true, notes: true },
+    loreWorkshop: {
+        active: false,
+        revision: 0,
+        messages: [],
+        draftEntries: [],
+        feedbackDraft: '',
+        busy: false,
+        error: '',
+    },
+    multiverse: {
+        sourceType: 'current',
+        sourceLabel: '',
+        headerMeta: null,
+        sourceMessages: [],
+        rewrittenMessages: [],
+        useLorebook: true,
+        universePrompt: '',
+        dynamicPrompt: '',
+        plotFidelity: 'strict',
+        rangeStart: 1,
+        rangeEnd: 0,
+        batchSize: 6,
+        running: false,
+        abortRequested: false,
+        progressText: '',
+        progressCurrent: 0,
+        progressTotal: 0,
+        plotSpine: '',
+        showOriginal: true,
+        editingIdx: -1,
+        backupChat: null,
+    },
     tokenUsageStats: { calls: 0, promptTokens: 0, completionTokens: 0, cachedTokens: 0, lastSubsystem: '', lastUpdated: 0 },
     voicePlayback: { msgId: '', playing: false, elapsed: 0, durationSec: 0, timer: null },
 };
@@ -1095,42 +1130,8 @@ function normalizeWaLinkPreview(lp) {
     return { title, snippet, url: url || googleUrl, domain, imageUrl, query, googleUrl };
 }
 
-// --- v3.23.0: Malaysian + International TikTok & WhatsApp Viral Sticker Engine ---
-const WA_BUILT_IN_STICKERS = [
-    // 🇲🇾 Malaysian Viral WhatsApp & TikTok Classics
-    { id: 'koyak', cat: 'my', emoji: '🫠', topText: 'KOYAK', bottomText: 'TERUK NI', bg: 'linear-gradient(135deg,#450a0a,#991b1b)', border: '#fb923c', accent: '#fed7aa', tilt: 3 },
-    { id: 'astaghfirullah', cat: 'my', emoji: '📿', topText: 'ASTAGHFIRULLAH', bottomText: 'BAWA BERTAUBAT', bg: 'linear-gradient(135deg,#064e3b,#047857)', border: '#fcd34d', accent: '#fef08a', tilt: -2 },
-    { id: 'menyala', cat: 'my', emoji: '🔥', topText: 'MENYALA', bottomText: 'ABANGKU', bg: 'linear-gradient(135deg,#7c2d12,#ea580c)', border: '#fde047', accent: '#fef08a', tilt: 2 },
-    { id: 'tiberr', cat: 'my', emoji: '🤨', topText: 'TIBERR', bottomText: 'APA HAL KO', bg: 'linear-gradient(135deg,#312e81,#4f46e5)', border: '#a5b4fc', accent: '#e0e7ff', tilt: -3 },
-    { id: 'bawang', cat: 'my', emoji: '🧅', topText: 'GENG BAWANG', bottomText: 'ON DUTY', bg: 'linear-gradient(135deg,#4c1d95,#9333ea)', border: '#e9d5ff', accent: '#f3e8ff', tilt: 2 },
-    { id: 'otw_tipu', cat: 'my', emoji: '🛏️', topText: 'OTW DAH', bottomText: '(BARU BANGUN)', bg: 'linear-gradient(135deg,#172554,#1d4ed8)', border: '#38bdf8', accent: '#bae6fd', tilt: 3 },
-    { id: 'penat_lah', cat: 'my', emoji: '😮‍💨', topText: 'PENAT LAH', bottomText: 'NAK BALIK', bg: 'linear-gradient(135deg,#1e293b,#334155)', border: '#94a3b8', accent: '#f8fafc', tilt: -3 },
-    { id: 'eh_serious', cat: 'my', emoji: '😳', topText: 'EH SERIOUS LA?', bottomText: 'SPILL TEA', bg: 'linear-gradient(135deg,#7c2d12,#dc2626)', border: '#fca5a5', accent: '#fef2f2', tilt: -3 },
-    { id: 'geli_sial', cat: 'my', emoji: '🤢', topText: 'GELI MAT', bottomText: 'STOP PLS', bg: 'linear-gradient(135deg,#1a2e05,#4d7c0f)', border: '#a3e635', accent: '#ecfccb', tilt: -2 },
-    { id: 'perasan', cat: 'my', emoji: '🪞', topText: 'PERASAN', bottomText: 'SYOK SENDIRI', bg: 'linear-gradient(135deg,#500724,#be185d)', border: '#f9a8d4', accent: '#fce7f3', tilt: 3 },
-    { id: 'seen_blue_tick', cat: 'my', emoji: '👀', topText: 'BLUE TICK', bottomText: 'KOYAK KE TU', bg: 'linear-gradient(135deg,#0c4a6e,#0369a1)', border: '#38bdf8', accent: '#e0f2fe', tilt: -2 },
-    { id: 'kopi_dulu', cat: 'my', emoji: '☕', topText: 'NGOPII', bottomText: 'JOM MAMAK', bg: 'linear-gradient(135deg,#451a03,#92400e)', border: '#fcd34d', accent: '#fef3c7', tilt: 2 },
-    { id: 'alhamdulillah', cat: 'my', emoji: '🤲', topText: 'ALHAMDULILLAH', bottomText: 'SYUKUR SELALU', bg: 'linear-gradient(135deg,#065f46,#059669)', border: '#6ee7b7', accent: '#d1fae5', tilt: -2 },
-    { id: 'sabar_je', cat: 'my', emoji: '🧘', topText: 'SABAR JE LAH', bottomText: 'TARIK NAFAS', bg: 'linear-gradient(135deg,#134e4a,#0f766e)', border: '#5eead4', accent: '#ccfbf1', tilt: -2 },
-    { id: 'geram_sia', cat: 'my', emoji: '😤', topText: 'GERAM SIA', bottomText: 'SABAR AKU', bg: 'linear-gradient(135deg,#7f1d1d,#b91c1c)', border: '#fca5a5', accent: '#fee2e2', tilt: 3 },
-    { id: 'mantap', cat: 'my', emoji: '👌', topText: 'MANTAP', bottomText: 'PADU BEB', bg: 'linear-gradient(135deg,#713f12,#ca8a04)', border: '#fef08a', accent: '#fef9c3', tilt: 2 },
-    { id: 'tak_tahu', cat: 'my', emoji: '🤷', topText: 'ENTAH LAH', bottomText: 'MALAS LAYAN', bg: 'linear-gradient(135deg,#27272a,#52525b)', border: '#d4d4d8', accent: '#f4f4f5', tilt: -3 },
-    { id: 'duit_habis', cat: 'my', emoji: '💸', topText: 'GAJI MASUK', bottomText: 'DAH HABIS', bg: 'linear-gradient(135deg,#14532d,#15803d)', border: '#86efac', accent: '#dcfce7', tilt: 3 },
-    // 🎵 Viral TikTok & WhatsApp Classics Used Daily in Malaysia
-    { id: 'side_eye', cat: 'tiktok', emoji: '👀', topText: 'BOMBASTIC', bottomText: 'SIDE EYE', bg: 'linear-gradient(135deg,#3b0764,#6d28d9)', border: '#facc15', accent: '#fde047', tilt: -3 },
-    { id: 'cat_stare', cat: 'tiktok', emoji: '🐱', topText: 'HUH??', bottomText: 'APA BENDA NI', bg: 'linear-gradient(135deg,#1f2937,#4b5563)', border: '#fbbf24', accent: '#fef3c7', tilt: 2 },
-    { id: 'delulu', cat: 'tiktok', emoji: '✨', topText: 'DELULU IS', bottomText: 'THE SOLULU', bg: 'linear-gradient(135deg,#701a75,#ec4899)', border: '#f9a8d4', accent: '#fdf2f8', tilt: -3 },
-    { id: 'crying_laugh', cat: 'tiktok', emoji: '😭', topText: 'MENANGIS', bottomText: 'GELAK SIA', bg: 'linear-gradient(135deg,#0c4a6e,#0284c7)', border: '#7dd3fc', accent: '#e0f2fe', tilt: -2 },
-    { id: 'skull_dead', cat: 'tiktok', emoji: '💀', topText: 'I AM DEAD', bottomText: 'TAK BOLEH BRAIN', bg: 'linear-gradient(135deg,#09090b,#27272a)', border: '#e4e4e7', accent: '#ffffff', tilt: 3 },
-    { id: 'sus_rock', cat: 'tiktok', emoji: '🤨', topText: 'SUSPICIOUS', bottomText: 'LAIN MACAM NI', bg: 'linear-gradient(135deg,#0f172a,#1e3a8a)', border: '#60a5fa', accent: '#dbeafe', tilt: -2 },
-    { id: 'send_help', cat: 'tiktok', emoji: '🚨', topText: 'SEND HELP', bottomText: 'TOLONG WEH', bg: 'linear-gradient(135deg,#7f1d1d,#e11d48)', border: '#fda4af', accent: '#ffe4e6', tilt: 3 },
-    { id: 'who_asked', cat: 'tiktok', emoji: '💅', topText: 'WHO ASKED', bottomText: 'SAPO TANYO?', bg: 'linear-gradient(135deg,#581c87,#a21caf)', border: '#f0abfc', accent: '#fae8ff', tilt: -3 },
-    // ❤️ Cute / Flirty / Bestie Stickers
-    { id: 'malu_siot', cat: 'cute', emoji: '🫣', topText: 'MALU SIOT', bottomText: 'SOROK MUKA', bg: 'linear-gradient(135deg,#831843,#db2777)', border: '#fbcfe8', accent: '#fce7f3', tilt: 3 },
-    { id: 'no_thoughts', cat: 'cute', emoji: '🐥', topText: 'OTAK KOSONG', bottomText: 'NO THOUGHTS', bg: 'linear-gradient(135deg,#854d0e,#eab308)', border: '#fef08a', accent: '#fefce8', tilt: 2 },
-    { id: 'blush_shy', cat: 'cute', emoji: '🥺', topText: 'ALAAA', bottomText: 'JANGAN LAH', bg: 'linear-gradient(135deg,#9d174d,#f43f5e)', border: '#fecdd3', accent: '#fff1f2', tilt: -2 },
-    { id: 'sayang_hug', cat: 'cute', emoji: '🫂', topText: 'SAYANG', bottomText: 'BESTIE HUG', bg: 'linear-gradient(135deg,#be185d,#ec4899)', border: '#fbcfe8', accent: '#fdf2f8', tilt: 2 },
-];
+// --- v3.25.0: User-Uploaded WhatsApp Sticker Engine (Zero Preloaded Stickers) ---
+const WA_BUILT_IN_STICKERS = [];
 
 function normalizeWaCustomSticker(raw, idx = 0) {
     if (!raw || typeof raw !== 'object') return null;
@@ -1162,9 +1163,10 @@ function normalizeWaSticker(raw, customStickers = []) {
     if (typeof raw === 'string') {
         const key = raw.trim().toLowerCase().replace(/[\s-]+/g, '_');
         if (!key || key === 'none' || key === 'null') return null;
-        const built = WA_BUILT_IN_STICKERS.find((s) => s.id === key || s.topText.toLowerCase().replace(/\s+/g, '_') === key);
-        if (built) return { ...built };
-        const cust = customs.find((s) => String(s?.id || '').toLowerCase() === key || String(s?.label || '').toLowerCase().replace(/\s+/g, '_') === key);
+        const cust = customs.find((s) =>
+            String(s?.id || '').toLowerCase() === key
+            || String(s?.label || '').toLowerCase().replace(/[\s-]+/g, '_') === key,
+        );
         if (cust) return { ...cust };
         return null;
     }
@@ -1172,39 +1174,86 @@ function normalizeWaSticker(raw, customStickers = []) {
         if (typeof raw.id === 'string' && !raw.dataUrl && !raw.topText && !raw.emoji) {
             return normalizeWaSticker(raw.id, customs);
         }
-        const builtMatch = typeof raw.id === 'string'
-            ? WA_BUILT_IN_STICKERS.find((s) => s.id === raw.id.trim().toLowerCase())
+        const custMatch = typeof raw.id === 'string'
+            ? customs.find((s) => String(s?.id || '').toLowerCase() === raw.id.trim().toLowerCase())
             : null;
-        if (builtMatch && !raw.dataUrl && !raw.topText) return { ...builtMatch };
+        if (custMatch && !raw.dataUrl) return { ...custMatch };
         const dataUrl = typeof raw.dataUrl === 'string' && raw.dataUrl.startsWith('data:image/') ? raw.dataUrl : '';
-        const emoji = String(raw.emoji || builtMatch?.emoji || '').trim().slice(0, 8);
-        const topText = String(raw.topText || raw.label || builtMatch?.topText || '').trim().slice(0, 28);
-        const bottomText = String(raw.bottomText || builtMatch?.bottomText || '').trim().slice(0, 28);
+        const emoji = String(raw.emoji || '').trim().slice(0, 8);
+        const topText = String(raw.topText || raw.label || '').trim().slice(0, 28);
+        const bottomText = String(raw.bottomText || '').trim().slice(0, 28);
         if (!dataUrl && !emoji && !topText) return null;
         return {
-            id: String(raw.id || builtMatch?.id || uid('stk')).trim().slice(0, 64),
-            cat: String(raw.cat || builtMatch?.cat || 'custom').trim(),
+            id: String(raw.id || uid('stk')).trim().slice(0, 64),
+            cat: 'custom',
             emoji: emoji || '✨',
             topText,
             bottomText,
             label: String(raw.label || topText || 'Sticker').trim().slice(0, 32),
             dataUrl,
-            bg: String(raw.bg || builtMatch?.bg || 'linear-gradient(135deg,#1e1b4b,#4338ca)').trim(),
-            border: String(raw.border || builtMatch?.border || '#facc15').trim(),
-            accent: String(raw.accent || builtMatch?.accent || '#fef08a').trim(),
-            tilt: Number.isFinite(Number(raw.tilt)) ? Math.max(-5, Math.min(5, Number(raw.tilt))) : (builtMatch?.tilt ?? -2),
+            bg: String(raw.bg || 'linear-gradient(135deg,#1e1b4b,#4338ca)').trim(),
+            border: String(raw.border || '#facc15').trim(),
+            accent: String(raw.accent || '#fef08a').trim(),
+            tilt: Number.isFinite(Number(raw.tilt)) ? Math.max(-5, Math.min(5, Number(raw.tilt))) : -2,
         };
     }
     return null;
 }
 
-function buildWaStickerCatalogHint() {
-    const ids = WA_BUILT_IN_STICKERS.map((s) => s.id).join(', ');
-    return `Optional lively Malaysian/TikTok stickers: on 1–2 expressive/funny/gossip reactions, you MAY include "sticker": "<id>" (and leave "text": "" or a short quip) from: ${ids}. Do not spam stickers on every message.`;
+function buildWaStickerCatalogHint(customStickers = null) {
+    const src = Array.isArray(customStickers)
+        ? customStickers
+        : (Array.isArray(state.igCache?.whatsapp?.customStickers) ? state.igCache.whatsapp.customStickers : []);
+    const valid = src.filter((s) => s && s.id && s.dataUrl).slice(0, 24);
+    if (!valid.length) return '';
+    const list = valid.map((s) => `${s.id} (${s.label || 'sticker'})`).join(', ');
+    return `Optional user-uploaded stickers: on 1–2 expressive reactions, you MAY include "sticker": "<id>" (and leave "text": "" or a short quip) ONLY from the user's uploaded stickers: ${list}. Do not invent sticker IDs.`;
+}
+
+async function prepareUploadedStickerDataUrl(file) {
+    const rawUrl = await fileToDataUrl(file);
+    const mime = String(file?.type || '').toLowerCase();
+    // Preserve animated GIF stickers verbatim when compact
+    if (mime === 'image/gif' && (Number(file?.size) || 0) <= 750000) {
+        return rawUrl;
+    }
+    if (typeof Image === 'undefined' || typeof document === 'undefined') return rawUrl;
+    return await new Promise((resolve) => {
+        const img = new Image();
+        img.onload = () => {
+            try {
+                const maxSide = 256;
+                const w = img.naturalWidth || img.width || 256;
+                const h = img.naturalHeight || img.height || 256;
+                const scale = Math.min(1, maxSide / Math.max(w, h));
+                const tw = Math.max(1, Math.round(w * scale));
+                const th = Math.max(1, Math.round(h * scale));
+                const canvas = document.createElement('canvas');
+                canvas.width = tw;
+                canvas.height = th;
+                const c2d = canvas.getContext('2d');
+                if (!c2d) { resolve(rawUrl); return; }
+                c2d.clearRect(0, 0, tw, th);
+                c2d.drawImage(img, 0, 0, tw, th);
+                // Preserve transparent background (WebP preferred, PNG fallback)
+                const webp = canvas.toDataURL('image/webp', 0.88);
+                if (webp && webp.startsWith('data:image/webp')) {
+                    resolve(webp);
+                } else {
+                    resolve(canvas.toDataURL('image/png'));
+                }
+            } catch (_) {
+                resolve(rawUrl);
+            }
+        };
+        img.onerror = () => resolve(rawUrl);
+        img.src = rawUrl;
+    });
 }
 
 function formatWaStickerPreview(sticker) {
     if (!sticker) return '';
+    if (sticker.dataUrl) return `🎭 ${sticker.label || 'Sticker'}`;
     const txt = [sticker.topText, sticker.bottomText].filter(Boolean).join(' ').trim() || sticker.label || 'Sticker';
     return `🎭 ${sticker.emoji || ''} ${txt}`.trim();
 }
@@ -7528,8 +7577,7 @@ Return ONLY valid JSON:
 }
 Rules:
 - Create strictly ONE group matching the requested type${groupType ? ` ("${groupType}")` : ''} — do NOT create multiple groups or duplicate existing group names on her phone.${membersPrompt ? `\n- MANDATORY USER-REQUESTED MEMBERS: Include EVERY member, name, role, and personality requested by the user below faithfully (do NOT drop or rename them!). Add 0–2 supporting members only if needed to hit at least 3 members.` : `\n- Create 3–5 distinct curated members (plus ${info.name}${includeUser ? ` and ${userInfo.name}` : ''}) with believable names and sharply contrasting personalities fitting "${groupType || `${info.name}'s life`}".`}
-- Real WhatsApp texting rhythm: short bursts, natural split double-texts, varied typing habits (lowercase rush, ALL CAPS bursts, dry one-worders, voice-note mentions, quoted replies, emoji reactions), petty friction, gossip, complaints, teasing, and real moodiness — NEVER artificial group cheerfulness or essay paragraphs. MIX IN LOTS OF UNGUIDED EVERYDAY SMALL TALK (lunch/mamak cravings, weather/rain/jam, tired shift rants, random links/memes they saw online, tiny errands) so it feels genuinely alive instead of strictly on-topic or scripted! If Malaysian Malay/English/Manglish fits, use natural mobile shorthand ("kt", "xde", "mmg", "mcm", "je", "ni", "tu", "weh") and consistent pronouns, zero textbook Malay or "lah/leh/lor" spam. No asterisks or literary narration unless the active preset uses them.
-- ${buildWaStickerCatalogHint()}
+- Real WhatsApp texting rhythm: short bursts, natural split double-texts, varied typing habits (lowercase rush, ALL CAPS bursts, dry one-worders, voice-note mentions, quoted replies, emoji reactions), petty friction, gossip, complaints, teasing, and real moodiness — NEVER artificial group cheerfulness or essay paragraphs. MIX IN LOTS OF UNGUIDED EVERYDAY SMALL TALK (lunch/mamak cravings, weather/rain/jam, tired shift rants, random links/memes they saw online, tiny errands) so it feels genuinely alive instead of strictly on-topic or scripted! If Malaysian Malay/English/Manglish fits, use natural mobile shorthand ("kt", "xde", "mmg", "mcm", "je", "ni", "tu", "weh") and consistent pronouns, zero textbook Malay or "lah/leh/lor" spam. No asterisks or literary narration unless the active preset uses them.${buildWaStickerCatalogHint(ig?.whatsapp?.customStickers) ? `\n- ${buildWaStickerCatalogHint(ig?.whatsapp?.customStickers)}` : ''}
 - ${isFamilyGroup ? `Family kinship terms (like "Maklang" / "Mak Lang") are OK only where the family relationship actually fits.` : `This is NOT a family group with ${userInfo.name} — reserve private kinship nicknames like "Maklang" ONLY for speaking to ${userInfo.name}. Other members should call ${info.name} by her everyday/public name (e.g. "Kaklin", "Alin", or her name).`}
 - Generate ${msgCount} messages spanning 3–4 separate days (e.g. "LAST WEEK", "3 DAYS AGO", "YESTERDAY", "TODAY") so the group feels lived-in with real history, running jokes, and friction.
 - ZERO PROMPT-PARROTING: translate any requested concept/drama into natural in-world texts — never repeat prompt instructions literally.`;
@@ -7592,8 +7640,7 @@ Return ONLY valid JSON:
 Rules:
 - Generate ${msgCount} realistic 1-on-1 back-and-forth messages across 2–4 days (e.g. "4 DAYS AGO", "YESTERDAY", "TODAY") with rapid split double-texts, delayed-reply timing cues, subtext, quoted replies, and occasional reactions.
 - ${info.name} is the phone owner (isChar: true). The other person has isChar: false${isUserDm ? ` and isUser: true (${userInfo.name})` : ''}.
-- Make the intimacy, trust, awkwardness, or tension match their exact relationship — never robotic, overly polite, or generic. If Malaysian Malay/English/Manglish fits, use natural mobile shorthand ("kt", "xde", "mmg", "mcm", "je", "ni", "tu", "weh") and consistent pronouns — zero textbook Malay or "lah/leh/lor" spam. No asterisks or literary narration unless the active preset uses them.
-- ${buildWaStickerCatalogHint()}
+- Make the intimacy, trust, awkwardness, or tension match their exact relationship — never robotic, overly polite, or generic. If Malaysian Malay/English/Manglish fits, use natural mobile shorthand ("kt", "xde", "mmg", "mcm", "je", "ni", "tu", "weh") and consistent pronouns — zero textbook Malay or "lah/leh/lor" spam. No asterisks or literary narration unless the active preset uses them.${buildWaStickerCatalogHint(ig?.whatsapp?.customStickers) ? `\n- ${buildWaStickerCatalogHint(ig?.whatsapp?.customStickers)}` : ''}
 - ZERO PROMPT-PARROTING: translate any direction into organic texts without repeating prompt wording literally.`;
 
     const user = [
@@ -7666,8 +7713,7 @@ Return ONLY valid JSON:
 ${modeDirective}
 Voice Rules:
 - Keep each member's voice sharply distinct according to their curated personality, relationship to ${info.name}, and hidden motive — think WHO is typing, WHY they're texting right now, and HOW they actually phrase it (distinct punctuation, capitalization, emoji habits, slang).
-- Real phone texting rhythm: rapid-fire split texts, double-texting, blunt reactions, unread/late-reply timing, gossip, complaints, passive-aggression, petty friction, dry sarcasm, and real moodiness (NOT artificial group cheerfulness). MIX IN NATURAL SMALL TALK (food/coffee cravings, weather, jam, random things they saw online, mundane check-ins, teasing) so the chat feels genuinely alive instead of strictly guided by prompts. If Malaysian Malay/English/Manglish fits, use natural mobile shorthand ("kt", "xde", "mmg", "mcm", "je", "ni", "tu", "weh") and consistent pronouns — zero textbook Malay or "lah/leh/lor" spam. No stiff literary narration or asterisks unless the active preset explicitly uses them.
-- ${buildWaStickerCatalogHint()}
+- Real phone texting rhythm: rapid-fire split texts, double-texting, blunt reactions, unread/late-reply timing, gossip, complaints, passive-aggression, petty friction, dry sarcasm, and real moodiness (NOT artificial group cheerfulness). MIX IN NATURAL SMALL TALK (food/coffee cravings, weather, jam, random things they saw online, mundane check-ins, teasing) so the chat feels genuinely alive instead of strictly guided by prompts. If Malaysian Malay/English/Manglish fits, use natural mobile shorthand ("kt", "xde", "mmg", "mcm", "je", "ni", "tu", "weh") and consistent pronouns — zero textbook Malay or "lah/leh/lor" spam. No stiff literary narration or asterisks unless the active preset explicitly uses them.${buildWaStickerCatalogHint(ig?.whatsapp?.customStickers) ? `\n- ${buildWaStickerCatalogHint(ig?.whatsapp?.customStickers)}` : ''}
 - Addressing rule: reserve private kinship terms like "Maklang" strictly for actual family relationships or speaking directly to ${userInfo.name}.
 - ZERO PROMPT-PARROTING: if Author Direction is given below, TRANSLATE it into organic in-world WhatsApp messages — NEVER quote, echo, or write back the direction's literal phrasing or meta-labels inside messages.`;
 
@@ -7814,8 +7860,7 @@ Return ONLY valid JSON:
 RULES:
 - Write 1 to 3 realistic consecutive WhatsApp reply bubbles (like real split-texting — never long paragraphs or literary narration!).
 - React directly to what ${senderName} just sent ("${latestTxt.slice(0, 140)}"), staying 100% in-character as ${responder.name}${responder.role && !responder.isChar ? ` (${responder.role}${responder.personality ? ` — ${responder.personality}` : ''})` : ''}.
-- If their voice is Malaysian Malay / English / Manglish, use natural mobile shorthand ("kt", "xde", "mmg", "mcm", "je", "ni", "tu", "weh", "jap") and consistent pronouns — zero textbook Malay or "lah/leh/lor" spam.
-- ${buildWaStickerCatalogHint()}
+- If their voice is Malaysian Malay / English / Manglish, use natural mobile shorthand ("kt", "xde", "mmg", "mcm", "je", "ni", "tu", "weh", "jap") and consistent pronouns — zero textbook Malay or "lah/leh/lor" spam.${buildWaStickerCatalogHint(ig?.whatsapp?.customStickers) ? `\n- ${buildWaStickerCatalogHint(ig?.whatsapp?.customStickers)}` : ''}
 - ${!liveChat.isUserDm && !responder.isChar ? `Reserve private family kinship terms like "Maklang" strictly for actual family — call ${info.name} by her everyday/public name.` : 'Match their exact relationship intimacy and dynamic.'}
 - Optional voice note: only occasionally (e.g. if replying while busy/driving/tired or responding to a voice note), you MAY set ONE item's "voiceNote": {"durationSec": 6, "transcript": "spoken lines"} instead of long text.`;
 
@@ -7873,8 +7918,7 @@ Return ONLY valid JSON:
 RULES:
 - Write 1 to 3 quick, natural live WhatsApp group reply bubbles from ONLY the eligible OTHER members listed below (NEVER write a message as ${senderName} — they just spoke!).
 - React directly to what ${senderName} just sent ("${latestTxt.slice(0, 140)}") with real group chemistry, teasing, gossip, blunt reactions, or split texts — zero essays or asterisks.
-- If Malaysian Malay/English/Manglish fits, use natural mobile shorthand ("kt", "xde", "mmg", "mcm", "je", "ni", "tu", "weh", "jap") — zero textbook Malay or "lah/leh/lor" spam.
-- ${buildWaStickerCatalogHint()}
+- If Malaysian Malay/English/Manglish fits, use natural mobile shorthand ("kt", "xde", "mmg", "mcm", "je", "ni", "tu", "weh", "jap") — zero textbook Malay or "lah/leh/lor" spam.${buildWaStickerCatalogHint(ig?.whatsapp?.customStickers) ? `\n- ${buildWaStickerCatalogHint(ig?.whatsapp?.customStickers)}` : ''}
 - ${isFamily ? 'Family kinship terms are OK where they fit.' : `Reserve private kinship terms like "Maklang" strictly for speaking to ${userInfo.name} — non-family members should use ${info.name}'s everyday/public name.`}`;
 
     const user = [
@@ -7955,8 +7999,7 @@ Return ONLY valid JSON:
 RULES:
 - Rewrite ONLY the messages marked [REWRITE id="..."] and preserve their exact "id" and original speaker's personality/voice.
 - Keep surrounding [KEEP CONTEXT] messages intact — your rewrite MUST flow naturally right between the messages before and after it!
-- Keep real WhatsApp mobile rhythm (short bursts, Malaysian Malay/Manglish/English shorthand when fitting, natural reactions, zero essay prose, zero asterisks, zero prompt-parroting).
-- ${buildWaStickerCatalogHint()}
+- Keep real WhatsApp mobile rhythm (short bursts, Malaysian Malay/Manglish/English shorthand when fitting, natural reactions, zero essay prose, zero asterisks, zero prompt-parroting).${buildWaStickerCatalogHint(ig?.whatsapp?.customStickers) ? `\n- ${buildWaStickerCatalogHint(ig?.whatsapp?.customStickers)}` : ''}
 - Addressing rule: reserve private kinship terms like "Maklang" strictly for actual family relationships or speaking directly to ${userInfo.name}.`;
 
     const user = [
@@ -8209,6 +8252,745 @@ STRICT DESIGN RULES FOR TOKEN EFFICIENCY & PROSE INTELLIGENCE:
         addedCount: merged.addedCount,
         updatedCount: merged.updatedCount,
     };
+}
+
+// --- v3.26.0: Interactive Back-and-Forth Lorebook Co-Creation Workshop ---
+function createEmptyLoreWorkshop() {
+    return {
+        active: false,
+        revision: 0,
+        messages: [],
+        draftEntries: [],
+        feedbackDraft: '',
+        busy: false,
+        error: '',
+    };
+}
+
+function resetLorebookWorkshop() {
+    state.loreWorkshop = createEmptyLoreWorkshop();
+    return state.loreWorkshop;
+}
+
+function buildLorebookContextBlocks(ig = state.igCache, sourcesInput = null) {
+    const sources = {
+        chat: sourcesInput?.chat !== false,
+        card: sourcesInput?.card !== false,
+        whatsapp: sourcesInput?.whatsapp !== false,
+        ig: sourcesInput?.ig !== false,
+        plot: sourcesInput?.plot !== false,
+        notes: sourcesInput?.notes !== false,
+    };
+    const contextBlocks = [];
+    if (sources.card) {
+        const loreCtx = getCharacterLoreContext(1800, { hideSpoilers: false });
+        if (loreCtx) contextBlocks.push(`Character Card & Existing Lore:\n${loreCtx}`);
+    }
+    if (sources.chat) {
+        const chatSnippet = getLastChatSnippet(10, 2200);
+        if (chatSnippet) contextBlocks.push(`Recent RP Chat Context:\n${chatSnippet}`);
+    }
+    if (sources.plot && ig?.plot) {
+        const plotSnippet = buildPlotContextSnippet(ig);
+        if (plotSnippet) contextBlocks.push(`Active Story Plot:\n${plotSnippet}`);
+    }
+    if (sources.whatsapp && Array.isArray(ig?.whatsapp?.chats) && ig.whatsapp.chats.length) {
+        const waLines = ig.whatsapp.chats.slice(0, 5).map((c) => {
+            const memNames = (c.members || []).filter((m) => !m.isChar).map((m) => `${m.name}${m.role ? ` (${m.role})` : ''}`).join(', ');
+            const tail = (c.messages || []).slice(-3).map((m) => `${m.senderName}: ${String(m.text || '').slice(0, 90)}`).join(' | ');
+            return `- ${c.name} [${memNames}]: ${tail}`;
+        }).filter(Boolean).join('\n');
+        if (waLines) contextBlocks.push(`WhatsApp Chats & Contacts:\n${waLines}`);
+    }
+    if (sources.ig && Array.isArray(ig?.posts) && ig.posts.length) {
+        const igLines = ig.posts.slice(0, 4).map((p) =>
+            `- Post "${String(p.caption || '').slice(0, 90)}"${p.location ? ` @ ${p.location}` : ''}`,
+        ).join('\n');
+        if (igLines) contextBlocks.push(`CharGram Feed Highlights:\n${igLines}`);
+    }
+    if (sources.notes && Array.isArray(ig?.notes) && ig.notes.length) {
+        const noteLines = sortNotesList(ig.notes).slice(0, 4).map((n) => `- ${n.title}: ${n.body.slice(0, 120)}`).join('\n');
+        if (noteLines) contextBlocks.push(`Her Private Notes:\n${noteLines}`);
+    }
+    return contextBlocks;
+}
+
+async function runLorebookWorkshopTurnWithLLM(ig = state.igCache, userFeedback = '', options = {}) {
+    const info = getCharInfo();
+    const userInfo = getUserInfo();
+    const count = Math.max(1, Math.min(12, Math.round(Number(options.count || state.loreGenCount) || 5)));
+    const customKnowledge = String(options.customKnowledge !== undefined ? options.customKnowledge : (state.loreCustomKnowledgeDraft || '')).trim();
+    const focusHint = String(options.focusHint !== undefined ? options.focusHint : (state.loreFocusDraft || '')).trim();
+    const sources = options.sources || state.loreSources;
+
+    if (!state.loreWorkshop || options.reset || !state.loreWorkshop.active) {
+        state.loreWorkshop = createEmptyLoreWorkshop();
+        state.loreWorkshop.active = true;
+    }
+    const ws = state.loreWorkshop;
+    const contextBlocks = buildLorebookContextBlocks(ig, sources);
+    const trimmedFeedback = String(userFeedback || '').trim();
+
+    if (!ws.messages.length && !contextBlocks.length && !customKnowledge && !trimmedFeedback) {
+        throw new Error('Add your own custom knowledge, a note, or select at least one active context source first.');
+    }
+
+    const userTurnText = trimmedFeedback || (
+        ws.revision === 0
+            ? `Draft ${count} Smart Lorebook entries${focusHint ? ` focusing on "${focusHint}"` : ''} and walk through them with me before saving.`
+            : 'Please refine the staged draft entries and ask if anything else needs adjustment.'
+    );
+
+    ws.messages.push({
+        id: uid('ws_u'),
+        role: 'user',
+        text: userTurnText,
+        questions: [],
+        createdAt: Date.now(),
+    });
+
+    const existingCommittedTitles = normalizeLorebookList(ig?.lorebook).map((e) => e.title);
+    const stagedSnapshot = (ws.draftEntries || []).map((e, i) =>
+        `#${i + 1} [${e.category}${e.constant ? ' | Always' : ''}${e.spoiler ? ' | Spoiler' : ''}] ${e.title}\n  Keys: ${e.keys.join(', ')}\n  Content: ${e.content}`,
+    ).join('\n');
+
+    const historyLines = ws.messages.slice(-10).map((m) =>
+        `${m.role === 'user' ? 'USER' : 'ARCHITECT'}: ${m.text}${m.questions?.length ? `\n  Questions asked: ${m.questions.join(' | ')}` : ''}`,
+    ).join('\n');
+
+    const sys = `You are an interactive, collaborative SillyTavern / TauriTavern Lorebook Architect working BACK-AND-FORTH with the user to co-design token-efficient, keyword-triggered Lorebook entries for ${info.name}'s world (interacting with ${userInfo.name}).
+IMPORTANT COLLABORATION RULE:
+- Do NOT assume the draft is final! Nothing is saved to the user's Lorebook until the user clicks the "Satisfied" button.
+- On Turn 1: propose a crisp initial staged draft of ~${count} entries AND briefly summarize your plan + ask 1–3 sharp, helpful clarifying questions (e.g., about secrets/spoilers, tone, nicknames, missing people/places, or what should stay hidden).
+- On Follow-Up Turns: apply EVERY change the user requested (editing, splitting, merging, deleting, re-toning, adding keywords, or adding new entries), clearly explain what changed in "assistantReply", return the COMPLETE updated "draftEntries" list (never drop untouched entries unless asked!), and ask 0–2 concise follow-up questions if anything still needs confirmation.
+Return ONLY valid JSON:
+{
+  "assistantReply": "Warm, concise plain-language response explaining what you drafted/updated and inviting tweaks before they click Satisfied.",
+  "questions": ["Optional short clarifying question 1?", "Optional question 2?"],
+  "draftEntries": [
+    {
+      "title": "Concise Entry Title",
+      "category": "Character | Relationship | Location | Backstory | Rule / Fact | Secret",
+      "keys": ["trigger1", "trigger2", "nickname_or_malay_variant"],
+      "secondaryKeys": [],
+      "content": "Dense, concrete, prose-friendly canon facts in 1–3 crisp sentences (140–320 chars).",
+      "constant": false,
+      "spoiler": false
+    }
+  ]
+}
+STRICT QUALITY RULES:
+- USER-INJECTED CUSTOM KNOWLEDGE and USER FEEDBACK are HIGHEST PRIORITY canon.
+- Keep "constant": false unless an entry is an absolute core rule needed on every single turn.
+- Give each entry 3–8 realistic lowercase trigger "keys" so selective recall fires reliably without bloating unrelated chats.
+- Set "spoiler": true ONLY for unrevealed twists/secrets.
+- Do NOT duplicate already-committed Lorebook entries listed below unless the user specifically asks to update them.`;
+
+    const user = [
+        customKnowledge ? `USER-INJECTED CUSTOM KNOWLEDGE (HIGHEST PRIORITY):\n${customKnowledge}` : '',
+        focusHint ? `Requested Focus / Angle:\n${focusHint}` : '',
+        contextBlocks.length ? `Selected Context Sources:\n${contextBlocks.join('\n\n')}` : '',
+        existingCommittedTitles.length ? `Already-Committed Lorebook Titles (avoid duplicating):\n- ${existingCommittedTitles.slice(0, 20).join('\n- ')}` : '',
+        stagedSnapshot ? `CURRENT STAGED DRAFT ENTRIES (NOT YET SAVED — update/preserve these according to user feedback):\n${stagedSnapshot}` : 'CURRENT STAGED DRAFT ENTRIES: (none yet — create initial staged draft)',
+        `WORKSHOP CONVERSATION SO FAR:\n${historyLines}`,
+        `Respond to the user's latest message, update the complete staged "draftEntries" array, and return valid JSON.`,
+    ].filter(Boolean).join('\n\n');
+
+    const raw = await callLLM(sys, user, Math.max(1250, Math.max(count, ws.draftEntries.length || 5) * 240), {
+        subsystem: 'plotDirector',
+        structuralOoc: true,
+        preferPresetSandwich: true,
+        strictJson: true,
+        includeRecentChat: false,
+        continuationPrefill: '{"assistantReply": "',
+    });
+
+    const obj = cleanJsonBlock(raw);
+    const assistantReply = String(obj?.assistantReply || obj?.reply || obj?.message || '').trim()
+        || 'Updated the staged Lorebook draft below. Tell me anything you want tweaked, or hit Satisfied when ready to save!';
+    const questions = (Array.isArray(obj?.questions) ? obj.questions : [])
+        .map((q) => String(q || '').trim())
+        .filter(Boolean)
+        .slice(0, 4);
+
+    const rawList = Array.isArray(obj?.draftEntries)
+        ? obj.draftEntries
+        : (Array.isArray(obj?.entries) ? obj.entries : []);
+
+    const prevByTitle = new Map((ws.draftEntries || []).map((e) => [String(e.title || '').toLowerCase(), e]));
+    const normalizedDrafts = rawList.slice(0, 16).map((item, idx) => {
+        const titleKey = String(item?.title || '').trim().toLowerCase();
+        const prev = prevByTitle.get(titleKey);
+        return normalizeLorebookEntry({
+            ...item,
+            id: prev?.id || item?.id || uid('lore_draft'),
+            source: customKnowledge ? 'custom+ai' : 'ai',
+            enabled: true,
+        }, idx);
+    }).filter((e) => e.content);
+
+    if (normalizedDrafts.length) {
+        ws.draftEntries = normalizedDrafts;
+    } else if (!ws.draftEntries.length) {
+        throw new Error('Model returned no staged Lorebook entries — try adding a bit more detail and retry.');
+    }
+
+    ws.revision += 1;
+    ws.feedbackDraft = '';
+    ws.error = '';
+    ws.messages.push({
+        id: uid('ws_a'),
+        role: 'assistant',
+        text: assistantReply,
+        questions,
+        createdAt: Date.now(),
+    });
+
+    // CRITICAL: NEVER touch ig.lorebook here — wait for explicit commitLorebookWorkshopDraft(ig)!
+    return {
+        assistantReply,
+        questions,
+        draftEntries: ws.draftEntries,
+        revision: ws.revision,
+        messages: ws.messages,
+    };
+}
+
+function commitLorebookWorkshopDraft(ig = state.igCache) {
+    const ws = state.loreWorkshop;
+    const staged = Array.isArray(ws?.draftEntries)
+        ? ws.draftEntries.filter((e) => e && String(e.content || '').trim())
+        : [];
+    if (!staged.length) {
+        throw new Error('No staged Lorebook entries ready to save yet.');
+    }
+    const stamped = staged.map((e, i) => normalizeLorebookEntry({
+        ...e,
+        id: String(e.id || '').startsWith('lore_draft') ? uid('lore') : (e.id || uid('lore')),
+        enabled: true,
+        updatedAt: Date.now(),
+    }, i));
+    const merged = mergeLorebookEntries(ig?.lorebook, stamped);
+    if (ig && typeof ig === 'object') {
+        ig.lorebook = merged.entries;
+    }
+    state.loreWorkshop = createEmptyLoreWorkshop();
+    return {
+        committedCount: stamped.length,
+        addedCount: merged.addedCount,
+        updatedCount: merged.updatedCount,
+        allEntries: merged.entries,
+    };
+}
+
+// --- v3.26.0: Multiverse Chat Rewriter (Current Chat or .jsonl -> Plot-Faithful AU Rewrite) ---
+const MULTIVERSE_PRESET_IDEAS = [
+    {
+        id: 'lorebook_sync',
+        label: 'Align to Smart Lorebook',
+        universePrompt: 'Adapt this entire roleplay timeline seamlessly to match all facts, locations, relationships, secrets, and world rules in our Smart Lorebook.',
+        dynamicPrompt: 'Keep every character voice natural and grounded while weaving Lorebook continuity, nicknames, and unspoken history into the dialogue.',
+    },
+    {
+        id: 'slow_burn',
+        label: 'Slow-Burn Tension',
+        universePrompt: 'Same setting and events, but heighten the unspoken emotional tension, guarded banter, and lingering subtext throughout the entire timeline.',
+        dynamicPrompt: 'More guarded push-pull chemistry, sharper micro-reactions, and earned vulnerability instead of rushing emotional payoffs.',
+    },
+    {
+        id: 'rivals_au',
+        label: 'Rivals to Reluctant Allies',
+        universePrompt: 'Reimagine this timeline as a sharp rivals-to-reluctant-allies dynamic where both sides start with professional friction and bruised pride.',
+        dynamicPrompt: 'Witty verbal sparring, dry sarcasm, reluctant respect, and petty competitiveness while still hitting every original plot beat.',
+    },
+    {
+        id: 'darker_stakes',
+        label: 'Higher-Stakes / Grittier',
+        universePrompt: 'Shift the universe into a grittier, higher-stakes realistic drama where consequences feel heavier and trust is harder to earn.',
+        dynamicPrompt: 'Grounded, atmospheric, psychologically sharp dialogue with realistic tension and zero melodrama.',
+    },
+    {
+        id: 'role_reversal',
+        label: 'Role Reversal AU',
+        universePrompt: 'Flip their social/situational power dynamic and roles while faithfully preserving the exact sequence of events and plot milestones.',
+        dynamicPrompt: 'Swap who holds the upper hand and who is caught off-guard, keeping voices distinct and true to character.',
+    },
+];
+
+function parseChatForMultiverse(rawText, options = {}) {
+    const text = String(rawText || '').replace(/^\uFEFF/, '').trim();
+    if (!text) {
+        throw new Error('Chat file is empty.');
+    }
+    const fallbackUser = String(options.userName || '').trim();
+    const fallbackChar = String(options.charName || '').trim();
+    let headerMeta = null;
+    let rawMessages = [];
+
+    if (text.startsWith('[')) {
+        try {
+            const arr = JSON.parse(text);
+            if (Array.isArray(arr)) rawMessages = arr;
+        } catch (_) {}
+    } else if (text.startsWith('{') && !text.includes('\n')) {
+        try {
+            const obj = JSON.parse(text);
+            if (Array.isArray(obj?.chat)) rawMessages = obj.chat;
+            else if (Array.isArray(obj?.messages)) rawMessages = obj.messages;
+            else if (obj && (typeof obj.mes === 'string' || typeof obj.content === 'string')) rawMessages = [obj];
+        } catch (_) {}
+    }
+
+    if (!rawMessages.length) {
+        const lines = text.split(/\r?\n/).map((l) => l.trim()).filter(Boolean);
+        let parsedAnyJson = false;
+        for (const line of lines) {
+            if (!line.startsWith('{')) continue;
+            try {
+                const obj = JSON.parse(line);
+                parsedAnyJson = true;
+                if (
+                    obj
+                    && typeof obj.mes !== 'string'
+                    && typeof obj.content !== 'string'
+                    && !Array.isArray(obj.swipes)
+                    && (obj.character_name || obj.user_name || obj.chat_metadata)
+                ) {
+                    headerMeta = obj;
+                    continue;
+                }
+                if (obj) rawMessages.push(obj);
+            } catch (_) {}
+        }
+        if (!parsedAnyJson && !rawMessages.length) {
+            for (const line of lines) {
+                const match = line.match(/^([^:]{1,40}):\s+(.+)$/);
+                if (match) {
+                    rawMessages.push({ name: match[1].trim(), mes: match[2].trim(), is_system: false });
+                } else if (line.length > 4) {
+                    rawMessages.push({ name: fallbackChar || 'Narrator', mes: line, is_system: false });
+                }
+            }
+        }
+    }
+
+    const userName = String(headerMeta?.user_name || fallbackUser || 'You').trim();
+    const characterName = String(headerMeta?.character_name || fallbackChar || 'Character').trim();
+    const speakersSet = new Set();
+    const messages = [];
+
+    rawMessages.forEach((raw, origIdx) => {
+        if (!raw || typeof raw !== 'object' || raw.is_system) return;
+        const mesText = typeof raw.mes === 'string'
+            ? raw.mes
+            : (typeof raw.content === 'string'
+                ? raw.content
+                : (Array.isArray(raw.swipes) && typeof raw.swipes[Number(raw.swipe_id) || 0] === 'string'
+                    ? raw.swipes[Number(raw.swipe_id) || 0]
+                    : ''));
+        const cleanMes = String(mesText || '').trim();
+        if (!cleanMes) return;
+        const inferredIsUser = typeof raw.is_user === 'boolean'
+            ? raw.is_user
+            : (raw.role === 'user' || (Boolean(userName) && String(raw.name || '').trim().toLowerCase() === userName.toLowerCase()));
+        const speakerName = String(raw.name || (inferredIsUser ? userName : characterName)).trim() || (inferredIsUser ? 'You' : 'Character');
+        speakersSet.add(speakerName);
+        messages.push({
+            idx: messages.length,
+            origIdx,
+            name: speakerName,
+            is_user: inferredIsUser,
+            is_system: false,
+            mes: cleanMes,
+            send_date: raw.send_date || '',
+            extra: raw.extra && typeof raw.extra === 'object' ? { ...raw.extra } : {},
+        });
+    });
+
+    if (!messages.length) {
+        throw new Error('Could not find any readable RP messages in that chat file.');
+    }
+
+    return {
+        headerMeta: headerMeta || {
+            user_name: userName,
+            character_name: characterName,
+            create_date: new Date().toISOString(),
+            chat_metadata: {},
+        },
+        messages,
+        messageCount: messages.length,
+        userName,
+        characterName,
+        speakers: Array.from(speakersSet),
+    };
+}
+
+function loadCurrentChatForMultiverse(ctx = getCtx()) {
+    const info = getCharInfo();
+    const userInfo = getUserInfo();
+    const chat = Array.isArray(ctx?.chat) ? ctx.chat : [];
+    const userName = String(ctx?.name1 || userInfo.name || 'You').trim();
+    const characterName = String(ctx?.name2 || info.name || 'Character').trim();
+    const speakersSet = new Set();
+    const messages = [];
+
+    chat.forEach((raw, origIdx) => {
+        if (!raw || typeof raw !== 'object' || raw.is_system) return;
+        const cleanMes = String(raw.mes || '').trim();
+        if (!cleanMes) return;
+        const isUser = Boolean(raw.is_user);
+        const speakerName = String(raw.name || (isUser ? userName : characterName)).trim();
+        speakersSet.add(speakerName);
+        messages.push({
+            idx: messages.length,
+            origIdx,
+            name: speakerName,
+            is_user: isUser,
+            is_system: false,
+            mes: cleanMes,
+            send_date: raw.send_date || '',
+            extra: raw.extra && typeof raw.extra === 'object' ? { ...raw.extra } : {},
+        });
+    });
+
+    return {
+        headerMeta: {
+            user_name: userName,
+            character_name: characterName,
+            create_date: new Date().toISOString(),
+            chat_metadata: ctx?.chatMetadata && typeof ctx.chatMetadata === 'object' ? { ...ctx.chatMetadata } : {},
+        },
+        messages,
+        messageCount: messages.length,
+        userName,
+        characterName,
+        speakers: Array.from(speakersSet),
+    };
+}
+
+function buildMultiversePlotSpine(messages, maxChars = 2600) {
+    const list = Array.isArray(messages) ? messages : [];
+    if (!list.length) return '';
+    const maxSampled = Math.min(list.length, 28);
+    const sampled = [];
+    if (list.length <= maxSampled) {
+        sampled.push(...list);
+    } else {
+        for (let i = 0; i < maxSampled; i++) {
+            const pick = Math.min(list.length - 1, Math.round((i * (list.length - 1)) / (maxSampled - 1)));
+            if (!sampled.length || sampled[sampled.length - 1].idx !== list[pick].idx) {
+                sampled.push(list[pick]);
+            }
+        }
+    }
+    const perLineCap = Math.max(85, Math.min(180, Math.floor(maxChars / Math.max(1, sampled.length)) - 22));
+    const lines = sampled.map((m) => {
+        const clean = String(m.mes || '').replace(/\s+/g, ' ').trim();
+        const clipped = clean.length > perLineCap ? `${clean.slice(0, perLineCap - 1)}…` : clean;
+        return `#${m.idx + 1} [${m.name}${m.is_user ? ' (User)' : ''}]: ${clipped}`;
+    });
+    return lines.join('\n').slice(0, maxChars);
+}
+
+function buildMultiverseLoreContext(ig = state.igCache, useLorebook = true, maxChars = 2600) {
+    if (!useLorebook) return '';
+    const entries = normalizeLorebookList(ig?.lorebook).filter((e) => e.enabled !== false);
+    if (!entries.length) return '';
+    let out = '';
+    for (const e of entries) {
+        const line = `- [${e.category}${e.spoiler ? ' · Secret' : ''}] ${e.title}: ${e.content}`;
+        if ((out.length + line.length + 1) > maxChars) break;
+        out += (out ? '\n' : '') + line;
+    }
+    return out;
+}
+
+function exportMultiverseToJsonl(session) {
+    const msgs = Array.isArray(session?.rewrittenMessages) && session.rewrittenMessages.length
+        ? session.rewrittenMessages
+        : (Array.isArray(session?.sourceMessages) ? session.sourceMessages : []);
+    if (!msgs.length) {
+        throw new Error('No Multiverse messages available to export yet.');
+    }
+    const header = {
+        user_name: String(session?.headerMeta?.user_name || getUserInfo().name || 'You'),
+        character_name: String(session?.headerMeta?.character_name || getCharInfo().name || 'Character'),
+        create_date: session?.headerMeta?.create_date || new Date().toISOString(),
+        chat_metadata: {
+            ...(session?.headerMeta?.chat_metadata && typeof session.headerMeta.chat_metadata === 'object' ? session.headerMeta.chat_metadata : {}),
+            multiverse_rewritten: true,
+            multiverse_prompt: String(session?.universePrompt || '').slice(0, 300),
+            multiverse_dynamic: String(session?.dynamicPrompt || '').slice(0, 300),
+            multiverse_exported_at: new Date().toISOString(),
+        },
+    };
+    const lines = [JSON.stringify(header)];
+    msgs.forEach((m) => {
+        const mesText = String(m.mes || '').trim();
+        lines.push(JSON.stringify({
+            name: String(m.name || (m.is_user ? header.user_name : header.character_name)),
+            is_user: Boolean(m.is_user),
+            is_system: false,
+            send_date: m.send_date || '',
+            mes: mesText,
+            swipes: [mesText],
+            swipe_id: 0,
+            extra: m.extra && typeof m.extra === 'object' ? m.extra : {},
+        }));
+    });
+    return `${lines.join('\n')}\n`;
+}
+
+async function applyMultiverseToCurrentChat(session, ctx = getCtx()) {
+    if (!ctx || !Array.isArray(ctx.chat)) {
+        throw new Error('No active TauriTavern / SillyTavern chat is open right now.');
+    }
+    const rewritten = Array.isArray(session?.rewrittenMessages) ? session.rewrittenMessages : [];
+    if (!rewritten.length) {
+        throw new Error('Generate a Multiverse rewrite first before applying to chat.');
+    }
+    const backupChat = ctx.chat.map((m) => (m && typeof m === 'object' ? JSON.parse(JSON.stringify(m)) : m));
+    let appliedCount = 0;
+
+    if (session.sourceType === 'current') {
+        rewritten.forEach((rw) => {
+            const slot = ctx.chat[rw.origIdx];
+            if (slot && typeof slot === 'object') {
+                slot.mes = String(rw.mes || '');
+                if (Array.isArray(slot.swipes) && slot.swipes.length) {
+                    const sid = Math.max(0, Math.min(slot.swipes.length - 1, Number(slot.swipe_id) || 0));
+                    slot.swipes[sid] = slot.mes;
+                }
+                appliedCount += 1;
+            }
+        });
+    } else {
+        // Imported .jsonl replaced into active chat cleanly
+        const replacement = rewritten.map((rw) => ({
+            name: rw.name,
+            is_user: Boolean(rw.is_user),
+            is_system: false,
+            send_date: rw.send_date || new Date().toISOString(),
+            mes: String(rw.mes || ''),
+            swipes: [String(rw.mes || '')],
+            swipe_id: 0,
+            extra: rw.extra && typeof rw.extra === 'object' ? { ...rw.extra } : {},
+        }));
+        ctx.chat.splice(0, ctx.chat.length, ...replacement);
+        appliedCount = replacement.length;
+    }
+
+    if (typeof ctx.saveChat === 'function') await ctx.saveChat();
+    else if (typeof ctx.saveChatConditional === 'function') await ctx.saveChatConditional();
+    if (typeof ctx.reloadCurrentChat === 'function') {
+        try { await ctx.reloadCurrentChat(); } catch (_) {}
+    } else if (typeof ctx.printMessages === 'function') {
+        try { await ctx.printMessages(); } catch (_) {}
+    }
+
+    return { appliedCount, backupChat };
+}
+
+async function undoMultiverseApply(backupChat, ctx = getCtx()) {
+    if (!ctx || !Array.isArray(ctx.chat) || !Array.isArray(backupChat)) {
+        throw new Error('No backup snapshot available to restore.');
+    }
+    const restored = backupChat.map((m) => (m && typeof m === 'object' ? JSON.parse(JSON.stringify(m)) : m));
+    ctx.chat.splice(0, ctx.chat.length, ...restored);
+    if (typeof ctx.saveChat === 'function') await ctx.saveChat();
+    else if (typeof ctx.saveChatConditional === 'function') await ctx.saveChatConditional();
+    if (typeof ctx.reloadCurrentChat === 'function') {
+        try { await ctx.reloadCurrentChat(); } catch (_) {}
+    } else if (typeof ctx.printMessages === 'function') {
+        try { await ctx.printMessages(); } catch (_) {}
+    }
+    return restored.length;
+}
+
+async function rewriteMultiverseChatWithLLM(session, ig = state.igCache, options = {}) {
+    const sourceMessages = Array.isArray(session?.sourceMessages) ? session.sourceMessages : [];
+    if (!sourceMessages.length) {
+        throw new Error('Load the current RP chat or import a .jsonl chat first.');
+    }
+    const useLorebook = session.useLorebook !== false;
+    const universePrompt = String(session.universePrompt || '').trim();
+    const dynamicPrompt = String(session.dynamicPrompt || '').trim();
+    const loreText = buildMultiverseLoreContext(ig, useLorebook, 2600);
+    if (!universePrompt && !dynamicPrompt && !loreText) {
+        throw new Error('Enter a Universe/AU prompt, a Character Dynamic, or enable Smart Lorebook with at least 1 entry.');
+    }
+
+    const totalSource = sourceMessages.length;
+    const startNum = Math.max(1, Math.min(totalSource, Math.round(Number(session.rangeStart) || 1)));
+    const endNumRaw = Math.round(Number(session.rangeEnd) || 0);
+    const endNum = endNumRaw >= startNum ? Math.min(totalSource, endNumRaw) : totalSource;
+    const targetSlice = sourceMessages.slice(startNum - 1, endNum);
+    const batchSize = Math.max(3, Math.min(10, Math.round(Number(session.batchSize) || 6)));
+    const fidelity = ['strict', 'balanced', 'loose'].includes(session.plotFidelity) ? session.plotFidelity : 'strict';
+    const fidelityRule = fidelity === 'strict'
+        ? 'STRICT PLOT FIDELITY: Preserve EVERY SINGLE plot beat, key action, entrance/exit, conflict, discovery, emotional turning point, and outcome of each original message in exact chronological order. Transform the universe, lore references, setting details, and relationship dynamic WITHOUT changing what actually happens in the story!'
+        : fidelity === 'balanced'
+            ? 'BALANCED PLOT FIDELITY: Stay faithful to all major plot beats, conflicts, reveals, and outcomes while freely adapting scene details, phrasing, and micro-interactions to fit the new universe and dynamic.'
+            : 'FLEXIBLE MULTIVERSE ADAPTATION: Keep the core emotional arc and major plot milestones recognizable while allowing creative AU twists in dialogue and scene staging.';
+
+    const plotSpine = buildMultiversePlotSpine(sourceMessages, 2400);
+    session.plotSpine = plotSpine;
+    const info = getCharInfo();
+    const userInfo = getUserInfo();
+
+    const rewrittenMap = new Map();
+    const totalBatches = Math.ceil(targetSlice.length / batchSize);
+    let batchesRun = 0;
+
+    for (let b = 0; b < totalBatches; b++) {
+        if (options.shouldAbort?.()) break;
+        const batch = targetSlice.slice(b * batchSize, (b + 1) * batchSize);
+        const batchStartMsg = batch[0].idx + 1;
+        const batchEndMsg = batch[batch.length - 1].idx + 1;
+
+        options.onProgress?.({
+            batchIndex: b + 1,
+            totalBatches,
+            doneCount: rewrittenMap.size,
+            totalCount: targetSlice.length,
+            label: `Rewriting batch ${b + 1}/${totalBatches} (turns #${batchStartMsg}–#${batchEndMsg} of ${endNum})...`,
+        });
+
+        const recentBridge = Array.from(rewrittenMap.values()).slice(-3).map((m) =>
+            `#${m.idx + 1} [${m.name}${m.is_user ? ' (User)' : ''}]: ${String(m.mes || '').slice(0, 420)}`,
+        ).join('\n\n');
+
+        const batchInput = batch.map((m) =>
+            `--- TURN idx=${m.idx} (#${m.idx + 1}) | SPEAKER: ${m.name} (${m.is_user ? 'USER' : 'CHARACTER'}) ---\n${m.mes}`,
+        ).join('\n\n');
+
+        const sys = `You are a master Multiverse Roleplay Adaptation Writer rewriting an existing RP timeline between ${session?.headerMeta?.character_name || info.name} and ${session?.headerMeta?.user_name || userInfo.name} into a parallel universe / alternate dynamic.
+Follow the active Chat Completion Preset above as #1 authority for prose quality, natural dialogue, culture, and voice.
+${fidelityRule}
+CRITICAL RULES:
+- Return ONLY valid JSON:
+  { "rewrites": [ { "idx": 0, "mes": "Full rewritten message text" } ] }
+- You MUST return EXACTLY ${batch.length} items matching the exact "idx" numbers in THIS BATCH — never merge, drop, reorder, or swap speakers!
+- Preserve each message's speaker perspective (if SPEAKER is USER, write from User's POV/voice; if CHARACTER, write from Character's POV/voice).
+- Match or enrich the original message's prose richness, dialogue cadence, and approximate length (do NOT summarize a rich multi-paragraph RP turn into 1 dry sentence!).
+- Seamlessly apply the Target Universe Prompt, Character Dynamic, and Smart Lorebook facts below while maintaining continuity with ALREADY-REWRITTEN PREVIOUS TURNS.`;
+
+        const user = [
+            loreText ? `SMART LOREBOOK CANON TO ADAPT INTO THIS UNIVERSE:\n${loreText}` : '',
+            universePrompt ? `TARGET MULTIVERSE / AU PROMPT:\n${universePrompt}` : '',
+            dynamicPrompt ? `TARGET CHARACTER DYNAMIC & TONE:\n${dynamicPrompt}` : '',
+            `ORIGINAL FULL PLOT SPINE (STAY TRUE TO THIS PLOT ARC):\n${plotSpine}`,
+            recentBridge ? `ALREADY-REWRITTEN PREVIOUS TURNS (MAINTAIN CONTINUITY & TONE):\n${recentBridge}` : '',
+            `REWRITE THESE ${batch.length} TURNS NOW (preserve exact idx & plot beats):\n${batchInput}`,
+        ].filter(Boolean).join('\n\n');
+
+        const estBatchChars = batch.reduce((sum, m) => sum + String(m.mes || '').length, 0);
+        const maxTokens = Math.max(1400, Math.min(4800, Math.ceil(estBatchChars / 2.6) + 500));
+
+        const raw = await callLLM(sys, user, maxTokens, {
+            subsystem: 'plotDirector',
+            structuralOoc: true,
+            preferPresetSandwich: true,
+            strictJson: true,
+            includeRecentChat: false,
+            continuationPrefill: '{"rewrites": [',
+        });
+
+        const obj = cleanJsonBlock(raw);
+        const list = Array.isArray(obj?.rewrites) ? obj.rewrites : (Array.isArray(obj) ? obj : []);
+        const byIdx = new Map();
+        list.forEach((item, pos) => {
+            if (!item || typeof item !== 'object') return;
+            const textVal = String(item.mes ?? item.text ?? item.content ?? '').trim();
+            if (!textVal) return;
+            const parsedIdx = Number.isInteger(Number(item.idx)) ? Number(item.idx) : batch[pos]?.idx;
+            if (parsedIdx !== undefined) byIdx.set(parsedIdx, textVal);
+        });
+
+        batch.forEach((srcMsg, pos) => {
+            const newMes = byIdx.get(srcMsg.idx) || String(list[pos]?.mes || list[pos]?.text || '').trim() || srcMsg.mes;
+            rewrittenMap.set(srcMsg.idx, {
+                idx: srcMsg.idx,
+                origIdx: srcMsg.origIdx,
+                name: srcMsg.name,
+                is_user: srcMsg.is_user,
+                originalMes: srcMsg.mes,
+                mes: newMes,
+                send_date: srcMsg.send_date,
+                extra: srcMsg.extra,
+                edited: false,
+            });
+        });
+
+        batchesRun += 1;
+        // Keep partial results live after every batch
+        session.rewrittenMessages = sourceMessages.map((srcMsg) => {
+            if (rewrittenMap.has(srcMsg.idx)) return rewrittenMap.get(srcMsg.idx);
+            return {
+                idx: srcMsg.idx,
+                origIdx: srcMsg.origIdx,
+                name: srcMsg.name,
+                is_user: srcMsg.is_user,
+                originalMes: srcMsg.mes,
+                mes: srcMsg.mes,
+                send_date: srcMsg.send_date,
+                extra: srcMsg.extra,
+                edited: false,
+            };
+        });
+    }
+
+    return {
+        rewrittenMessages: session.rewrittenMessages,
+        rewrittenCount: rewrittenMap.size,
+        batchesRun,
+        totalBatches,
+        aborted: Boolean(options.shouldAbort?.()),
+        plotSpine,
+    };
+}
+
+async function rewriteSingleMultiverseMessageWithLLM(session, targetIdx, extraDirection = '', ig = state.igCache) {
+    const list = Array.isArray(session?.rewrittenMessages) && session.rewrittenMessages.length
+        ? session.rewrittenMessages
+        : (Array.isArray(session?.sourceMessages) ? session.sourceMessages : []);
+    const pos = list.findIndex((m) => m.idx === targetIdx);
+    if (pos < 0) throw new Error('Target message not found in Multiverse timeline.');
+    const target = list[pos];
+    const prevContext = list.slice(Math.max(0, pos - 2), pos).map((m) => `#${m.idx + 1} [${m.name}]: ${String(m.mes || '').slice(0, 380)}`).join('\n\n');
+    const nextContext = list.slice(pos + 1, pos + 2).map((m) => `#${m.idx + 1} [${m.name}]: ${String(m.mes || '').slice(0, 320)}`).join('\n\n');
+    const loreText = buildMultiverseLoreContext(ig, session.useLorebook !== false, 2000);
+
+    const sys = `You are refining ONE single rewritten turn (#${target.idx + 1}, speaker: ${target.name}) inside a Multiverse RP adaptation.
+Stay faithful to the original turn's plot beat while honoring the Multiverse prompt, Character Dynamic, Smart Lorebook, and user tweak instruction.
+Return ONLY valid JSON: { "mes": "Full refined message text" }`;
+
+    const user = [
+        loreText ? `SMART LOREBOOK:\n${loreText}` : '',
+        session.universePrompt ? `MULTIVERSE PROMPT:\n${session.universePrompt}` : '',
+        session.dynamicPrompt ? `CHARACTER DYNAMIC:\n${session.dynamicPrompt}` : '',
+        prevContext ? `PRECEDING REWRITTEN TURNS:\n${prevContext}` : '',
+        `ORIGINAL CANON TURN #${target.idx + 1} (${target.name}):\n${target.originalMes || target.mes}`,
+        `CURRENT REWRITTEN VERSION:\n${target.mes}`,
+        nextContext ? `NEXT TURN (FOR CONTINUITY):\n${nextContext}` : '',
+        extraDirection ? `USER TWEAK INSTRUCTION:\n${extraDirection}` : 'Polish this turn to fit the multiverse tone and plot beat even better.',
+    ].filter(Boolean).join('\n\n');
+
+    const raw = await callLLM(sys, user, Math.max(900, Math.ceil(String(target.originalMes || target.mes).length / 2.2) + 350), {
+        subsystem: 'plotDirector',
+        structuralOoc: true,
+        preferPresetSandwich: true,
+        strictJson: true,
+        includeRecentChat: false,
+        continuationPrefill: '{"mes": "',
+    });
+    const obj = cleanJsonBlock(raw);
+    const updatedMes = String(obj?.mes ?? obj?.text ?? obj?.content ?? '').trim();
+    if (!updatedMes) throw new Error('Model returned empty rewritten turn.');
+    target.mes = updatedMes;
+    target.edited = true;
+    return target;
 }
 
 function syncFloatingPhonePill(ig = state.igCache) {
@@ -11741,6 +12523,102 @@ function openEditProfileModal(ig) {
     });
 }
 
+// --- v3.25.0: Authentic Instagram Threaded Comments Helpers ---
+function formatIgShortTime(ts) {
+    const diff = Math.max(0, Math.floor((Date.now() - (Number(ts) || Date.now())) / 1000));
+    if (diff < 45) return 'now';
+    if (diff < 3600) return `${Math.max(1, Math.floor(diff / 60))}m`;
+    if (diff < 86400) return `${Math.floor(diff / 3600)}h`;
+    if (diff < 604800) return `${Math.floor(diff / 86400)}d`;
+    return `${Math.floor(diff / 604800)}w`;
+}
+
+function igHandleAvatarTone(handle) {
+    const palettes = [
+        'linear-gradient(135deg,#334155,#1e293b)',
+        'linear-gradient(135deg,#4c1d95,#312e81)',
+        'linear-gradient(135deg,#7c2d12,#431407)',
+        'linear-gradient(135deg,#0f766e,#134e4a)',
+        'linear-gradient(135deg,#831843,#500724)',
+        'linear-gradient(135deg,#1d4ed8,#1e3a8a)',
+        'linear-gradient(135deg,#3f6212,#1a2e05)',
+        'linear-gradient(135deg,#713f12,#422006)',
+    ];
+    const s = String(handle || 'u').toLowerCase();
+    let h = 0;
+    for (let i = 0; i < s.length; i++) h = (h * 31 + s.charCodeAt(i)) >>> 0;
+    return palettes[h % palettes.length];
+}
+
+function formatIgCommentTextHtml(text) {
+    const safe = escHtml(String(text || ''));
+    return safe
+        .replace(/(^|\s)(@[a-zA-Z0-9._]{2,32})/g, '$1<span class="crp-ig-mention">$2</span>')
+        .replace(/(^|\s)(#[a-zA-Z0-9_]{2,32})/g, '$1<span class="crp-ig-mention">$2</span>');
+}
+
+function resolveIgCommentAvatarHtml(comment, ig, charAvatarSrc, info, isReply = false) {
+    const szClass = isReply ? 'crp-ig-c-avatar is-sm' : 'crp-ig-c-avatar';
+    const byChar = isCommentByChar(comment, ig?.profile, info);
+    if (byChar && charAvatarSrc) {
+        return `<img class="${szClass}" src="${escHtml(charAvatarSrc)}" alt="${escHtml(comment.author || info?.name || 'author')}" />`;
+    }
+    const cleanHandle = String(comment?.author || '').replace(/^@/, '').trim().toLowerCase();
+    const followed = Array.isArray(ig?.followingList)
+        ? ig.followingList.find((acc) => String(acc?.handle || '').replace(/^@/, '').trim().toLowerCase() === cleanHandle)
+        : null;
+    if (followed?.avatarUrl) {
+        return `<img class="${szClass}" src="${escHtml(followed.avatarUrl)}" alt="${escHtml(comment.author || '')}" />`;
+    }
+    const initial = (cleanHandle.replace(/[^a-z0-9]/gi, '')[0] || '?').toUpperCase();
+    const bg = igHandleAvatarTone(cleanHandle);
+    return `<span class="${szClass} is-monogram" style="background:${bg};" aria-hidden="true">${escHtml(initial)}</span>`;
+}
+
+function groupIgCommentsIntoThreads(comments) {
+    const list = Array.isArray(comments) ? comments.filter((c) => c && typeof c === 'object') : [];
+    const byId = new Map();
+    list.forEach((c) => { if (c.id) byId.set(c.id, c); });
+
+    const resolveRootId = (c) => {
+        let cur = c;
+        const seen = new Set();
+        while (cur && cur.replyToId && byId.has(cur.replyToId) && !seen.has(cur.id)) {
+            seen.add(cur.id);
+            cur = byId.get(cur.replyToId);
+        }
+        return cur?.id || c.id;
+    };
+
+    const threads = [];
+    const threadMap = new Map();
+
+    // First pass: register root comments (no replyToId, or orphaned replyToId)
+    for (const c of list) {
+        const hasLiveParent = Boolean(c.replyToId && byId.has(c.replyToId));
+        if (!hasLiveParent) {
+            const th = { root: c, replies: [] };
+            threads.push(th);
+            if (c.id) threadMap.set(c.id, th);
+        }
+    }
+    // Second pass: attach all nested replies under their resolved root thread in order
+    for (const c of list) {
+        const hasLiveParent = Boolean(c.replyToId && byId.has(c.replyToId));
+        if (!hasLiveParent) continue;
+        const rootId = resolveRootId(c);
+        const th = threadMap.get(rootId);
+        if (th) {
+            th.replies.push(c);
+        } else {
+            const fallback = { root: c, replies: [] };
+            threads.push(fallback);
+            if (c.id) threadMap.set(c.id, fallback);
+        }
+    }
+    return threads;
+}
+
 // --- Post Card Component ---
 function replacePostCardInPlace(cardEl, ig, post, onUpdate) {
     if (!cardEl || !cardEl.parentNode) return null;
@@ -11749,6 +12627,7 @@ function replacePostCardInPlace(cardEl, ig, post, onUpdate) {
     const savedDir = cardEl.querySelector('[data-act="ai-comment-dir"]')?.value || '';
     const savedComment = cardEl.querySelector('[data-act="comment-input"]')?.value || '';
     const promptDetailsOpen = Boolean(cardEl.querySelector('details[data-act="prompt-details"]')?.open);
+    const aiToolsOpen = Boolean(cardEl.querySelector('details[data-act="ai-tools-drawer"]')?.open);
 
     const fresh = buildPostCardElement(ig, post, onUpdate);
     const dirEl = fresh.querySelector('[data-act="ai-comment-dir"]');
@@ -11757,6 +12636,8 @@ function replacePostCardInPlace(cardEl, ig, post, onUpdate) {
     if (comEl && savedComment) comEl.value = savedComment;
     const detEl = fresh.querySelector('details[data-act="prompt-details"]');
     if (detEl && promptDetailsOpen) detEl.open = true;
+    const aiDetEl = fresh.querySelector('details[data-act="ai-tools-drawer"]');
+    if (aiDetEl && aiToolsOpen) aiDetEl.open = true;
 
     cardEl.replaceWith(fresh);
     if (scrollParent && savedTop !== null) {
@@ -11780,13 +12661,25 @@ function buildPostCardElement(ig, post, onUpdate) {
     const isUserPost = post.authorType === 'user';
     const postHandle = isUserPost ? (post.authorHandle || userInfo.handle) : ig.profile.handle;
     const postDisplay = isUserPost ? (post.authorName || userInfo.name) : ig.profile.displayName;
-    const avatarSrc = isUserPost ? '' : resolveProfileAvatar(ig);
+    const charAvatarSrc = resolveProfileAvatar(ig);
+    const avatarSrc = isUserPost ? '' : charAvatarSrc;
     const el = document.createElement('div');
     el.className = 'crp-ig-post';
     el.dataset.postId = String(post.id || '');
     const comments = Array.isArray(post.comments) ? post.comments : [];
+    const threads = groupIgCommentsIntoThreads(comments);
+    const isPostExpanded = Boolean(state.igExpandedPosts?.[post.id]);
+    const collapsedPreviewLimit = 3;
+    const hiddenRootCount = !isPostExpanded && threads.length > collapsedPreviewLimit
+        ? threads.length - collapsedPreviewLimit
+        : 0;
+    const visibleThreads = hiddenRootCount > 0 ? threads.slice(-collapsedPreviewLimit) : threads;
+    const replyTarget = state.igReplyTargetByPost?.[post.id] || null;
 
     const refreshSelfInPlace = (evtType = 'comments') => {
+        if (evtType === 'comments' && state.igExpandedPosts) {
+            state.igExpandedPosts[post.id] = true;
+        }
         let fresh = null;
         if (el.isConnected && el.parentNode) {
             fresh = replacePostCardInPlace(el, ig, post, onUpdate);
@@ -11794,6 +12687,70 @@ function buildPostCardElement(ig, post, onUpdate) {
         onUpdate?.({ type: evtType, postId: post.id, inPlace: true });
         return fresh;
     };
+
+    const renderSingleIgComment = (c, isReply = false) => {
+        const byChar = isCommentByChar(c, ig.profile, info);
+        const isAuthorOwner = (!isUserPost && byChar) || (isUserPost && Boolean(c.isUser));
+        const dynOpts = !byChar && Array.isArray(c.replyOptions) ? c.replyOptions : [];
+        const likeCount = Math.max(0, Number(c.likes) || 0);
+        const liked = Boolean(c.liked);
+        const cleanAuthor = String(c.author || '').replace(/^@/, '');
+        return `
+            <div class="crp-ig-comment ${byChar ? 'is-char-reply' : ''} ${isReply ? 'is-thread-reply' : ''}" data-comment-id="${escHtml(c.id)}">
+                <div class="crp-ig-comment-row">
+                    ${resolveIgCommentAvatarHtml(c, ig, charAvatarSrc, info, isReply)}
+                    <div class="crp-ig-c-body">
+                        <div class="crp-ig-c-line">
+                            <span class="crp-ig-c-handle">${escHtml(cleanAuthor)}</span>${isAuthorOwner ? `<span class="crp-ig-c-author-tag">Author</span>` : ''}<span class="crp-ig-c-text">${formatIgCommentTextHtml(c.text)}</span>
+                        </div>
+                        <div class="crp-ig-c-meta">
+                            <span class="crp-ig-c-time">${formatIgShortTime(c.createdAt)}</span>
+                            ${likeCount > 0 ? `<span class="crp-ig-c-likes" data-likes-for="${escHtml(c.id)}">${likeCount} ${likeCount === 1 ? 'like' : 'likes'}</span>` : `<span class="crp-ig-c-likes" data-likes-for="${escHtml(c.id)}" style="display:none;"></span>`}
+                            ${byChar
+                                ? `<button type="button" class="crp-ig-reply-btn" data-act="reply-random" data-cid="${escHtml(c.id)}" title="Have a follower or opponent reply back">Random Reply</button>`
+                                : `<button type="button" class="crp-ig-reply-btn" data-act="reply-char" data-cid="${escHtml(c.id)}" title="Make ${escHtml(info.name)} reply to @${escHtml(cleanAuthor)}">Reply</button>`}
+                            <button type="button" class="crp-ig-meta-link" data-act="reply-as-user" data-cid="${escHtml(c.id)}" data-author="${escHtml(cleanAuthor)}" title="Type your own reply to @${escHtml(cleanAuthor)}">Reply as you</button>
+                            <button type="button" class="crp-ig-argue-btn" data-act="argue-thread" data-cid="${escHtml(c.id)}" title="Spark or continue a back-and-forth argument">Argue</button>
+                            ${!byChar ? `<button type="button" class="crp-dyn-gen-mini" data-act="gen-comment-dyn-btns" data-cid="${escHtml(c.id)}" title="${dynOpts.length ? 'Refresh AI reply options' : 'Suggest contextual AI reply options'}">${dynOpts.length ? '↻ AI' : '✨ AI'}</button>` : ''}
+                            <button type="button" class="crp-ig-comment-del" data-cid="${escHtml(c.id)}" title="Delete comment">&times;</button>
+                        </div>
+                        ${dynOpts.length ? `
+                            <div class="crp-dyn-reply-row" data-act="comment-dyn-bar" data-cid="${escHtml(c.id)}">
+                                ${dynOpts.map((opt, oi) => `<button type="button" class="crp-dyn-chip" data-act="dyn-comment-reply" data-cid="${escHtml(c.id)}" data-opt-idx="${oi}" title="${escHtml(opt.intent || opt.label)}">${escHtml(opt.label)}</button>`).join('')}
+                            </div>
+                        ` : ''}
+                    </div>
+                    <button type="button" class="crp-ig-c-like-btn ${liked ? 'liked' : ''}" data-act="like-comment" data-cid="${escHtml(c.id)}" title="${liked ? 'Unlike comment' : 'Like comment'}" aria-label="Like comment">
+                        <i class="fa-${liked ? 'solid' : 'regular'} fa-heart"></i>
+                    </button>
+                </div>
+            </div>
+        `;
+    };
+
+    const renderThreadBlock = (th) => {
+        const rootId = th.root.id;
+        const replyCount = th.replies.length;
+        // Default: expand threads with <= 2 replies (or explicitly toggled open), collapse big threads cleanly with Instagram's "——— View N replies"
+        const explicitState = state.igExpandedThreads?.[rootId];
+        const repliesOpen = explicitState !== undefined ? Boolean(explicitState) : (replyCount <= 2);
+        return `
+            <div class="crp-ig-thread" data-root-id="${escHtml(rootId)}">
+                ${renderSingleIgComment(th.root, false)}
+                ${replyCount > 0 ? `
+                    <div class="crp-ig-thread-replies">
+                        ${repliesOpen ? th.replies.map((r) => renderSingleIgComment(r, true)).join('') : ''}
+                        <button type="button" class="crp-ig-view-replies-btn" data-act="toggle-thread-replies" data-root-id="${escHtml(rootId)}">
+                            <span class="crp-ig-reply-dash" aria-hidden="true"></span>
+                            <span>${repliesOpen ? 'Hide replies' : `View ${replyCount} ${replyCount === 1 ? 'reply' : 'replies'}`}</span>
+                        </button>
+                    </div>
+                ` : ''}
+            </div>
+        `;
+    };
+
+    const userMonogram = (String(userInfo.handle || userInfo.name || 'U').replace(/^@/, '')[0] || 'U').toUpperCase();
 
     el.innerHTML = `
         <div class="crp-ig-post-hdr">
@@ -11816,88 +12773,96 @@ function buildPostCardElement(ig, post, onUpdate) {
             <img src="${post.dataUrl}" alt="post" />
         </div>
         <div class="crp-ig-post-actions">
-            <div class="crp-row">
+            <div class="crp-row" style="gap:2px;">
                 <button class="crp-ig-icon-btn crp-ig-like ${post.liked ? 'liked' : ''}" data-act="like" title="Like">
                     <i class="fa-${post.liked ? 'solid' : 'regular'} fa-heart"></i>
                 </button>
                 <button class="crp-ig-icon-btn" data-act="ai-comments" title="Generate AI Comments">
-                    <i class="fa-regular fa-comment"></i>
+                    <i class="fa-regular fa-comment"></i>${comments.length ? `<span class="crp-ig-act-count">${comments.length}</span>` : ''}
                 </button>
                 <button class="crp-ig-icon-btn" data-act="share-chat" title="Share to Chat">
                     <i class="fa-regular fa-paper-plane"></i>
                 </button>
-                <button type="button" class="crp-btn crp-btn-sm" data-act="vision-scan" title="Inspect this photo directly with Gemma 4 Vision so comments & replies see what's in it" style="font-size:11px;padding:3px 8px;">
-                    👁️ ${post.visionDesc ? 'Re-scan' : 'Vision Scan'}
-                </button>
             </div>
-            <a class="crp-ig-icon-btn" href="${post.dataUrl}" download="chargram_${post.id}.png" title="Download">
-                <i class="fa-solid fa-download" style="font-size:15px;"></i>
-            </a>
+            <div class="crp-row" style="gap:2px;">
+                <button type="button" class="crp-ig-icon-btn crp-ig-vision-btn ${post.visionDesc ? 'is-scanned' : ''}" data-act="vision-scan" title="${post.visionDesc ? 'Re-scan photo with Vision' : 'Inspect photo with Vision so comments see every detail'}">
+                    <i class="fa-regular fa-eye" style="font-size:15px;"></i>
+                </button>
+                <a class="crp-ig-icon-btn" href="${post.dataUrl}" download="chargram_${post.id}.png" title="Save / Download">
+                    <i class="fa-regular fa-bookmark" style="font-size:16px;"></i>
+                </a>
+            </div>
         </div>
         <div class="crp-ig-post-meta">
-            <div class="crp-ig-likes">${Number(post.likes) || 0} likes</div>
-            ${post.caption ? `<div class="crp-ig-caption"><b>${escHtml(postHandle)}</b>${escHtml(post.caption)}</div>` : ''}
-            <div class="crp-ig-comments">
-                ${comments.map((c) => {
-                    const byChar = isCommentByChar(c, ig.profile, info);
-                    const isThreadReply = Boolean(c.replyToId);
-                    const dynOpts = !byChar && Array.isArray(c.replyOptions) ? c.replyOptions : [];
-                    return `
-                        <div class="crp-ig-comment ${byChar ? 'is-char-reply' : ''} ${isThreadReply ? 'is-thread-reply' : ''}">
-                            <div class="crp-ig-comment-row">
-                                <span><b>${escHtml(c.author)}</b>${escHtml(c.text)}</span>
-                                <div class="crp-ig-comment-acts">
-                                    ${byChar
-                                        ? `<button type="button" class="crp-ig-reply-btn" data-act="reply-random" data-cid="${escHtml(c.id)}" title="Have a random follower or opponent reply back to ${escHtml(info.name)}'s comment">Random Reply</button>`
-                                        : `<button type="button" class="crp-ig-reply-btn" data-act="reply-char" data-cid="${escHtml(c.id)}" title="Make ${escHtml(info.name)} reply naturally to @${escHtml(c.author)}">Reply</button>`}
-                                    ${!byChar ? `<button type="button" class="crp-dyn-gen-mini" data-act="gen-comment-dyn-btns" data-cid="${escHtml(c.id)}" title="${dynOpts.length ? 'Refresh brand-new AI reply buttons based on this comment, persona & memory' : 'Generate fresh context & memory-aware AI reply buttons for this comment'}">${dynOpts.length ? '↻' : '✨ AI'}</button>` : ''}
-                                    <button type="button" class="crp-ig-argue-btn" data-act="argue-thread" data-cid="${escHtml(c.id)}" title="Start or continue a long back-and-forth argument thread here">🔥 Argue</button>
-                                    <button class="crp-ig-comment-del" data-cid="${escHtml(c.id)}" title="Delete">&times;</button>
-                                </div>
-                            </div>
-                            ${dynOpts.length ? `
-                                <div class="crp-dyn-reply-row" data-act="comment-dyn-bar" data-cid="${escHtml(c.id)}">
-                                    ${dynOpts.map((opt, oi) => `<button type="button" class="crp-dyn-chip" data-act="dyn-comment-reply" data-cid="${escHtml(c.id)}" data-opt-idx="${oi}" title="${escHtml(opt.intent || opt.label)}">${escHtml(opt.label)}</button>`).join('')}
-                                </div>
-                            ` : ''}
-                        </div>
-                    `;
-                }).join('')}
-            </div>
+            <div class="crp-ig-likes">${(Number(post.likes) || 0).toLocaleString()} likes</div>
+            ${post.caption ? `<div class="crp-ig-caption"><b>${escHtml(postHandle)}</b>${formatIgCommentTextHtml(post.caption)}</div>` : ''}
+            ${comments.length ? `
+                <div class="crp-ig-comments-section">
+                    ${hiddenRootCount > 0 ? `
+                        <button type="button" class="crp-ig-view-all-btn" data-act="toggle-all-comments">
+                            View all ${comments.length} comments
+                        </button>
+                    ` : (threads.length > collapsedPreviewLimit ? `
+                        <button type="button" class="crp-ig-view-all-btn" data-act="toggle-all-comments">
+                            Hide older comments
+                        </button>
+                    ` : '')}
+                    <div class="crp-ig-comments">
+                        ${visibleThreads.map((th) => renderThreadBlock(th)).join('')}
+                    </div>
+                </div>
+            ` : `<div class="crp-ig-comments"></div>`}
             <div class="crp-ig-time">${timeAgo(post.createdAt)}</div>
             <div data-act="vision-slot" class="crp-vision-box ${post.visionDesc ? 'ok' : ''}" style="${post.visionDesc ? '' : 'display:none;'}">
-                ${post.visionDesc ? `<div class="crp-vision-head">👁️ Gemma 4 Vision sees:</div><div class="crp-vision-text">${escHtml(post.visionDesc)}</div>` : ''}
+                ${post.visionDesc ? `<div class="crp-vision-head">👁️ Vision sees:</div><div class="crp-vision-text">${escHtml(post.visionDesc)}</div>` : ''}
             </div>
             ${post.prompt ? `<details data-act="prompt-details" style="margin-top:4px;"><summary style="font-size:10px;color:#777;cursor:pointer;">Show prompt used</summary><div style="font-size:11px;color:#cfcfcf;background:#0d0d0d;padding:6px 8px;border-radius:6px;margin-top:3px;white-space:pre-wrap;word-break:break-word;">${escHtml(post.prompt)}</div></details>` : ''}
-            <div class="crp-reply-tone-bar" data-act="reply-tone-bar">
-                <button type="button" class="crp-dyn-gen-btn" data-act="gen-post-dyn-btns" title="Generate brand-new AI reply buttons tailored to these comments, ${escHtml(info.name)}'s persona, and her synced memory">
-                    ${Array.isArray(post.aiReplyButtons) && post.aiReplyButtons.length ? '↻ New AI Buttons' : '✨ AI Reply Buttons'}
-                </button>
-                ${Array.isArray(post.aiReplyButtons) && post.aiReplyButtons.length
-                    ? post.aiReplyButtons.map((opt, oi) => `<button type="button" class="crp-dyn-chip crp-dyn-post-chip" data-act="dyn-post-reply" data-opt-idx="${oi}" title="${escHtml(opt.intent || opt.label)}">${escHtml(opt.label)}</button>`).join('')
-                    : `<span class="crp-muted" style="font-size:10.5px;">Tap ✨ on any comment or here for live AI reply options</span>`}
-                <details class="crp-tone-fallback-details">
-                    <summary title="Optional manual tone fallback">Presets</summary>
-                    <div class="crp-tone-fallback-pills">
-                        ${CHAR_REPLY_MODES.map((m) => `<button type="button" class="crp-tone-pill ${(state.igReplyTone || 'auto') === m.id ? 'active' : ''}" data-act="reply-tone-btn" data-tone="${escHtml(m.id)}" title="${escHtml(m.title)}">${escHtml(m.label)}</button>`).join('')}
-                    </div>
-                </details>
-            </div>
-            <div class="crp-ig-comment-form" style="margin-top:6px;flex-wrap:wrap;">
-                <input type="text" data-act="ai-comment-dir" placeholder="Direct comment prompt (followed bluntly, e.g. crude / jealous / argument)..." style="font-size:11px; color:#bdbdbd; min-width:140px;" />
-                <select class="crp-select crp-comment-count-sel" data-act="ai-comment-count" title="How many comments to generate">
-                    ${[1, 2, 3, 4, 6, 8].map((n) => `<option value="${n}" ${(Number(state.igCommentCount) || 4) === n ? 'selected' : ''}>${n}</option>`).join('')}
-                </select>
-                <button type="button" class="crp-btn crp-btn-sm" data-act="ai-comments-gen" title="Generate chosen number of follower comments">✨ Comments</button>
-                <button type="button" class="crp-btn crp-btn-sm" data-act="ai-friend-comment" title="Add realistic IRL friend/bestie comments from her circle">👯 Friend</button>
-                <button type="button" class="crp-btn crp-btn-sm" data-act="ai-char-reply" title="Make ${escHtml(info.name)} reply naturally to unanswered comments">💬 ${escHtml(info.name)} Reply</button>
-                <button type="button" class="crp-btn crp-btn-sm crp-btn-argue" data-act="ai-argue" title="Spark or continue a long back-and-forth argument in the comments">🔥 Argue</button>
-            </div>
-            <div class="crp-ig-comment-form">
-                <input type="text" data-act="comment-input" placeholder="Add a comment as @${escHtml(userInfo.handle)}..." />
-                <button type="button" class="crp-btn crp-btn-sm" data-act="comment-send">Post</button>
-            </div>
         </div>
+        ${replyTarget ? `
+            <div class="crp-ig-replying-banner" data-act="replying-banner">
+                <span>Replying to <b>@${escHtml(replyTarget.author)}</b></span>
+                <button type="button" class="crp-ig-replying-cancel" data-act="cancel-reply-user" title="Cancel reply">&times;</button>
+            </div>
+        ` : ''}
+        <div class="crp-ig-comment-form crp-ig-composer-bar">
+            <span class="crp-ig-c-avatar is-sm is-monogram" style="background:${igHandleAvatarTone(userInfo.handle)};" aria-hidden="true">${escHtml(userMonogram)}</span>
+            <input type="text" data-act="comment-input" placeholder="${replyTarget ? `Reply to @${escHtml(replyTarget.author)}...` : `Add a comment for ${escHtml(postHandle)}...`}" />
+            <button type="button" class="crp-ig-post-send-btn" data-act="comment-send">Post</button>
+        </div>
+        <details class="crp-ig-ai-drawer" data-act="ai-tools-drawer">
+            <summary class="crp-ig-ai-drawer-sum">
+                <span>✨ AI Comments &amp; Replies</span>
+                <span class="crp-ig-ai-quick-hint">${comments.length ? `${comments.length} comments` : 'Generate reactions'}</span>
+            </summary>
+            <div class="crp-ig-ai-drawer-body">
+                <div class="crp-reply-tone-bar" data-act="reply-tone-bar">
+                    <button type="button" class="crp-dyn-gen-btn" data-act="gen-post-dyn-btns" title="Generate brand-new AI reply buttons tailored to these comments, ${escHtml(info.name)}'s persona, and her synced memory">
+                        ${Array.isArray(post.aiReplyButtons) && post.aiReplyButtons.length ? '↻ New AI Buttons' : '✨ AI Reply Buttons'}
+                    </button>
+                    ${Array.isArray(post.aiReplyButtons) && post.aiReplyButtons.length
+                        ? post.aiReplyButtons.map((opt, oi) => `<button type="button" class="crp-dyn-chip crp-dyn-post-chip" data-act="dyn-post-reply" data-opt-idx="${oi}" title="${escHtml(opt.intent || opt.label)}">${escHtml(opt.label)}</button>`).join('')
+                        : `<span class="crp-muted" style="font-size:10.5px;">Generate live context-aware reply options</span>`}
+                    <details class="crp-tone-fallback-details">
+                        <summary title="Optional manual tone fallback">Presets</summary>
+                        <div class="crp-tone-fallback-pills">
+                            ${CHAR_REPLY_MODES.map((m) => `<button type="button" class="crp-tone-pill ${(state.igReplyTone || 'auto') === m.id ? 'active' : ''}" data-act="reply-tone-btn" data-tone="${escHtml(m.id)}" title="${escHtml(m.title)}">${escHtml(m.label)}</button>`).join('')}
+                        </div>
+                    </details>
+                </div>
+                <div class="crp-ig-ai-controls-row">
+                    <input type="text" class="crp-input crp-ig-ai-dir-input" data-act="ai-comment-dir" placeholder="Direct comment prompt (e.g. crude / jealous / argument)..." />
+                    <select class="crp-select crp-comment-count-sel" data-act="ai-comment-count" title="How many comments to generate">
+                        ${[1, 2, 3, 4, 6, 8].map((n) => `<option value="${n}" ${(Number(state.igCommentCount) || 4) === n ? 'selected' : ''}>${n}</option>`).join('')}
+                    </select>
+                </div>
+                <div class="crp-ig-ai-btns-row">
+                    <button type="button" class="crp-btn crp-btn-sm" data-act="ai-comments-gen" title="Generate chosen number of follower comments">✨ Comments</button>
+                    <button type="button" class="crp-btn crp-btn-sm" data-act="ai-friend-comment" title="Add realistic IRL friend/bestie comments from her circle">👯 Friend</button>
+                    <button type="button" class="crp-btn crp-btn-sm" data-act="ai-char-reply" title="Make ${escHtml(info.name)} reply naturally to unanswered comments">💬 ${escHtml(info.name)} Reply</button>
+                    <button type="button" class="crp-btn crp-btn-sm crp-btn-argue" data-act="ai-argue" title="Spark or continue a long back-and-forth argument in the comments">🔥 Argue</button>
+                </div>
+            </div>
+        </details>
     `;
 
     el.querySelector('[data-act="profile"]')?.addEventListener('click', () => {
@@ -11950,7 +12915,7 @@ function buildPostCardElement(ig, post, onUpdate) {
         const startedAt = Date.now();
         let stageLabel = 'Starting Vision';
         btn.disabled = true;
-        btn.textContent = '👁️ Scanning...';
+        btn.innerHTML = `<i class="fa-solid fa-spinner fa-spin" style="font-size:14px;"></i>`;
         const updateProg = () => {
             const secs = Math.floor((Date.now() - startedAt) / 1000);
             const progEl = slot?.querySelector('[data-act="vision-prog"]');
@@ -11982,10 +12947,11 @@ function buildPostCardElement(ig, post, onUpdate) {
             if (slot) {
                 slot.style.display = '';
                 slot.className = 'crp-vision-box ok';
-                slot.innerHTML = `<div class="crp-vision-head">👁️ Gemma 4 Vision sees (${secs}s · ${escHtml(state.lastPresetRun?.path || 'active')}):</div><div class="crp-vision-text">${escHtml(desc)}</div>`;
+                slot.innerHTML = `<div class="crp-vision-head">👁️ Vision sees (${secs}s · ${escHtml(state.lastPresetRun?.path || 'active')}):</div><div class="crp-vision-text">${escHtml(desc)}</div>`;
             }
-            window.toastr?.success?.(`Gemma 4 Vision scanned this photo in ${secs}s!`, 'CharGram');
-            btn.textContent = '👁️ Re-scan';
+            window.toastr?.success?.(`Vision scanned this photo in ${secs}s!`, 'CharGram');
+            btn.classList.add('is-scanned');
+            btn.innerHTML = `<i class="fa-regular fa-eye" style="font-size:15px;"></i>`;
         } catch (err) {
             const msg = err?.message || String(err);
             if (slot) {
@@ -11994,7 +12960,7 @@ function buildPostCardElement(ig, post, onUpdate) {
                 slot.innerHTML = `<div class="crp-vision-head">⚠️ Vision could not see this photo</div><div class="crp-vision-text">${escHtml(msg)}</div>`;
             }
             window.toastr?.error?.(msg, 'Gemma 4 Vision');
-            btn.textContent = '👁️ Vision Scan';
+            btn.innerHTML = `<i class="fa-regular fa-eye" style="font-size:15px;"></i>`;
         } finally {
             clearInterval(timer);
             btn.disabled = false;
@@ -12318,8 +13284,77 @@ function buildPostCardElement(ig, post, onUpdate) {
         b.addEventListener('click', () => {
             const cid = b.dataset.cid;
             const target = (post.comments || []).find((c) => c.id === cid);
-            runArgueThread(target, b, '🔥 Argue');
+            runArgueThread(target, b, 'Argue');
         });
+    });
+
+    // Instagram comment heart like toggle (updates in-place without re-render!)
+    el.querySelectorAll('[data-act="like-comment"]').forEach((b) => {
+        b.addEventListener('click', async () => {
+            const cid = b.dataset.cid;
+            const target = (post.comments || []).find((c) => c.id === cid);
+            if (!target) return;
+            target.liked = !target.liked;
+            target.likes = Math.max(0, (Number(target.likes) || 0) + (target.liked ? 1 : -1));
+            b.classList.toggle('liked', target.liked);
+            const icon = b.querySelector('i');
+            if (icon) icon.className = `fa-${target.liked ? 'solid' : 'regular'} fa-heart`;
+            const countEl = el.querySelector(`[data-likes-for="${escapeAttrValue(cid)}"]`);
+            if (countEl) {
+                if (target.likes > 0) {
+                    countEl.style.display = '';
+                    countEl.textContent = `${target.likes} ${target.likes === 1 ? 'like' : 'likes'}`;
+                } else {
+                    countEl.style.display = 'none';
+                    countEl.textContent = '';
+                }
+            }
+            await saveIgData(ig);
+        });
+    });
+
+    // Instagram "——— View N replies" / "Hide replies" toggle
+    el.querySelectorAll('[data-act="toggle-thread-replies"]').forEach((b) => {
+        b.addEventListener('click', () => {
+            const rootId = b.dataset.rootId;
+            if (!rootId) return;
+            if (!state.igExpandedThreads) state.igExpandedThreads = {};
+            const th = threads.find((t) => t.root.id === rootId);
+            const cur = state.igExpandedThreads[rootId] !== undefined
+                ? Boolean(state.igExpandedThreads[rootId])
+                : ((th?.replies?.length || 0) <= 2);
+            state.igExpandedThreads[rootId] = !cur;
+            replacePostCardInPlace(el, ig, post, onUpdate);
+        });
+    });
+
+    // Instagram "View all N comments" / "Hide older comments" toggle
+    el.querySelector('[data-act="toggle-all-comments"]')?.addEventListener('click', () => {
+        if (!state.igExpandedPosts) state.igExpandedPosts = {};
+        state.igExpandedPosts[post.id] = !Boolean(state.igExpandedPosts[post.id]);
+        replacePostCardInPlace(el, ig, post, onUpdate);
+    });
+
+    // Instagram "Reply as you" -> activates "Replying to @handle" banner & focuses composer
+    el.querySelectorAll('[data-act="reply-as-user"]').forEach((b) => {
+        b.addEventListener('click', () => {
+            const cid = b.dataset.cid;
+            const author = String(b.dataset.author || '').replace(/^@/, '');
+            if (!cid) return;
+            if (!state.igReplyTargetByPost) state.igReplyTargetByPost = {};
+            state.igReplyTargetByPost[post.id] = { id: cid, author };
+            const fresh = replacePostCardInPlace(el, ig, post, onUpdate);
+            const inp = fresh?.querySelector('[data-act="comment-input"]');
+            if (inp) {
+                if (!inp.value.trim()) inp.value = `@${author} `;
+                inp.focus();
+            }
+        });
+    });
+
+    el.querySelector('[data-act="cancel-reply-user"]')?.addEventListener('click', () => {
+        if (state.igReplyTargetByPost) delete state.igReplyTargetByPost[post.id];
+        replacePostCardInPlace(el, ig, post, onUpdate);
     });
 
     el.querySelectorAll('.crp-ig-comment-del').forEach((b) => {
@@ -12336,8 +13371,21 @@ function buildPostCardElement(ig, post, onUpdate) {
         const txt = inp.value.trim();
         if (!txt) return;
         post.comments = post.comments || [];
-        const userCom = { id: uid('c'), author: userInfo.handle, text: txt, isUser: true, isChar: false, createdAt: Date.now() };
+        const activeReplyTarget = state.igReplyTargetByPost?.[post.id] || null;
+        const userCom = {
+            id: uid('c'),
+            author: userInfo.handle,
+            text: txt,
+            isUser: true,
+            isChar: false,
+            ...(activeReplyTarget ? { replyToId: activeReplyTarget.id, replyToAuthor: activeReplyTarget.author } : {}),
+            createdAt: Date.now(),
+        };
         post.comments.push(userCom);
+        if (activeReplyTarget && state.igExpandedThreads) {
+            state.igExpandedThreads[activeReplyTarget.id] = true;
+        }
+        if (state.igReplyTargetByPost) delete state.igReplyTargetByPost[post.id];
         inp.value = '';
         await saveIgData(ig);
         const liveCard = refreshSelfInPlace('comments') || el;
@@ -12355,6 +13403,7 @@ function buildPostCardElement(ig, post, onUpdate) {
                         createdAt: Date.now(),
                     });
                     userCom.repliedByChar = true;
+                    if (state.igExpandedThreads) state.igExpandedThreads[userCom.id] = true;
                     await saveIgData(ig);
                     const escPostId = escapeAttrValue(post.id);
                     const modalCard = document.querySelector(`#crp-modal .crp-ig-post[data-post-id="${escPostId}"]`);
@@ -12376,8 +13425,15 @@ function buildPostCardElement(ig, post, onUpdate) {
             }
         }
     };
-    el.querySelector('[data-act="comment-send"]')?.addEventListener('click', sendComment);
-    el.querySelector('[data-act="comment-input"]')?.addEventListener('keydown', (e) => { if (e.key === 'Enter') sendComment(); });
+    const commentInpEl = el.querySelector('[data-act="comment-input"]');
+    const commentSendBtn = el.querySelector('[data-act="comment-send"]');
+    const syncSendBtnReady = () => {
+        if (commentSendBtn) commentSendBtn.classList.toggle('is-ready', Boolean(commentInpEl?.value?.trim()));
+    };
+    syncSendBtnReady();
+    commentInpEl?.addEventListener('input', syncSendBtnReady);
+    commentSendBtn?.addEventListener('click', sendComment);
+    commentInpEl?.addEventListener('keydown', (e) => { if (e.key === 'Enter') sendComment(); });
 
     return el;
 }
@@ -12442,9 +13498,14 @@ async function renderIgApp(opts = {}) {
                         ? `<i class="fa-solid fa-note-sticky"></i> Her Private Notes`
                         : state.activeTab === 'lore'
                             ? `<i class="fa-solid fa-book-open"></i> Smart Lorebook`
-                            : `<i class="fa-brands fa-instagram"></i> CharGram`}
+                            : state.activeTab === 'multiverse'
+                                ? `<i class="fa-solid fa-code-branch"></i> Multiverse`
+                                : `<i class="fa-brands fa-instagram"></i> CharGram`}
             </div>
             <div class="crp-row" style="gap:4px;">
+                <button class="crp-ig-icon-btn ${state.activeTab === 'multiverse' ? 'is-active' : ''}" id="crp-ig-top-multiverse" title="Multiverse Chat Rewriter (Rewrite RP / .jsonl while staying true to plot)">
+                    <i class="fa-solid fa-code-branch"></i>
+                </button>
                 <button class="crp-ig-icon-btn ${state.activeTab === 'lore' ? 'is-active' : ''}" id="crp-ig-top-lore" title="Smart Lorebook &amp; Selective Context (${loreCount})">
                     <i class="fa-solid fa-book-open"></i>${loreCount ? `<span class="crp-top-mini-count">${loreCount}</span>` : ''}
                 </button>
@@ -12480,6 +13541,10 @@ async function renderIgApp(opts = {}) {
     `;
 
     app.querySelector('#crp-ig-top-close').addEventListener('click', closeInstagramApp);
+    app.querySelector('#crp-ig-top-multiverse')?.addEventListener('click', () => {
+        state.activeTab = state.activeTab === 'multiverse' ? 'feed' : 'multiverse';
+        renderIgApp();
+    });
     app.querySelector('#crp-ig-top-lore')?.addEventListener('click', () => {
         state.activeTab = state.activeTab === 'lore' ? 'feed' : 'lore';
         renderIgApp();
@@ -12513,6 +13578,7 @@ async function renderIgApp(opts = {}) {
     if (state.activeTab === 'feed') renderFeedTab(main, ig, avatarSrc);
     else if (state.activeTab === 'whatsapp') renderWhatsAppTab(main, ig, settings);
     else if (state.activeTab === 'lore') renderLorebookTab(main, ig, settings);
+    else if (state.activeTab === 'multiverse') renderMultiverseTab(main, ig, settings);
     else if (state.activeTab === 'notes') renderNotesTab(main, ig, settings);
     else if (state.activeTab === 'profile') renderProfileTab(main, ig, avatarSrc);
     else if (state.activeTab === 'studio') renderStudioTab(main, ig, settings);
@@ -12778,8 +13844,8 @@ function renderLorebookTab(main, ig, settings) {
 
         <div class="crp-ig-card">
             <div class="crp-ig-card-title">
-                <span>✨ AI Lorebook Generator + Your Custom Knowledge</span>
-                <span style="font-size:11px;color:#8e8e8e;">Keyword-Triggered</span>
+                <span>✨ Interactive Lorebook Workshop + Custom Knowledge</span>
+                <span style="font-size:11px;color:#8e8e8e;">Back-and-Forth · Saves Only When Satisfied</span>
             </div>
             <label class="crp-label">Inject Your Own Knowledge (world facts, character secrets, relationships, locations, slang, rules)
                 <textarea class="crp-textarea" id="crp-lore-custom-knowledge" rows="3" placeholder="Paste any custom facts you want turned into compact keyword-triggered Lorebook entries (e.g. 'Her father owns a kopitiam in Section 13 Shah Alam; she secretly hates durian; her best friend Nadia works at Pavilion KL...')..." style="font-size:12px;margin-top:4px;">${escHtml(state.loreCustomKnowledgeDraft || '')}</textarea>
@@ -12806,10 +13872,83 @@ function renderLorebookTab(main, ig, settings) {
                     </label>
                 `).join('')}
             </div>
-            <button type="button" class="crp-btn crp-btn-ig" id="crp-lore-gen-btn" style="width:100%;">
-                ✨ Generate Smart Lorebook from Context + Custom Knowledge
+            <button type="button" class="crp-btn crp-btn-ig" id="crp-lore-gen-btn" style="width:100%;" ${state.loreWorkshop?.busy ? 'disabled' : ''}>
+                ${state.loreWorkshop?.active ? '↻ Restart Lorebook Workshop Session' : '✨ Start Back-and-Forth Lorebook Session'}
             </button>
             ${state.loreBusyMsg ? `<div class="crp-status" style="color:#a78bfa;font-weight:600;">${escHtml(state.loreBusyMsg)}</div>` : ''}
+
+            ${state.loreWorkshop?.active ? `
+                <div class="crp-lore-workshop" id="crp-lore-workshop">
+                    <div class="crp-lore-ws-head">
+                        <div class="crp-lore-ws-title">Lorebook Co-Creation Workshop</div>
+                        <div class="crp-lore-ws-meta">
+                            <span>Round ${state.loreWorkshop.revision}</span>
+                            <span aria-hidden="true">·</span>
+                            <span>${state.loreWorkshop.draftEntries.length} staged</span>
+                            <span aria-hidden="true">·</span>
+                            <span class="crp-lore-ws-pending-txt">Not saved yet</span>
+                        </div>
+                    </div>
+
+                    <div class="crp-lore-ws-chat" id="crp-lore-ws-chat">
+                        ${(state.loreWorkshop.messages || []).map((msg) => `
+                            <div class="crp-lore-ws-msg ${msg.role === 'user' ? 'is-user' : 'is-ai'}">
+                                <div class="crp-lore-ws-sender">${msg.role === 'user' ? 'You' : 'Lorebook Architect'}</div>
+                                <div class="crp-lore-ws-text">${escHtml(msg.text)}</div>
+                                ${msg.role === 'assistant' && Array.isArray(msg.questions) && msg.questions.length ? `
+                                    <div class="crp-lore-ws-qs">
+                                        <div class="crp-lore-ws-qs-label">Tap a question to reply:</div>
+                                        ${msg.questions.map((q) => `
+                                            <button type="button" class="crp-lore-ws-qbtn" data-ws-q="${escHtml(q)}">${escHtml(q)}</button>
+                                        `).join('')}
+                                    </div>
+                                ` : ''}
+                            </div>
+                        `).join('')}
+                    </div>
+
+                    ${state.loreWorkshop.draftEntries.length ? `
+                        <div class="crp-lore-ws-drafts">
+                            <div class="crp-lore-ws-drafts-head">
+                                Staged Draft Entries (${state.loreWorkshop.draftEntries.length}) — review or ask for changes below
+                            </div>
+                            ${state.loreWorkshop.draftEntries.map((d, di) => `
+                                <div class="crp-lore-ws-draft-item" data-ws-draft-idx="${di}">
+                                    <div class="crp-row-between" style="gap:6px;align-items:flex-start;">
+                                        <div style="min-width:0;flex:1;">
+                                            <div class="crp-lore-ws-draft-title">#${di + 1} ${escHtml(d.title)}</div>
+                                            <div class="crp-lore-ws-draft-sub">
+                                                ${escHtml(d.category)}${d.constant ? ' · Always Active' : ' · Keyword-Triggered'}${d.spoiler ? ' · Spoiler Held' : ''}
+                                            </div>
+                                        </div>
+                                        <div class="crp-row" style="gap:4px;">
+                                            <button type="button" class="crp-btn crp-btn-sm ${d.constant ? 'crp-btn-primary' : ''}" data-ws-toggle-const="${di}" title="Toggle Always Active vs Keyword-Triggered">${d.constant ? 'Always' : 'Keyed'}</button>
+                                            <button type="button" class="crp-btn crp-btn-sm ${d.spoiler ? 'crp-btn-danger' : ''}" data-ws-toggle-spoiler="${di}" title="Toggle Spoiler Shield">${d.spoiler ? '🔒' : '🔓'}</button>
+                                            <button type="button" class="crp-btn crp-btn-sm" data-ws-drop="${di}" title="Remove from draft">&times;</button>
+                                        </div>
+                                    </div>
+                                    <div class="crp-lore-ws-draft-body">${escHtml(d.content)}</div>
+                                    ${d.keys?.length ? `<div class="crp-lore-ws-draft-keys">Keys: ${escHtml(d.keys.join(', '))}</div>` : ''}
+                                </div>
+                            `).join('')}
+                        </div>
+                    ` : ''}
+
+                    <div class="crp-lore-ws-composer">
+                        <textarea class="crp-textarea" id="crp-lore-ws-input" rows="2" placeholder="Reply with changes, answer a question, add/remove entries, or adjust tone (e.g. 'Make #2 a secret spoiler, add a new entry for her brother, use more Malay nicknames')..." style="font-size:12px;">${escHtml(state.loreWorkshop.feedbackDraft || '')}</textarea>
+                        <div class="crp-lore-ws-actions">
+                            <button type="button" class="crp-btn crp-btn-sm" id="crp-lore-ws-send" ${state.loreWorkshop.busy ? 'disabled' : ''}>Send Feedback</button>
+                            <div class="crp-row" style="gap:6px;margin-left:auto;">
+                                <button type="button" class="crp-btn crp-btn-sm" id="crp-lore-ws-discard" ${state.loreWorkshop.busy ? 'disabled' : ''}>Discard</button>
+                                <button type="button" class="crp-btn crp-btn-sm crp-btn-satisfied" id="crp-lore-ws-satisfied" ${state.loreWorkshop.busy || !state.loreWorkshop.draftEntries.length ? 'disabled' : ''}>
+                                    ✓ Satisfied — Save (${state.loreWorkshop.draftEntries.length})
+                                </button>
+                            </div>
+                        </div>
+                    </div>
+                </div>
+            ` : ''}
+
             <details id="crp-lore-manual-box">
                 <summary style="cursor:pointer;font-size:11.5px;color:#d4d4d8;font-weight:600;">+ Add Manual Lorebook Entry</summary>
                 <div style="display:flex;flex-direction:column;gap:6px;margin-top:8px;">
@@ -12835,7 +13974,8 @@ function renderLorebookTab(main, ig, settings) {
         <div class="crp-ig-card">
             <div class="crp-ig-card-title">
                 <span>📚 ${escHtml(info.name)}'s Smart Lorebook (${ig.lorebook.length})</span>
-                <div class="crp-row" style="gap:4px;">
+                <div class="crp-row" style="gap:4px;flex-wrap:wrap;">
+                    <button type="button" class="crp-btn crp-btn-sm" id="crp-lore-open-multiverse" title="Rewrite current RP or .jsonl chat using this Lorebook">Multiverse Rewrite</button>
                     <button type="button" class="crp-btn crp-btn-sm" id="crp-lore-export-btn" title="Export as SillyTavern / TauriTavern World Info JSON">⬇ Export .json</button>
                     <label class="crp-btn crp-btn-sm" style="cursor:pointer;" title="Import SillyTavern / TauriTavern World Info JSON">
                         ⬆ Import
@@ -12879,31 +14019,116 @@ function renderLorebookTab(main, ig, settings) {
         state.loreSearch = e.target.value;
         renderLoreEntriesList();
     });
+    wrap.querySelector('#crp-lore-open-multiverse')?.addEventListener('click', () => {
+        state.multiverse.useLorebook = true;
+        state.activeTab = 'multiverse';
+        renderIgApp();
+    });
 
-    wrap.querySelector('#crp-lore-gen-btn')?.addEventListener('click', async () => {
-        const btn = wrap.querySelector('#crp-lore-gen-btn');
-        btn.disabled = true;
-        state.loreBusyMsg = 'Reading selected context & structuring keyword-triggered Lorebook entries...';
+    const triggerWorkshopTurn = async (feedbackText = '', reset = false) => {
+        if (state.loreWorkshop?.busy) return;
+        if (!state.loreWorkshop) state.loreWorkshop = createEmptyLoreWorkshop();
+        state.loreWorkshop.busy = true;
+        state.loreBusyMsg = reset
+            ? 'Drafting initial Lorebook proposal for your review (nothing saved yet)...'
+            : 'Updating staged Lorebook draft based on your feedback...';
         renderIgApp();
         try {
-            const res = await generateLorebookEntriesWithLLM(ig, {
+            await runLorebookWorkshopTurnWithLLM(ig, feedbackText, {
+                reset,
                 customKnowledge: state.loreCustomKnowledgeDraft,
                 focusHint: state.loreFocusDraft,
                 count: state.loreGenCount || 5,
                 sources: state.loreSources,
             });
-            await saveIgData(ig);
-            syncExtensionPromptsToChat(ig);
             state.loreBusyMsg = '';
-            window.toastr?.success?.(
-                `Lorebook updated: +${res.addedCount} new${res.updatedCount ? `, ${res.updatedCount} refreshed` : ''}!`,
-                'Smart Lorebook',
-            );
         } catch (err) {
             state.loreBusyMsg = '';
-            window.toastr?.error?.(err?.message || String(err), 'Smart Lorebook');
+            window.toastr?.error?.(err?.message || String(err), 'Lorebook Workshop');
+        } finally {
+            if (state.loreWorkshop) state.loreWorkshop.busy = false;
         }
         renderIgApp();
+    };
+
+    wrap.querySelector('#crp-lore-gen-btn')?.addEventListener('click', () => {
+        triggerWorkshopTurn('', true);
+    });
+
+    const wsInput = wrap.querySelector('#crp-lore-ws-input');
+    wsInput?.addEventListener('input', (e) => {
+        if (state.loreWorkshop) state.loreWorkshop.feedbackDraft = e.target.value;
+    });
+    wsInput?.addEventListener('keydown', (e) => {
+        if ((e.ctrlKey || e.metaKey) && e.key === 'Enter') {
+            e.preventDefault();
+            const txt = wsInput.value.trim();
+            if (txt) triggerWorkshopTurn(txt, false);
+        }
+    });
+    wrap.querySelector('#crp-lore-ws-send')?.addEventListener('click', () => {
+        const txt = String(wsInput?.value || state.loreWorkshop?.feedbackDraft || '').trim();
+        if (!txt) {
+            window.toastr?.info?.('Type your feedback or answer a question first, or click Satisfied if it looks good!', 'Lorebook Workshop');
+            return;
+        }
+        triggerWorkshopTurn(txt, false);
+    });
+    wrap.querySelectorAll('[data-ws-q]').forEach((qb) => {
+        qb.addEventListener('click', () => {
+            const q = qb.dataset.wsQ || '';
+            if (!wsInput) return;
+            const prefix = wsInput.value.trim() ? `${wsInput.value.trim()}\n` : '';
+            wsInput.value = `${prefix}Re: "${q}" -> `;
+            if (state.loreWorkshop) state.loreWorkshop.feedbackDraft = wsInput.value;
+            wsInput.focus();
+        });
+    });
+    wrap.querySelectorAll('[data-ws-toggle-const]').forEach((btn) => {
+        btn.addEventListener('click', () => {
+            const idx = Number(btn.dataset.wsToggleConst);
+            const item = state.loreWorkshop?.draftEntries?.[idx];
+            if (!item) return;
+            item.constant = !item.constant;
+            renderIgApp();
+        });
+    });
+    wrap.querySelectorAll('[data-ws-toggle-spoiler]').forEach((btn) => {
+        btn.addEventListener('click', () => {
+            const idx = Number(btn.dataset.wsToggleSpoiler);
+            const item = state.loreWorkshop?.draftEntries?.[idx];
+            if (!item) return;
+            item.spoiler = !item.spoiler;
+            renderIgApp();
+        });
+    });
+    wrap.querySelectorAll('[data-ws-drop]').forEach((btn) => {
+        btn.addEventListener('click', () => {
+            const idx = Number(btn.dataset.wsDrop);
+            if (!Array.isArray(state.loreWorkshop?.draftEntries)) return;
+            state.loreWorkshop.draftEntries.splice(idx, 1);
+            renderIgApp();
+        });
+    });
+    wrap.querySelector('#crp-lore-ws-discard')?.addEventListener('click', () => {
+        resetLorebookWorkshop();
+        state.loreBusyMsg = '';
+        window.toastr?.info?.('Staged draft discarded — your active Lorebook was not changed.', 'Lorebook Workshop');
+        renderIgApp();
+    });
+    wrap.querySelector('#crp-lore-ws-satisfied')?.addEventListener('click', async () => {
+        try {
+            const res = commitLorebookWorkshopDraft(ig);
+            await saveIgData(ig);
+            syncExtensionPromptsToChat(ig);
+            window.toastr?.success?.(
+                `Saved to Smart Lorebook: +${res.addedCount} new${res.updatedCount ? `, ${res.updatedCount} updated` : ''}!`,
+                'Smart Lorebook',
+            );
+            renderIgApp();
+        } catch (err) {
+            window.toastr?.error?.(err?.message || String(err), 'Lorebook Workshop');
+        }
     });
 
     wrap.querySelector('#crp-lore-add-btn')?.addEventListener('click', async () => {
@@ -13098,6 +14323,392 @@ function renderLorebookTab(main, ig, settings) {
         });
     };
     renderLoreEntriesList();
+
+    main.innerHTML = '';
+    main.appendChild(wrap);
+}
+
+// --- v3.26.0: Multiverse Chat Rewriter Tab ---
+function renderMultiverseTab(main, ig, settings) {
+    const info = getCharInfo();
+    const mv = state.multiverse;
+    ig.lorebook = normalizeLorebookList(ig.lorebook);
+    const activeLoreCount = ig.lorebook.filter((e) => e.enabled !== false).length;
+
+    // Auto-load current RP chat on first entry if nothing is loaded yet
+    if (!mv.sourceMessages.length && mv.sourceType === 'current') {
+        const loaded = loadCurrentChatForMultiverse(getCtx());
+        if (loaded.messages.length) {
+            mv.headerMeta = loaded.headerMeta;
+            mv.sourceMessages = loaded.messages;
+            mv.sourceLabel = `Current RP Chat (${loaded.characterName} & ${loaded.userName})`;
+            mv.rangeStart = 1;
+            mv.rangeEnd = loaded.messages.length;
+        }
+    }
+
+    const totalSrc = mv.sourceMessages.length;
+    const hasRewritten = Array.isArray(mv.rewrittenMessages) && mv.rewrittenMessages.length > 0;
+    const pct = mv.progressTotal > 0 ? Math.min(100, Math.round((mv.progressCurrent / mv.progressTotal) * 100)) : 0;
+
+    const wrap = document.createElement('div');
+    wrap.className = 'crp-notes-wrap';
+    wrap.innerHTML = `
+        <div class="crp-ig-card">
+            <div class="crp-ig-card-title">
+                <span>Multiverse Timeline Source</span>
+                <span class="crp-mv-subtle-meta">${totalSrc} ${totalSrc === 1 ? 'turn' : 'turns'} loaded</span>
+            </div>
+            <div style="font-size:11.5px;color:#a1a1aa;line-height:1.45;">
+                Rewrite an entire RP chat into an alternate universe, Smart Lorebook canon, or new character dynamic — while staying true to the original plot.
+            </div>
+            <div class="crp-mv-src-seg">
+                <button type="button" class="crp-mv-seg-btn ${mv.sourceType === 'current' ? 'is-active' : ''}" id="crp-mv-src-current">
+                    Current RP Chat
+                </button>
+                <label class="crp-mv-seg-btn ${mv.sourceType === 'jsonl' ? 'is-active' : ''}" style="cursor:pointer;">
+                    Import .jsonl / Chat
+                    <input type="file" id="crp-mv-import-file" accept=".jsonl,.json,.txt" style="display:none;" />
+                </label>
+            </div>
+            <div class="crp-mv-src-summary">
+                ${totalSrc
+                    ? `<span>${escHtml(mv.sourceLabel || 'Loaded Chat')}</span><span aria-hidden="true">·</span><span>${totalSrc} messages</span>`
+                    : `<span class="crp-muted">No messages loaded yet. Load your current RP chat or import a .jsonl file above.</span>`}
+                ${mv.sourceType === 'current' ? `<button type="button" class="crp-mv-link-btn" id="crp-mv-refresh-current">Refresh</button>` : ''}
+            </div>
+        </div>
+
+        <div class="crp-ig-card">
+            <div class="crp-ig-card-title">
+                <span>Alternate Universe &amp; Dynamic</span>
+                <span class="crp-mv-subtle-meta">Plot-Faithful Rewrite</span>
+            </div>
+
+            <label class="crp-row" style="font-size:12px;cursor:pointer;gap:7px;">
+                <input type="checkbox" id="crp-mv-use-lorebook" ${mv.useLorebook !== false ? 'checked' : ''} />
+                <span>Apply Smart Lorebook (${activeLoreCount} active ${activeLoreCount === 1 ? 'entry' : 'entries'})</span>
+            </label>
+
+            <div class="crp-mv-presets">
+                ${MULTIVERSE_PRESET_IDEAS.map((p) => `
+                    <button type="button" class="crp-mv-preset-btn" data-mv-preset="${escHtml(p.id)}">${escHtml(p.label)}</button>
+                `).join('')}
+            </div>
+
+            <label class="crp-label">Universe / AU Prompt (setting, lore shifts, roles, rules)
+                <textarea class="crp-textarea" id="crp-mv-universe-prompt" rows="3" placeholder="e.g. 'Rewrite this RP into our new Smart Lorebook universe where her dad runs the Section 13 kopitiam, or shift it to a rain-soaked 1990s Penang AU while keeping every event intact...'" style="font-size:12px;margin-top:4px;">${escHtml(mv.universePrompt || '')}</textarea>
+            </label>
+
+            <label class="crp-label">Character Dynamic &amp; Tone
+                <textarea class="crp-textarea" id="crp-mv-dynamic-prompt" rows="2" placeholder="e.g. 'Sharper slow-burn rivals banter, guarded pride, subtle Malaysian English/Malay cadence, richer sensory detail...'" style="font-size:12px;margin-top:4px;">${escHtml(mv.dynamicPrompt || '')}</textarea>
+            </label>
+
+            <div class="crp-mv-opts-grid">
+                <label class="crp-label" style="grid-column:1 / -1;">Plot Fidelity
+                    <select class="crp-select" id="crp-mv-fidelity" style="font-size:11.5px;margin-top:3px;">
+                        <option value="strict" ${mv.plotFidelity === 'strict' ? 'selected' : ''}>Strict — Stay 100% true to every plot beat</option>
+                        <option value="balanced" ${mv.plotFidelity === 'balanced' ? 'selected' : ''}>Balanced — Keep all major milestones &amp; outcomes</option>
+                        <option value="loose" ${mv.plotFidelity === 'loose' ? 'selected' : ''}>Flexible — Keep core arc with freer AU riffing</option>
+                    </select>
+                </label>
+                <label class="crp-label">From #
+                    <input type="number" class="crp-input" id="crp-mv-range-start" min="1" max="${Math.max(1, totalSrc)}" value="${mv.rangeStart || 1}" style="font-size:12px;margin-top:3px;" />
+                </label>
+                <label class="crp-label">To # (0 = all)
+                    <input type="number" class="crp-input" id="crp-mv-range-end" min="0" max="${Math.max(1, totalSrc)}" value="${mv.rangeEnd || totalSrc || 0}" style="font-size:12px;margin-top:3px;" />
+                </label>
+                <label class="crp-label">Batch size
+                    <select class="crp-select" id="crp-mv-batch-size" style="font-size:11.5px;margin-top:3px;">
+                        ${[4, 6, 8, 10].map((n) => `<option value="${n}" ${(Number(mv.batchSize) || 6) === n ? 'selected' : ''}>${n} turns/call</option>`).join('')}
+                    </select>
+                </label>
+            </div>
+
+            <div class="crp-row" style="gap:6px;">
+                <button type="button" class="crp-btn crp-btn-ig" id="crp-mv-run-btn" style="flex:1;" ${mv.running || !totalSrc ? 'disabled' : ''}>
+                    ${mv.running ? 'Rewriting Timeline...' : (hasRewritten ? '↻ Rewrite Entire Chat Again' : '✨ Rewrite Chat into This Multiverse')}
+                </button>
+                ${mv.running ? `<button type="button" class="crp-btn crp-btn-danger crp-btn-sm" id="crp-mv-stop-btn">Stop</button>` : ''}
+            </div>
+
+            ${mv.progressText ? `
+                <div class="crp-mv-progress">
+                    <div class="crp-mv-progress-bar"><div class="crp-mv-progress-fill" style="width:${pct}%;"></div></div>
+                    <div class="crp-mv-progress-txt">${escHtml(mv.progressText)}</div>
+                </div>
+            ` : ''}
+        </div>
+
+        ${hasRewritten ? `
+            <div class="crp-ig-card">
+                <div class="crp-ig-card-title">
+                    <span>Rewritten Multiverse (${mv.rewrittenMessages.length} turns)</span>
+                    <label class="crp-row" style="font-size:11.5px;color:#a1a1aa;cursor:pointer;gap:5px;">
+                        <input type="checkbox" id="crp-mv-show-orig" ${mv.showOriginal ? 'checked' : ''} />
+                        Compare original
+                    </label>
+                </div>
+
+                <div class="crp-mv-export-bar">
+                    <button type="button" class="crp-btn crp-btn-sm crp-btn-satisfied" id="crp-mv-export-jsonl" title="Download as a SillyTavern / TauriTavern .jsonl chat branch">
+                        ⬇ Export .jsonl
+                    </button>
+                    <button type="button" class="crp-btn crp-btn-sm crp-btn-primary" id="crp-mv-apply-chat" data-confirm-armed="0" title="Replace messages in your open RP chat (saves an undo backup first)">
+                        ⚡ Apply to Current Chat
+                    </button>
+                    ${Array.isArray(mv.backupChat) ? `
+                        <button type="button" class="crp-btn crp-btn-sm" id="crp-mv-undo-apply" title="Restore the original chat from backup">
+                            ↩ Undo Apply
+                        </button>
+                    ` : ''}
+                </div>
+
+                <div id="crp-mv-timeline-list" class="crp-mv-timeline"></div>
+            </div>
+        ` : ''}
+    `;
+
+    // Wire source switching & .jsonl import
+    wrap.querySelector('#crp-mv-src-current')?.addEventListener('click', () => {
+        const loaded = loadCurrentChatForMultiverse(getCtx());
+        mv.sourceType = 'current';
+        mv.headerMeta = loaded.headerMeta;
+        mv.sourceMessages = loaded.messages;
+        mv.rewrittenMessages = [];
+        mv.sourceLabel = `Current RP Chat (${loaded.characterName} & ${loaded.userName})`;
+        mv.rangeStart = 1;
+        mv.rangeEnd = loaded.messages.length;
+        mv.progressText = '';
+        if (!loaded.messages.length) {
+            window.toastr?.info?.('Current chat has no messages yet — or import a .jsonl chat file.', 'Multiverse');
+        }
+        renderIgApp();
+    });
+    wrap.querySelector('#crp-mv-refresh-current')?.addEventListener('click', () => {
+        const loaded = loadCurrentChatForMultiverse(getCtx());
+        mv.headerMeta = loaded.headerMeta;
+        mv.sourceMessages = loaded.messages;
+        mv.sourceLabel = `Current RP Chat (${loaded.characterName} & ${loaded.userName})`;
+        mv.rangeEnd = loaded.messages.length;
+        window.toastr?.success?.(`Refreshed ${loaded.messages.length} turns from current RP chat.`, 'Multiverse');
+        renderIgApp();
+    });
+    wrap.querySelector('#crp-mv-import-file')?.addEventListener('change', async (e) => {
+        const file = e.target.files?.[0];
+        if (!file) return;
+        try {
+            const raw = await file.text();
+            const parsed = parseChatForMultiverse(raw, { charName: info.name, userName: getUserInfo().name });
+            mv.sourceType = 'jsonl';
+            mv.headerMeta = parsed.headerMeta;
+            mv.sourceMessages = parsed.messages;
+            mv.rewrittenMessages = [];
+            mv.sourceLabel = file.name;
+            mv.rangeStart = 1;
+            mv.rangeEnd = parsed.messages.length;
+            mv.progressText = '';
+            window.toastr?.success?.(`Loaded ${parsed.messageCount} turns from ${file.name}!`, 'Multiverse');
+            renderIgApp();
+        } catch (err) {
+            window.toastr?.error?.(err?.message || String(err), 'Multiverse');
+        }
+    });
+
+    // Wire blueprint fields
+    wrap.querySelector('#crp-mv-use-lorebook')?.addEventListener('change', (e) => { mv.useLorebook = e.target.checked; });
+    wrap.querySelector('#crp-mv-universe-prompt')?.addEventListener('input', (e) => { mv.universePrompt = e.target.value; });
+    wrap.querySelector('#crp-mv-dynamic-prompt')?.addEventListener('input', (e) => { mv.dynamicPrompt = e.target.value; });
+    wrap.querySelector('#crp-mv-fidelity')?.addEventListener('change', (e) => { mv.plotFidelity = e.target.value; });
+    wrap.querySelector('#crp-mv-range-start')?.addEventListener('change', (e) => { mv.rangeStart = Math.max(1, Number(e.target.value) || 1); });
+    wrap.querySelector('#crp-mv-range-end')?.addEventListener('change', (e) => { mv.rangeEnd = Math.max(0, Number(e.target.value) || 0); });
+    wrap.querySelector('#crp-mv-batch-size')?.addEventListener('change', (e) => { mv.batchSize = Math.max(3, Math.min(10, Number(e.target.value) || 6)); });
+    wrap.querySelector('#crp-mv-show-orig')?.addEventListener('change', (e) => {
+        mv.showOriginal = e.target.checked;
+        renderTimelineList();
+    });
+
+    wrap.querySelectorAll('[data-mv-preset]').forEach((btn) => {
+        btn.addEventListener('click', () => {
+            const preset = MULTIVERSE_PRESET_IDEAS.find((p) => p.id === btn.dataset.mvPreset);
+            if (!preset) return;
+            mv.universePrompt = preset.universePrompt;
+            mv.dynamicPrompt = preset.dynamicPrompt;
+            renderIgApp();
+        });
+    });
+
+    // Wire run & stop
+    wrap.querySelector('#crp-mv-run-btn')?.addEventListener('click', async () => {
+        if (mv.running) return;
+        mv.running = true;
+        mv.abortRequested = false;
+        mv.progressCurrent = 0;
+        mv.progressTotal = mv.sourceMessages.length;
+        mv.progressText = 'Mapping original plot spine & starting Multiverse adaptation...';
+        renderIgApp();
+        try {
+            const res = await rewriteMultiverseChatWithLLM(mv, ig, {
+                shouldAbort: () => Boolean(mv.abortRequested),
+                onProgress: (p) => {
+                    mv.progressCurrent = p.doneCount;
+                    mv.progressTotal = p.totalCount;
+                    mv.progressText = p.label;
+                    const fill = document.querySelector('.crp-mv-progress-fill');
+                    const txt = document.querySelector('.crp-mv-progress-txt');
+                    if (fill && p.totalCount > 0) fill.style.width = `${Math.min(100, Math.round((p.doneCount / p.totalCount) * 100))}%`;
+                    if (txt) txt.textContent = p.label;
+                },
+            });
+            mv.progressCurrent = mv.progressTotal;
+            mv.progressText = res.aborted
+                ? `Stopped after ${res.batchesRun}/${res.totalBatches} batches (${res.rewrittenCount} turns adapted).`
+                : `Done! Adapted ${res.rewrittenCount} turns across ${res.batchesRun} batches while staying true to the plot.`;
+            window.toastr?.success?.(mv.progressText, 'Multiverse');
+        } catch (err) {
+            mv.progressText = '';
+            window.toastr?.error?.(err?.message || String(err), 'Multiverse');
+        } finally {
+            mv.running = false;
+            mv.abortRequested = false;
+        }
+        renderIgApp();
+    });
+    wrap.querySelector('#crp-mv-stop-btn')?.addEventListener('click', () => {
+        mv.abortRequested = true;
+        mv.progressText = 'Stopping after current batch finishes...';
+        const txt = wrap.querySelector('.crp-mv-progress-txt');
+        if (txt) txt.textContent = mv.progressText;
+    });
+
+    // Wire Export .jsonl, Apply to Current Chat (inline 2-tap safety), Undo Apply
+    wrap.querySelector('#crp-mv-export-jsonl')?.addEventListener('click', () => {
+        try {
+            const jsonl = exportMultiverseToJsonl(mv);
+            const blob = new Blob([jsonl], { type: 'application/x-ndjson' });
+            const url = URL.createObjectURL(blob);
+            const a = document.createElement('a');
+            const safeName = String(mv.headerMeta?.character_name || info.name || 'multiverse')
+                .toLowerCase().replace(/[^a-z0-9]+/g, '_').replace(/^_|_$/g, '') || 'multiverse';
+            a.href = url;
+            a.download = `${safeName}_multiverse_${Date.now()}.jsonl`;
+            document.body.appendChild(a);
+            a.click();
+            a.remove();
+            setTimeout(() => URL.revokeObjectURL(url), 1000);
+            window.toastr?.success?.(`Exported ${mv.rewrittenMessages.length} rewritten turns as .jsonl!`, 'Multiverse');
+        } catch (err) {
+            window.toastr?.error?.(err?.message || String(err), 'Multiverse');
+        }
+    });
+
+    wrap.querySelector('#crp-mv-apply-chat')?.addEventListener('click', async (e) => {
+        const btn = e.currentTarget;
+        if (btn.dataset.confirmArmed !== '1') {
+            btn.dataset.confirmArmed = '1';
+            btn.textContent = 'Confirm Apply (Backup Saved)';
+            setTimeout(() => {
+                if (btn.isConnected && btn.dataset.confirmArmed === '1') {
+                    btn.dataset.confirmArmed = '0';
+                    btn.textContent = '⚡ Apply to Current Chat';
+                }
+            }, 4500);
+            return;
+        }
+        try {
+            const res = await applyMultiverseToCurrentChat(mv, getCtx());
+            mv.backupChat = res.backupChat;
+            window.toastr?.success?.(`Applied ${res.appliedCount} Multiverse turns to current chat! (Use Undo Apply anytime to revert.)`, 'Multiverse');
+            renderIgApp();
+        } catch (err) {
+            window.toastr?.error?.(err?.message || String(err), 'Multiverse');
+        }
+    });
+
+    wrap.querySelector('#crp-mv-undo-apply')?.addEventListener('click', async () => {
+        try {
+            const count = await undoMultiverseApply(mv.backupChat, getCtx());
+            mv.backupChat = null;
+            window.toastr?.success?.(`Restored original ${count} messages from backup.`, 'Multiverse');
+            renderIgApp();
+        } catch (err) {
+            window.toastr?.error?.(err?.message || String(err), 'Multiverse');
+        }
+    });
+
+    const timelineEl = wrap.querySelector('#crp-mv-timeline-list');
+    const renderTimelineList = () => {
+        if (!timelineEl) return;
+        timelineEl.innerHTML = '';
+        (mv.rewrittenMessages || []).forEach((item) => {
+            const isEditing = mv.editingIdx === item.idx;
+            const card = document.createElement('div');
+            card.className = `crp-mv-msg-card ${item.is_user ? 'is-user' : 'is-char'}`;
+            card.innerHTML = `
+                <div class="crp-row-between" style="gap:6px;align-items:center;">
+                    <div class="crp-mv-msg-meta">
+                        <span class="crp-mv-turn-num">#${item.idx + 1}</span>
+                        <strong>${escHtml(item.name)}</strong>
+                        <span aria-hidden="true">·</span>
+                        <span>${item.is_user ? 'User' : 'Character'}${item.edited ? ' · Edited' : ''}</span>
+                    </div>
+                    <div class="crp-row" style="gap:4px;">
+                        <button type="button" class="crp-btn crp-btn-sm" data-mv-edit="${item.idx}">${isEditing ? 'Close' : 'Edit'}</button>
+                        <button type="button" class="crp-btn crp-btn-sm" data-mv-redo="${item.idx}" title="AI-redo just this turn">↻ Redo</button>
+                    </div>
+                </div>
+                ${mv.showOriginal && item.originalMes && item.originalMes !== item.mes ? `
+                    <details class="crp-mv-orig-box">
+                        <summary>Original canon turn</summary>
+                        <div class="crp-mv-orig-text">${escHtml(item.originalMes)}</div>
+                    </details>
+                ` : ''}
+                ${isEditing ? `
+                    <div style="display:flex;flex-direction:column;gap:6px;margin-top:6px;">
+                        <textarea class="crp-textarea" data-mv-ed-text rows="4" style="font-size:12px;">${escHtml(item.mes)}</textarea>
+                        <div class="crp-row" style="gap:5px;">
+                            <input class="crp-input" data-mv-redo-dir placeholder="Optional tweak for ↻ Redo (e.g. 'more subtle, less angry')" style="flex:1;font-size:11.5px;" />
+                            <button type="button" class="crp-btn crp-btn-sm crp-btn-primary" data-mv-ed-save>Save</button>
+                        </div>
+                    </div>
+                ` : `
+                    <div class="crp-mv-msg-body">${escHtml(item.mes)}</div>
+                `}
+            `;
+
+            card.querySelector('[data-mv-edit]')?.addEventListener('click', () => {
+                mv.editingIdx = mv.editingIdx === item.idx ? -1 : item.idx;
+                renderTimelineList();
+            });
+            card.querySelector('[data-mv-ed-save]')?.addEventListener('click', () => {
+                const next = card.querySelector('[data-mv-ed-text]')?.value.trim();
+                if (next) {
+                    item.mes = next;
+                    item.edited = true;
+                }
+                mv.editingIdx = -1;
+                renderTimelineList();
+            });
+            card.querySelector('[data-mv-redo]')?.addEventListener('click', async (ev) => {
+                const b = ev.currentTarget;
+                const dir = card.querySelector('[data-mv-redo-dir]')?.value.trim() || '';
+                b.disabled = true;
+                b.textContent = '...';
+                try {
+                    await rewriteSingleMultiverseMessageWithLLM(mv, item.idx, dir, ig);
+                    window.toastr?.success?.(`Refined turn #${item.idx + 1}.`, 'Multiverse');
+                    renderTimelineList();
+                } catch (err) {
+                    b.disabled = false;
+                    b.textContent = '↻ Redo';
+                    window.toastr?.error?.(err?.message || String(err), 'Multiverse');
+                }
+            });
+
+            timelineEl.appendChild(card);
+        });
+    };
+    renderTimelineList();
 
     main.innerHTML = '';
     main.appendChild(wrap);
@@ -13626,13 +15237,8 @@ function renderWhatsAppConversation(main, ig, chat, info, userInfo, settings) {
     const validMsgIdSet = new Set(chat.messages.map((m) => m.id));
     state.waSelectedMsgIds = (Array.isArray(state.waSelectedMsgIds) ? state.waSelectedMsgIds : []).filter((id) => validMsgIdSet.has(id));
     const selectedSet = new Set(state.waSelectedMsgIds);
-    const customStickers = Array.isArray(ig?.whatsapp?.customStickers) ? ig.whatsapp.customStickers : [];
-    const activeStickerCat = state.waStickerCategory || 'all';
-    const visibleStickers = activeStickerCat === 'custom'
-        ? customStickers
-        : (activeStickerCat === 'all'
-            ? [...customStickers, ...WA_BUILT_IN_STICKERS]
-            : WA_BUILT_IN_STICKERS.filter((s) => s.cat === activeStickerCat));
+    const customStickers = (Array.isArray(ig?.whatsapp?.customStickers) ? ig.whatsapp.customStickers : []).filter((s) => s && s.dataUrl);
+    const visibleStickers = customStickers;
 
     view.innerHTML = `
         <div class="crp-wa-chat-head">
@@ -13708,31 +15314,25 @@ function renderWhatsAppConversation(main, ig, chat, info, userInfo, settings) {
             ${state.waShowStickerPicker ? `
                 <div class="crp-wa-sticker-tray" id="crp-wa-sticker-tray">
                     <div class="crp-wa-sticker-tabs">
-                        <button type="button" class="crp-wa-stk-tab ${activeStickerCat === 'all' ? 'active' : ''}" data-stk-cat="all">All</button>
-                        <button type="button" class="crp-wa-stk-tab ${activeStickerCat === 'my' ? 'active' : ''}" data-stk-cat="my">🇲🇾 MY Viral</button>
-                        <button type="button" class="crp-wa-stk-tab ${activeStickerCat === 'tiktok' ? 'active' : ''}" data-stk-cat="tiktok">🎵 TikTok</button>
-                        <button type="button" class="crp-wa-stk-tab ${activeStickerCat === 'cute' ? 'active' : ''}" data-stk-cat="cute">❤️ Cute</button>
-                        <button type="button" class="crp-wa-stk-tab ${activeStickerCat === 'custom' ? 'active' : ''}" data-stk-cat="custom">⭐ Custom (${customStickers.length})</button>
-                        <label class="crp-wa-stk-upload" title="Upload your own PNG/WebP/JPG sticker from device">
-                            + Upload
-                            <input type="file" id="crp-wa-sticker-upload" accept="image/*" style="display:none;" />
+                        <span class="crp-wa-stk-title">My Stickers (${visibleStickers.length})</span>
+                        <label class="crp-wa-stk-upload" title="Upload your own PNG, WebP, GIF, or JPG stickers (supports multiple files &amp; transparency)">
+                            + Upload Stickers
+                            <input type="file" id="crp-wa-sticker-upload" accept="image/png,image/webp,image/gif,image/jpeg,image/*" multiple style="display:none;" />
                         </label>
                     </div>
                     <div class="crp-wa-sticker-grid" id="crp-wa-sticker-grid">
                         ${visibleStickers.length ? visibleStickers.map((stk) => `
                             <div class="crp-wa-stk-cell">
-                                <button type="button" class="crp-wa-stk-pick" data-stk-id="${escHtml(stk.id)}" title="${escHtml([stk.topText, stk.bottomText].filter(Boolean).join(' ') || stk.label)}">
+                                <button type="button" class="crp-wa-stk-pick" data-stk-id="${escHtml(stk.id)}" title="${escHtml(stk.label || 'Sticker')}">
                                     ${renderWaStickerHtml(stk)}
                                 </button>
-                                ${stk.isCustom ? `<button type="button" class="crp-wa-stk-del" data-stk-del="${escHtml(stk.id)}" title="Delete custom sticker">&times;</button>` : ''}
+                                <button type="button" class="crp-wa-stk-del" data-stk-del="${escHtml(stk.id)}" title="Remove sticker">&times;</button>
                             </div>
-                        `).join('') : `<div class="crp-muted" style="grid-column:1/-1;text-align:center;padding:12px;font-size:11.5px;">No custom stickers yet — tap <b>+ Upload</b> or make a Malaysian meme sticker below!</div>`}
-                    </div>
-                    <div class="crp-wa-stk-maker">
-                        <input class="crp-input" id="crp-wa-stk-emoji" value="🔥" maxlength="4" style="width:42px;text-align:center;padding:4px;font-size:13px;background:#0b141a;" title="Sticker emoji" />
-                        <input class="crp-input" id="crp-wa-stk-top" placeholder="Top text (e.g. KOYAK KE?)" maxlength="24" style="flex:1;padding:4px 7px;font-size:11px;background:#0b141a;" />
-                        <input class="crp-input" id="crp-wa-stk-bot" placeholder="Bottom (e.g. JOM MAMAK)" maxlength="24" style="flex:1;padding:4px 7px;font-size:11px;background:#0b141a;" />
-                        <button type="button" class="crp-btn crp-btn-wa crp-btn-sm" id="crp-wa-stk-create" style="white-space:nowrap;">+ Make</button>
+                        `).join('') : `
+                            <div class="crp-wa-stk-empty">
+                                <div class="crp-muted" style="font-size:11.5px;line-height:1.45;">No stickers yet. Tap <b style="color:#e9edef;">+ Upload Stickers</b> above to add your own PNG, WebP, or GIF stickers (transparent cutouts supported).</div>
+                            </div>
+                        `}
                     </div>
                 </div>
             ` : ''}
@@ -13745,7 +15345,7 @@ function renderWhatsAppConversation(main, ig, chat, info, userInfo, settings) {
                     <input type="checkbox" id="crp-wa-auto-reply-toggle" ${settings.waAutoReplyDm !== false ? 'checked' : ''} />
                     <span>⚡ Live Reply</span>
                 </label>
-                <button type="button" class="crp-btn ${state.waShowStickerPicker ? 'crp-btn-wa' : ''}" id="crp-wa-sticker-btn" style="padding:4px 8px;font-size:11px;" title="Malaysian & TikTok Stickers">
+                <button type="button" class="crp-btn ${state.waShowStickerPicker ? 'crp-btn-wa' : ''}" id="crp-wa-sticker-btn" style="padding:4px 8px;font-size:11px;" title="My Uploaded Stickers">
                     🎭
                 </button>
                 <button type="button" class="crp-btn" id="crp-wa-voice-btn" style="padding:4px 8px;font-size:11px;" title="Send a Voice Note">
@@ -14528,14 +16128,8 @@ function renderWhatsAppConversation(main, ig, chat, info, userInfo, settings) {
         }
     };
 
-    // Sticker tray bindings
+    // Sticker tray bindings (100% user-uploaded stickers with batch upload & transparency preservation)
     if (state.waShowStickerPicker) {
-        view.querySelectorAll('[data-stk-cat]').forEach((tabBtn) => {
-            tabBtn.addEventListener('click', () => {
-                state.waStickerCategory = tabBtn.dataset.stkCat || 'all';
-                renderIgApp();
-            });
-        });
         view.querySelectorAll('[data-stk-id]').forEach((pickBtn) => {
             pickBtn.addEventListener('click', async () => {
                 const stk = normalizeWaSticker(pickBtn.dataset.stkId, customStickers);
@@ -14552,62 +16146,33 @@ function renderWhatsAppConversation(main, ig, chat, info, userInfo, settings) {
                 renderIgApp();
             });
         });
-        view.querySelector('#crp-wa-sticker-upload')?.addEventListener('change', async (e) => {
-            const file = e.target.files?.[0];
-            if (!file) return;
+        const handleStickerFiles = async (fileList) => {
+            const files = Array.from(fileList || []).filter((f) => f && /^image\//i.test(f.type || 'image/'));
+            if (!files.length) return;
             try {
-                const rawUrl = await fileToDataUrl(file);
-                const resized = typeof downscaleDataUrlForVision === 'function'
-                    ? await downscaleDataUrlForVision(rawUrl, 256, 0.85)
-                    : rawUrl;
-                const label = String(file.name || 'Sticker').replace(/\.[^.]+$/, '').slice(0, 24) || 'Sticker';
-                const created = normalizeWaCustomSticker({ id: uid('stk'), label, dataUrl: resized });
-                if (created) {
-                    if (!Array.isArray(ig.whatsapp.customStickers)) ig.whatsapp.customStickers = [];
-                    ig.whatsapp.customStickers.unshift(created);
-                    ig.whatsapp.customStickers = ig.whatsapp.customStickers.slice(0, 28);
-                    state.waStickerCategory = 'custom';
+                if (!Array.isArray(ig.whatsapp.customStickers)) ig.whatsapp.customStickers = [];
+                let added = 0;
+                for (const file of files.slice(0, 20)) {
+                    const processedUrl = await prepareUploadedStickerDataUrl(file);
+                    const label = String(file.name || 'Sticker').replace(/\.[^.]+$/, '').replace(/[_-]+/g, ' ').trim().slice(0, 28) || 'Sticker';
+                    const created = normalizeWaCustomSticker({ id: uid('stk'), label, dataUrl: processedUrl });
+                    if (created && created.dataUrl) {
+                        ig.whatsapp.customStickers.unshift(created);
+                        added += 1;
+                    }
+                }
+                ig.whatsapp.customStickers = ig.whatsapp.customStickers.slice(0, 60);
+                if (added > 0) {
                     await saveIgData(ig);
-                    window.toastr?.success?.(`Added custom sticker "${created.label}"!`, 'WhatsApp');
+                    window.toastr?.success?.(`Uploaded ${added} custom sticker${added === 1 ? '' : 's'}!`, 'WhatsApp');
                     renderIgApp();
                 }
             } catch (err) {
                 window.toastr?.error?.(`Sticker upload failed: ${err?.message || err}`, 'WhatsApp');
             }
-        });
-        view.querySelector('#crp-wa-stk-create')?.addEventListener('click', async () => {
-            const emoji = view.querySelector('#crp-wa-stk-emoji')?.value?.trim() || '🔥';
-            const topText = view.querySelector('#crp-wa-stk-top')?.value?.trim() || '';
-            const bottomText = view.querySelector('#crp-wa-stk-bot')?.value?.trim() || '';
-            if (!topText && !bottomText) {
-                window.toastr?.warning?.('Type a short caption for your sticker first.', 'WhatsApp');
-                return;
-            }
-            const palettes = [
-                { bg: 'linear-gradient(135deg,#4c1d95,#9333ea)', border: '#fde047', accent: '#fef08a' },
-                { bg: 'linear-gradient(135deg,#7c2d12,#ea580c)', border: '#fed7aa', accent: '#fff7ed' },
-                { bg: 'linear-gradient(135deg,#064e3b,#059669)', border: '#6ee7b7', accent: '#ecfdf5' },
-                { bg: 'linear-gradient(135deg,#831843,#db2777)', border: '#fbcfe8', accent: '#fdf2f8' },
-            ];
-            const pal = palettes[(ig.whatsapp.customStickers?.length || 0) % palettes.length];
-            const created = normalizeWaCustomSticker({
-                id: uid('stk'),
-                label: topText || bottomText,
-                emoji,
-                topText,
-                bottomText,
-                ...pal,
-            });
-            if (created) {
-                if (!Array.isArray(ig.whatsapp.customStickers)) ig.whatsapp.customStickers = [];
-                ig.whatsapp.customStickers.unshift(created);
-                ig.whatsapp.customStickers = ig.whatsapp.customStickers.slice(0, 28);
-                state.waStickerCategory = 'custom';
-                await saveIgData(ig);
-                window.toastr?.success?.(`Created sticker "${created.topText || created.bottomText}"!`, 'WhatsApp');
-                renderIgApp();
-            }
-        });
+        };
+        view.querySelector('#crp-wa-sticker-upload')?.addEventListener('change', (e) => handleStickerFiles(e.target.files));
+        view.querySelector('#crp-wa-sticker-upload-empty')?.addEventListener('change', (e) => handleStickerFiles(e.target.files));
     }
 
     view.querySelector('#crp-wa-vn-send')?.addEventListener('click', async () => {
@@ -16912,7 +18477,7 @@ function init() {
         registerChatHook();
     });
     obs.observe(document.body, { childList: true, subtree: true });
-    console.log('[CharGram / ComfyUI Ref Picker] Loaded v3.24.0.');
+    console.log('[CharGram / ComfyUI Ref Picker] Loaded v3.26.0.');
 }
 
 if (document.readyState === 'loading') {
