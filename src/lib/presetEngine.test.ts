@@ -235,6 +235,23 @@ function loadPatchedExtensionFns(
     resolveLiveWaChat,
     buildWaWorldContextBlock,
     buildReplyToneDirective,
+    MAX_PLOT_BEATS,
+    normalizePlotTargetBeatCount,
+    recommendPlotBeatCount,
+    parseMultipleChatHistoriesJsonl,
+    slicePlotHistoryForBatch,
+    extendPlotArcWithLLM,
+    API_PRICING_PRESETS,
+    getActivePricingRates,
+    formatUsdSmart,
+    estimateTokenCostUsd,
+    estimateMainRpTurnCost,
+    WA_BUILT_IN_STICKERS,
+    normalizeWaCustomSticker,
+    normalizeWaSticker,
+    buildWaStickerCatalogHint,
+    rewriteWaMessagesWithLLM,
+    triggerWaLiveReply,
     clampSteps,
     resolveGenerationSteps,
     buildWorkflow,
@@ -3628,7 +3645,7 @@ test('v3.17.0 R2 Malaysian Prose Migration, Phone Awareness KV-Guard, Private No
   const css = fs.readFileSync(path.resolve(process.cwd(), 'style.css'), 'utf8');
   const idxSrc = fs.readFileSync(path.resolve(process.cwd(), 'index.js'), 'utf8');
   const manifest = JSON.parse(fs.readFileSync(path.resolve(process.cwd(), 'manifest.json'), 'utf8'));
-  assert.equal(manifest.version, '3.21.0');
+  assert.equal(manifest.version, '3.23.0');
   const pillCssMatch = css.match(/#crp-phone-pill\s*\{[\s\S]*?\}/);
   assert.ok(pillCssMatch && /top\s*:/i.test(pillCssMatch[0]) && /right\s*:/i.test(pillCssMatch[0]), 'Pill must be docked top-right clear of bottom #form_sheld composer');
   assert.ok(!/bottom\s*:/i.test(pillCssMatch[0]), 'Pill must not be docked at bottom over #form_sheld');
@@ -4335,7 +4352,7 @@ test('ACTUAL extension/index.js v3.20.0 delivers dynamic AI-generated context/me
   assert.ok(src.includes('data-act="dyn-comment-reply"') && src.includes('data-act="gen-comment-dyn-btns"'));
   assert.ok(src.includes('data-act="dyn-post-reply"') && src.includes('data-act="gen-post-dyn-btns"'));
   assert.ok(src.includes('data-sv-dyn-reply') && src.includes('data-sv-dyn-gen'));
-  assert.ok(src.includes('Loaded v3.21.0.'));
+  assert.ok(src.includes('Loaded v3.23.0.'));
   assert.ok(css.includes('.crp-dyn-chip') && css.includes('.crp-dyn-gen-btn') && css.includes('.crp-tone-fallback-details'));
 });
 
@@ -4580,6 +4597,348 @@ test('ACTUAL extension/index.js v3.21.0 enforces Token Economy deduplication, An
   assert.ok(src.includes('wantWaScrollOverride') && src.includes('waScrollToTop') && src.includes('resolveLiveWaChat('));
   assert.ok(css.includes('.crp-token-stats-bar') && css.includes('.crp-token-chip'));
 });
+
+test('ACTUAL extension/index.js v3.22.0 supports up to 60 beats, 10-file multi-RP .jsonl chapter replay, chunked multi-chapter generation, Interaction Upgrades, and Extend Arc (+6)', async () => {
+  const quietCalls: any[] = [];
+  let batchCounter = 0;
+
+  const mockCtx: any = {
+    name2: 'Alin',
+    name1: 'Syaheem',
+    characterId: 0,
+    characters: [{ name: 'Alin', description: 'Malaysian clinic nurse, sharp and guarded.', personality: 'Witty, slow-burn.' }],
+    chat: [],
+    chatCompletionSettings: {
+      preset_settings_openai: 'MyCustomPreset',
+      prompts: [{ identifier: 'main', name: 'Main', role: 'system', content: 'Custom preset active.', system_prompt: true }],
+      prompt_order: [{ character_id: 100001, order: [{ identifier: 'main', enabled: true }] }],
+    },
+    extensionSettings: { comfy_ref_picker: { useActivePreset: true, plotHideSpoilers: true } },
+    saveSettingsDebounced: () => {},
+    saveMetadata: async () => {},
+    chatMetadata: {},
+    setExtensionPrompt: () => {},
+    generateQuietPrompt: async (arg: any) => {
+      quietCalls.push(arg);
+      const q = String(arg?.quietPrompt || '');
+      if (q.includes('extending an existing long-form roleplay plot')) {
+        return JSON.stringify({
+          beats: Array.from({ length: 6 }, (_, i) => ({
+            act: 'Ch 4 · Epilogue',
+            title: `Extended Beat ${i + 1}`,
+            goal: `Continue story after Beat 30 — scene ${i + 1}`,
+            interaction: `Slow-burn teasing with lingering eye contact and witty push-pull #${i + 1}`,
+            twist: '',
+            trigger: `Scene ${i + 1} resolves organically`,
+          })),
+        });
+      }
+      batchCounter += 1;
+      const startNum = (batchCounter - 1) * 10 + 1;
+      return JSON.stringify({
+        title: 'Ten-RP Enhanced Saga',
+        beats: Array.from({ length: 10 }, (_, i) => ({
+          act: `Ch ${batchCounter} · Act ${batchCounter}`,
+          title: `Saga Beat #${startNum + i}`,
+          goal: `Replay & elevate pivotal moment ${startNum + i} from the long RP`,
+          interaction: `Deepen the live banter with guarded subtext, micro-hesitations, and playful friction #${startNum + i}`,
+          twist: i === 4 ? `Subtle hidden motive in beat ${startNum + i}` : '',
+          trigger: `Beat ${startNum + i} naturally reaches its turning cue`,
+        })),
+      });
+    },
+  };
+
+  const ext = loadPatchedExtensionFns(mockCtx, { plotHideSpoilers: true });
+
+  // 1) Lifted 12-beat cap: MAX_PLOT_BEATS === 60, normalizePlotTargetBeatCount & 18 seed beats preserved
+  assert.equal(ext.MAX_PLOT_BEATS, 60);
+  assert.equal(ext.normalizePlotTargetBeatCount('auto'), 'auto');
+  assert.equal(ext.normalizePlotTargetBeatCount('match'), 'match');
+  assert.equal(ext.normalizePlotTargetBeatCount('30'), '30');
+  assert.equal(ext.normalizePlotTargetBeatCount('60'), '60');
+  const eighteenLines = Array.from({ length: 18 }, (_, i) => `${i + 1}. Pivotal RP scene number ${i + 1}`).join('\n');
+  assert.equal(ext.parseUserSeedBeats(eighteenLines, [], false).length, 18, 'parseUserSeedBeats must no longer truncate at 12');
+
+  // 2) Multi-RP .jsonl import: 10 separate RP histories stitched chronologically into 10 chapters
+  const tenRpFiles = Array.from({ length: 10 }, (_, idx) => {
+    const rpNum = idx + 1;
+    const lines = [
+      JSON.stringify({ user_name: 'Syaheem', character_name: 'Alin' }),
+      ...Array.from({ length: 12 }, (_, m) => JSON.stringify({
+        name: m % 2 === 0 ? 'Syaheem' : 'Alin',
+        is_user: m % 2 === 0,
+        mes: `RP_SESSION_${rpNum}_MSG_${m + 1}: Ongoing clinic & late-night conversation turn ${m + 1}.`,
+      })),
+    ].join('\n');
+    return { name: `RP_${String(rpNum).padStart(2, '0')}.jsonl`, rawText: lines };
+  });
+
+  const multi = ext.parseMultipleChatHistoriesJsonl(tenRpFiles);
+  assert.equal(multi.fileCount, 10);
+  assert.equal(multi.messageCount, 120);
+  assert.equal(multi.chapters.length, 10);
+  assert.ok(multi.digest.includes('RP_01.jsonl') && multi.digest.includes('RP_10.jsonl'));
+
+  const autoBeats = ext.recommendPlotBeatCount({ messageCount: multi.messageCount, fileCount: multi.fileCount });
+  assert.ok(autoBeats >= 28 && autoBeats <= 50, `Auto-scale for 10 RP files should recommend a long arc (got ${autoBeats})`);
+
+  // 3) Chunked multi-chapter generation for 30 beats across the 10 RPs in Replay & Enhance mode
+  const progressEvents: any[] = [];
+  const generated = await ext.generatePlotOutlineWithLLM(
+    'Replay all 10 long RPs with sharper, slower-burn interactions',
+    'Final confession on the rooftop',
+    30,
+    '',
+    {
+      chatHistoryDigest: multi.digest,
+      chatHistoryChapters: multi.chapters,
+      chatHistoryLabel: multi.label,
+      importedChatCount: multi.messageCount,
+      importedFileCount: multi.fileCount,
+      replayMode: 'enhance',
+      onProgress: (p: any) => progressEvents.push(p),
+    },
+  );
+
+  assert.equal(generated.batchesRun, 3, '30-beat arc must split into 3 chapter batches of 10 beats each');
+  assert.equal(generated.beats.length, 30, 'All 30 beats across 3 chapters must be assembled without truncating at 12');
+  assert.equal(progressEvents.length, 3);
+  assert.ok(generated.beats.every((b: any) => Boolean(b.interaction)), 'Every beat must preserve its Interaction Upgrade field');
+
+  // Verify chronological chapter slicing & continuity bridge across batches
+  const batch1Prompt = String(quietCalls[0].quietPrompt || '');
+  const batch2Prompt = String(quietCalls[1].quietPrompt || '');
+  const batch3Prompt = String(quietCalls[2].quietPrompt || '');
+  assert.ok(batch1Prompt.includes('UPGRADE THE INTERACTIONS') && batch1Prompt.includes('RP_SESSION_1_MSG_1'));
+  assert.ok(batch2Prompt.includes('PRIOR CHAPTERS ALREADY GENERATED (10 beats so far'));
+  assert.ok(batch3Prompt.includes('PRIOR CHAPTERS ALREADY GENERATED (20 beats so far') && batch3Prompt.includes('RP_SESSION_10_MSG_1'));
+
+  // 4) buildPlotInjectionPrompt injects Interaction Upgrade on active beat while keeping spoilers hidden
+  const plotObj = ext.normalizePlotData({
+    title: generated.title,
+    endgame: 'Final confession on the rooftop',
+    beats: generated.beats,
+    importedChatFiles: multi.files,
+    importedChatChapters: multi.chapters,
+    targetBeatCount: '30',
+  });
+  const injected = ext.buildPlotInjectionPrompt(plotObj, 'Alin', { hideSpoilers: true });
+  assert.ok(injected.includes('Interaction & Chemistry Upgrade'), 'Active beat must inject its Interaction Upgrade into live RP');
+  assert.ok(injected.includes('guarded subtext, micro-hesitations'), 'Active beat interaction guidance must be present');
+  assert.ok(!injected.includes('UPCOMING PLANNED BEATS') && !injected.includes('Planned Endgame'), 'Future spoilers must stay hidden by default');
+
+  // 5) Extend Arc (+6) appends seamlessly onto the 30-beat arc -> 36 beats without losing progress
+  plotObj.beats[0].status = 'done';
+  plotObj.beats[0].progress = 100;
+  plotObj.beats[1].status = 'active';
+  plotObj.beats[1].progress = 45;
+  const extended = await ext.extendPlotArcWithLLM(plotObj, 6, 'Add a weekend roadtrip epilogue');
+  assert.equal(extended.addedBeats.length, 6);
+  assert.equal(extended.beats.length, 36);
+  assert.equal(extended.beats[0].status, 'done');
+  assert.equal(extended.beats[1].progress, 45);
+  assert.ok(extended.beats[35].interaction.includes('Slow-burn teasing'));
+
+  // 6) Static UI hooks check
+  const src = fs.readFileSync(path.resolve(process.cwd(), 'index.js'), 'utf8');
+  assert.ok(src.includes('id="crp-plot-jsonl-file" accept=".jsonl,.json,.txt" multiple'));
+  assert.ok(src.includes('id="crp-plot-append-jsonl"') && src.includes('id="crp-plot-extend-btn"'));
+  assert.ok(src.includes('data-field="interaction"') && src.includes('value="50"') && src.includes('value="auto"'));
+});
+
+test('ACTUAL extension/index.js v3.23.0 adds Malaysian/TikTok WhatsApp stickers, single & multi-select AI rewrite, universal live WA replies, and API Cost Estimator', async () => {
+  const quietCalls: any[] = [];
+
+  const mockCtx: any = {
+    name2: 'Alin',
+    name1: 'Syaheem',
+    characterId: 0,
+    characters: [{
+      name: 'Alin',
+      description: 'Malaysian pharmacist in Penang, sharp wit, loves iced kopi.',
+      personality: 'Guarded, sarcastic, warm with close friends.',
+    }],
+    chat: Array.from({ length: 16 }, (_, i) => ({
+      name: i % 2 === 0 ? 'Syaheem' : 'Alin',
+      is_user: i % 2 === 0,
+      mes: `Turn ${i + 1}: Natural late-night Malaysian conversation with rich detail and subtext about clinic life and weekend plans.`,
+    })),
+    chatCompletionSettings: {
+      preset_settings_openai: 'MyCustomPreset',
+      prompts: [{ identifier: 'main', name: 'Main', role: 'system', content: 'Custom active preset instructions for realistic Malaysian roleplay.', system_prompt: true }],
+      prompt_order: [{ character_id: 100001, order: [{ identifier: 'main', enabled: true }] }],
+    },
+    extensionSettings: { comfy_ref_picker: { useActivePreset: true, plotHideSpoilers: true, apiPricingPreset: 'deepseek_v3' } },
+    saveSettingsDebounced: () => {},
+    saveMetadata: async () => {},
+    chatMetadata: {},
+    setExtensionPrompt: () => {},
+    generateQuietPrompt: async (arg: any) => {
+      quietCalls.push(arg);
+      const q = String(arg?.quietPrompt || '');
+      if (q.includes('surgically rewriting')) {
+        // Simulate mid-flight normalizeWaData to verify live chat resolution
+        if (extRef?.state?.igCache) {
+          extRef.state.igCache.whatsapp = extRef.normalizeWaData(extRef.state.igCache.whatsapp, { name: 'Alin' });
+        }
+        if (q.includes('m_2') && q.includes('m_3')) {
+          return JSON.stringify({
+            rewrites: [
+              { id: 'm_2', text: 'Weh serious la Maklang, shift petang tadi mmg kacau habis', sticker: 'penat_lah' },
+              { id: 'm_3', text: 'Jom mamak jap lagi, aku belanja teh tarik', sticker: 'kopi_dulu' },
+            ],
+          });
+        }
+        return JSON.stringify({
+          rewrites: [
+            { id: 'm_2', text: 'Haha koyak teruk la kau ni weh', sticker: 'koyak' },
+          ],
+        });
+      }
+      if (q.includes('replying live as the OTHER members of the WhatsApp Group')) {
+        return JSON.stringify({
+          messages: [
+            { sender: 'Nadia', isChar: false, isUser: false, text: 'Weh mana aci pergi mamak x ajak aku!', sticker: 'side_eye' },
+            { sender: 'Alin', isChar: true, isUser: false, text: 'Haa cepat siap, 10 minit lagi gerak', sticker: null },
+          ],
+        });
+      }
+      if (q.includes('You are Nadia replying live in a private 1-on-1 WhatsApp DM')) {
+        return JSON.stringify({
+          messages: [
+            { sender: 'Nadia', isChar: false, isUser: false, text: 'OTW dah weh (baru nak iron tudung)', sticker: 'otw_tipu' },
+          ],
+        });
+      }
+      return JSON.stringify({
+        messages: [
+          { sender: 'Alin', isChar: true, isUser: false, text: 'Alaaa kejap lagi aku turun', sticker: 'blush_shy' },
+        ],
+      });
+    },
+  };
+
+  let extRef: any = null;
+  const ext = loadPatchedExtensionFns(mockCtx, { useActivePreset: true, plotHideSpoilers: true, apiPricingPreset: 'deepseek_v3' });
+  extRef = ext;
+
+  // 1) Malaysian + TikTok viral sticker pack & custom sticker persistence
+  assert.ok(ext.WA_BUILT_IN_STICKERS.length >= 28, 'Should include a rich pack of Malaysian & TikTok viral stickers');
+  const myStickers = ext.WA_BUILT_IN_STICKERS.filter((s: any) => s.cat === 'my');
+  const tiktokStickers = ext.WA_BUILT_IN_STICKERS.filter((s: any) => s.cat === 'tiktok');
+  assert.ok(myStickers.some((s: any) => s.id === 'koyak') && myStickers.some((s: any) => s.id === 'bawang') && myStickers.some((s: any) => s.id === 'otw_tipu') && myStickers.some((s: any) => s.id === 'tiberr'));
+  assert.ok(tiktokStickers.some((s: any) => s.id === 'side_eye') && tiktokStickers.some((s: any) => s.id === 'cat_stare') && tiktokStickers.some((s: any) => s.id === 'delulu'));
+
+  const customStk = ext.normalizeWaCustomSticker({ id: 'stk_my_1', emoji: '🍜', topText: 'MAGGI GORENG', bottomText: 'DOUBLE TELUR' });
+  assert.equal(customStk.topText, 'MAGGI GORENG');
+  assert.equal(ext.normalizeWaSticker('koyak').topText, 'KOYAK');
+  assert.equal(ext.normalizeWaSticker('stk_my_1', [customStk]).bottomText, 'DOUBLE TELUR');
+  assert.ok(ext.buildWaStickerCatalogHint().includes('koyak') && ext.buildWaStickerCatalogHint().includes('side_eye'));
+
+  // Sticker-only messages must survive normalizeWaChat, appendWaMessages & prependWaHistoryMessages
+  const ig: any = ext.defaultIgData({ id: 'alin', name: 'Alin' });
+  ig.whatsapp = ext.normalizeWaData({
+    customStickers: [customStk],
+    chats: [
+      {
+        id: 'grp_clinic',
+        type: 'group',
+        name: 'Geng Farmasi Penang',
+        groupType: 'Work / Colleagues',
+        includeUser: false,
+        members: [
+          { id: '__char__', name: 'Alin', isChar: true },
+          { id: 'm_nadia', name: 'Nadia', role: 'Coworker', personality: 'Chaotic gossip' },
+          { id: 'm_faris', name: 'Faris', role: 'Intern', personality: 'Always hungry' },
+        ],
+        messages: [
+          { id: 'm_1', senderName: 'Nadia', isChar: false, text: 'Shift hari ni ramai gila patient', dayLabel: 'TODAY', timeLabel: '6:00 PM' },
+          { id: 'm_2', senderName: 'Faris', isChar: false, text: 'Original boring line 2', dayLabel: 'TODAY', timeLabel: '6:02 PM' },
+          { id: 'm_3', senderName: 'Alin', isChar: true, text: 'Original boring line 3', dayLabel: 'TODAY', timeLabel: '6:03 PM' },
+          { id: 'm_4', senderName: 'Nadia', isChar: false, text: '', sticker: 'bawang', dayLabel: 'TODAY', timeLabel: '6:04 PM' },
+        ],
+      },
+      {
+        id: 'dm_nadia',
+        type: 'dm',
+        name: 'Nadia',
+        contactRole: 'Bestie',
+        contactPersonality: 'Always late, funny',
+        isUserDm: false,
+        members: [
+          { id: '__char__', name: 'Alin', isChar: true },
+          { id: 'm_nadia', name: 'Nadia', role: 'Bestie', isChar: false, isUser: false },
+        ],
+        messages: [
+          { id: 'dm_1', senderName: 'Alin', isChar: true, text: 'Weh kau kat mana dah?', dayLabel: 'TODAY', timeLabel: '8:00 PM' },
+        ],
+      },
+    ],
+  }, { name: 'Alin' });
+  ext.state.igCache = ig;
+
+  const grp = ig.whatsapp.chats.find((c: any) => c.id === 'grp_clinic');
+  assert.equal(grp.messages.length, 4, 'Sticker-only message m_4 must be preserved by normalizeWaChat');
+  assert.equal(grp.messages[3].sticker.id, 'bawang');
+  const prepAdded = ext.prependWaHistoryMessages(grp, [{ sender: 'Faris', text: '', sticker: 'duit_habis', dayLabel: 'YESTERDAY' }], { charName: 'Alin', userName: 'Syaheem' });
+  assert.equal(prepAdded.length, 1, 'prependWaHistoryMessages must preserve sticker-only history messages');
+
+  // 2) Single-message AND Multi-Select AI Rewrite (preserving untouched messages & sanitizing stranger kinship even across mid-flight normalizeWaData!)
+  const singleRes = await ext.rewriteWaMessagesWithLLM(ig, grp, ['m_2'], 'Make Faris tease Nadia');
+  assert.equal(singleRes.updatedCount, 1);
+  const liveGrpAfterSingle = ext.resolveLiveWaChat(ig, 'grp_clinic');
+  assert.equal(liveGrpAfterSingle.messages.find((m: any) => m.id === 'm_2').text, 'Haha koyak teruk la kau ni weh');
+  assert.equal(liveGrpAfterSingle.messages.find((m: any) => m.id === 'm_2').sticker.id, 'koyak');
+  assert.equal(liveGrpAfterSingle.messages.find((m: any) => m.id === 'm_1').text, 'Shift hari ni ramai gila patient', 'Unselected messages must remain untouched');
+
+  const multiRes = await ext.rewriteWaMessagesWithLLM(ig, liveGrpAfterSingle, ['m_2', 'm_3'], 'Switch to mamak hangout vibe');
+  assert.equal(multiRes.updatedCount, 2);
+  const liveGrpAfterMulti = ext.resolveLiveWaChat(ig, 'grp_clinic');
+  const rewrittenM2 = liveGrpAfterMulti.messages.find((m: any) => m.id === 'm_2');
+  const rewrittenM3 = liveGrpAfterMulti.messages.find((m: any) => m.id === 'm_3');
+  assert.ok(!/maklang/i.test(rewrittenM2.text), 'Non-family coworker rewrite must still sanitize private "Maklang" kinship');
+  assert.equal(rewrittenM2.sticker.id, 'penat_lah');
+  assert.equal(rewrittenM3.sticker.id, 'kopi_dulu');
+
+  // 3) Universal Live WhatsApp Conversation Auto-Reply (pretend to be Her in DM -> Nadia replies; pretend to be Faris in Group -> Nadia & Alin reply without duplicating Faris!)
+  const dmChat = ext.resolveLiveWaChat(ig, 'dm_nadia');
+  const dmRepliesAsHer = await ext.triggerWaLiveReply(ig, dmChat, { senderId: '__char__', senderName: 'Alin', isChar: true, isUser: false, text: 'Weh kau kat mana dah?' }, { name: 'Alin' }, { name: 'Syaheem' });
+  assert.equal(dmRepliesAsHer.length, 1);
+  assert.equal(dmRepliesAsHer[0].senderName, 'Nadia', 'When user pretends to be Her in Nadia DM, Nadia must reply live');
+  assert.equal(dmRepliesAsHer[0].isChar, false);
+  assert.equal(dmRepliesAsHer[0].sticker, 'otw_tipu');
+
+  const grpRepliesAsFaris = await ext.triggerWaLiveReply(ig, liveGrpAfterMulti, { senderId: 'm_faris', senderName: 'Faris', isChar: false, isUser: false, text: 'Jom mamak sekarang!' }, { name: 'Alin' }, { name: 'Syaheem' });
+  assert.equal(grpRepliesAsFaris.length, 2);
+  assert.ok(grpRepliesAsFaris.every((m: any) => m.sender !== 'Faris'), 'Group live reply must never duplicate the sender the user pretended to be');
+  assert.ok(grpRepliesAsFaris.some((m: any) => m.sender === 'Alin' && m.isChar === true), 'Her can reply live when user pretends to be another group member');
+
+  // 4) Live API Cost Estimator & Probable Main RP Turn Cost Calculator
+  assert.ok(ext.API_PRICING_PRESETS.some((p: any) => p.id === 'local_free') && ext.API_PRICING_PRESETS.some((p: any) => p.id === 'deepseek_v3') && ext.API_PRICING_PRESETS.some((p: any) => p.id === 'claude_sonnet'));
+  const freeRates = ext.getActivePricingRates({ apiPricingPreset: 'local_free' });
+  assert.equal(ext.estimateTokenCostUsd({ promptTokens: 50000, cachedTokens: 40000, completionTokens: 2000 }, freeRates).formatted, 'Free ($0.00)');
+
+  const dsRates = ext.getActivePricingRates({ apiPricingPreset: 'deepseek_v3' });
+  const dsCost = ext.estimateTokenCostUsd({ promptTokens: 10000, cachedTokens: 8000, completionTokens: 500 }, dsRates);
+  assert.ok(dsCost.totalUsd > 0 && dsCost.savedByCacheUsd > 0, 'KV caching must measurably reduce USD spend');
+  assert.ok(dsCost.totalUsd < dsCost.uncachedBaselineUsd);
+
+  const rpEst = ext.estimateMainRpTurnCost(mockCtx, ig, { apiPricingPreset: 'deepseek_v3', plotHideSpoilers: true, useNaturalProse: true, injectProseToChat: true, injectPhoneAwareness: true });
+  assert.equal(rpEst.chatTurns, 16);
+  assert.ok(rpEst.estimatedInputTokens > 500);
+  assert.ok(rpEst.cachedTurnUsd > 0 && rpEst.cachedTurnUsd < rpEst.uncachedTurnUsd);
+  assert.ok(Math.abs(rpEst.per100CachedUsd - rpEst.cachedTurnUsd * 100) < 1e-9);
+
+  // 5) Static UI & CSS hooks check
+  const src = fs.readFileSync(path.resolve(process.cwd(), 'index.js'), 'utf8');
+  const css = fs.readFileSync(path.resolve(process.cwd(), 'style.css'), 'utf8');
+  assert.ok(src.includes('id="crp-wa-toggle-select"') && src.includes('id="crp-wa-sel-rewrite"') && src.includes('data-act="ai-rewrite"'));
+  assert.ok(src.includes('id="crp-wa-sticker-btn"') && src.includes('id="crp-wa-sticker-tray"') && src.includes('id="crp-wa-sticker-upload"') && src.includes('id="crp-wa-stk-create"'));
+  assert.ok(src.includes('id="crp-wa-auto-reply-toggle"') && src.includes('id="crp-ig-s-pricing-preset"') && src.includes('id="crp-ig-rp-cost-box"'));
+  assert.ok(css.includes('.crp-wa-sticker-card') && css.includes('.crp-wa-select-bar') && css.includes('.crp-cost-estimate-box'));
+});
+
 
 
 

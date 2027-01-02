@@ -2673,3 +2673,366 @@
 .crp-token-chip.ok b {
     color: #6ee7b7;
 }
+
+.crp-token-chip.cost {
+    background: rgba(250, 204, 21, 0.12);
+    border-color: rgba(250, 204, 21, 0.35);
+    color: #fef08a;
+}
+
+.crp-token-chip.cost b {
+    color: #fde047;
+}
+
+/* --- v3.23.0: API Cost Estimator in Settings --- */
+.crp-cost-rates-row {
+    display: flex;
+    gap: 6px;
+    margin-top: 2px;
+}
+
+.crp-cost-rates-row .crp-input {
+    padding: 5px 7px;
+    font-size: 11.5px;
+    font-variant-numeric: tabular-nums;
+}
+
+.crp-cost-estimate-box {
+    margin-top: 6px;
+    padding: 9px 10px;
+    border-radius: 9px;
+    background: linear-gradient(135deg, rgba(16, 185, 129, 0.08), rgba(59, 130, 246, 0.08));
+    border: 1px solid rgba(52, 211, 153, 0.28);
+    display: flex;
+    flex-direction: column;
+    gap: 7px;
+}
+
+.crp-cost-title {
+    font-size: 11.5px;
+    font-weight: 700;
+    color: #e2e8f0;
+}
+
+.crp-cost-grid {
+    display: grid;
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+    gap: 6px;
+}
+
+.crp-cost-stat {
+    background: rgba(11, 18, 28, 0.72);
+    border: 1px solid #263144;
+    border-radius: 7px;
+    padding: 6px 7px;
+    display: flex;
+    flex-direction: column;
+    gap: 2px;
+}
+
+.crp-cost-stat.hi {
+    border-color: rgba(52, 211, 153, 0.45);
+    background: rgba(6, 78, 59, 0.28);
+}
+
+.crp-cost-k {
+    font-size: 9.5px;
+    color: #94a3b8;
+    line-height: 1.2;
+}
+
+.crp-cost-v {
+    font-size: 13px;
+    color: #f8fafc;
+    font-variant-numeric: tabular-nums;
+}
+
+.crp-cost-stat.hi .crp-cost-v {
+    color: #6ee7b7;
+}
+
+.crp-cost-sub {
+    font-size: 10.5px;
+    color: #94a3b8;
+    line-height: 1.35;
+}
+
+/* --- v3.23.0: WhatsApp Multi-Select AI Rewrite, Live Reply & Malaysian/TikTok Stickers --- */
+.crp-wa-select-bar {
+    background: #13222b;
+    border-bottom: 1px solid #243b47;
+    padding: 8px 10px;
+    display: flex;
+    flex-direction: column;
+    gap: 6px;
+}
+
+.crp-wa-sel-badge {
+    font-size: 11.5px;
+    color: #a7f3d0;
+}
+
+.crp-wa-msg-row.select-mode {
+    flex-direction: row;
+    align-items: center;
+    gap: 7px;
+}
+
+.crp-wa-msg-row.select-mode.out {
+    justify-content: flex-end;
+}
+
+.crp-wa-msg-row.is-selected {
+    background: rgba(37, 211, 102, 0.12);
+    border-radius: 9px;
+    padding: 3px 5px;
+}
+
+.crp-wa-msg-check {
+    width: 20px;
+    height: 20px;
+    min-width: 20px;
+    border-radius: 999px;
+    border: 2px solid #536b78;
+    background: #0b141a;
+    color: #0b141a;
+    font-size: 11px;
+    font-weight: 800;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    cursor: pointer;
+    padding: 0;
+}
+
+.crp-wa-msg-check.checked {
+    background: #25d366;
+    border-color: #25d366;
+    color: #07130c;
+}
+
+.crp-wa-inline-rewrite {
+    margin-top: 6px;
+    padding-top: 6px;
+    border-top: 1px dashed rgba(255, 255, 255, 0.18);
+    display: flex;
+    flex-direction: column;
+    gap: 5px;
+}
+
+.crp-wa-live-toggle {
+    display: inline-flex;
+    align-items: center;
+    gap: 4px;
+    font-size: 10.5px;
+    font-weight: 600;
+    color: #a7f3d0;
+    background: rgba(37, 211, 102, 0.12);
+    border: 1px solid rgba(37, 211, 102, 0.32);
+    border-radius: 7px;
+    padding: 3px 7px;
+    cursor: pointer;
+    white-space: nowrap;
+}
+
+.crp-wa-live-toggle input {
+    margin: 0;
+    accent-color: #25d366;
+}
+
+.crp-wa-bubble.crp-wa-bubble-sticker-only {
+    background: transparent !important;
+    border: none !important;
+    box-shadow: none !important;
+    padding: 2px 4px !important;
+}
+
+.crp-wa-sticker-bubble {
+    padding: 4px 2px;
+    display: flex;
+    justify-content: center;
+}
+
+.crp-wa-sticker-card {
+    width: 112px;
+    min-height: 98px;
+    border-radius: 16px;
+    border: 2.5px solid #facc15;
+    padding: 7px 6px;
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    justify-content: center;
+    gap: 2px;
+    text-align: center;
+    box-shadow: 0 6px 16px rgba(0, 0, 0, 0.42);
+    user-select: none;
+    transition: transform 0.15s ease;
+}
+
+.crp-wa-sticker-card:hover {
+    transform: scale(1.06) rotate(0deg) !important;
+}
+
+.crp-wa-sticker-top {
+    font-size: 10.5px;
+    font-weight: 900;
+    letter-spacing: 0.03em;
+    line-height: 1.08;
+    text-shadow: 0 1px 3px rgba(0, 0, 0, 0.85);
+    word-break: break-word;
+}
+
+.crp-wa-sticker-emoji {
+    font-size: 32px;
+    line-height: 1.1;
+    filter: drop-shadow(0 2px 4px rgba(0, 0, 0, 0.45));
+}
+
+.crp-wa-sticker-bot {
+    font-size: 9.5px;
+    font-weight: 800;
+    color: #ffffff;
+    background: rgba(0, 0, 0, 0.42);
+    padding: 1px 6px;
+    border-radius: 6px;
+    line-height: 1.15;
+    letter-spacing: 0.02em;
+}
+
+.crp-wa-sticker-img-wrap {
+    width: 112px;
+    height: 112px;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+}
+
+.crp-wa-sticker-img {
+    max-width: 100%;
+    max-height: 100%;
+    object-fit: contain;
+    border-radius: 12px;
+    filter: drop-shadow(0 4px 10px rgba(0, 0, 0, 0.45));
+}
+
+.crp-wa-sticker-tray {
+    background: #0f1a21;
+    border: 1px solid #26343d;
+    border-radius: 10px;
+    padding: 7px;
+    display: flex;
+    flex-direction: column;
+    gap: 7px;
+}
+
+.crp-wa-sticker-tabs {
+    display: flex;
+    align-items: center;
+    gap: 4px;
+    flex-wrap: wrap;
+}
+
+.crp-wa-stk-tab {
+    background: #1b2831;
+    border: 1px solid #2d3f4a;
+    color: #cbd5e1;
+    border-radius: 7px;
+    padding: 3px 7px;
+    font-size: 10.5px;
+    font-weight: 600;
+    cursor: pointer;
+}
+
+.crp-wa-stk-tab.active {
+    background: #005c4b;
+    border-color: #25d366;
+    color: #ecfdf5;
+}
+
+.crp-wa-stk-upload {
+    margin-left: auto;
+    background: #1d4ed8;
+    color: #ffffff;
+    border-radius: 7px;
+    padding: 3px 8px;
+    font-size: 10.5px;
+    font-weight: 700;
+    cursor: pointer;
+}
+
+.crp-wa-sticker-grid {
+    display: grid;
+    grid-template-columns: repeat(4, minmax(0, 1fr));
+    gap: 6px;
+    max-height: 185px;
+    overflow-y: auto;
+    padding: 2px;
+}
+
+.crp-wa-stk-cell {
+    position: relative;
+    display: flex;
+    justify-content: center;
+}
+
+.crp-wa-stk-pick {
+    background: transparent;
+    border: none;
+    padding: 2px;
+    cursor: pointer;
+    width: 100%;
+    display: flex;
+    justify-content: center;
+}
+
+.crp-wa-stk-pick .crp-wa-sticker-card {
+    width: 100%;
+    min-height: 76px;
+    padding: 5px 4px;
+    border-radius: 12px;
+    border-width: 2px;
+}
+
+.crp-wa-stk-pick .crp-wa-sticker-top {
+    font-size: 8.5px;
+}
+
+.crp-wa-stk-pick .crp-wa-sticker-emoji {
+    font-size: 22px;
+}
+
+.crp-wa-stk-pick .crp-wa-sticker-bot {
+    font-size: 7.5px;
+    padding: 1px 4px;
+}
+
+.crp-wa-stk-pick .crp-wa-sticker-img-wrap {
+    width: 72px;
+    height: 72px;
+}
+
+.crp-wa-stk-del {
+    position: absolute;
+    top: -3px;
+    right: -2px;
+    width: 16px;
+    height: 16px;
+    border-radius: 999px;
+    border: none;
+    background: #dc2626;
+    color: #fff;
+    font-size: 11px;
+    line-height: 1;
+    cursor: pointer;
+    padding: 0;
+}
+
+.crp-wa-stk-maker {
+    display: flex;
+    align-items: center;
+    gap: 4px;
+    border-top: 1px solid #22303a;
+    padding-top: 6px;
+}
+

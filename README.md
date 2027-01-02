@@ -2,6 +2,26 @@
 
 Turn your character's smartphone into a living **Instagram (`CharGram`) + WhatsApp (`CharWA`) + Private Notes + Plot Director** suite powered by **Gemma 4** (or any active TauriTavern LLM / per-subsystem Connection Profile) + **ComfyUI Qwen-Image-2.1**, with a persistent reference photo library and Lasso/Crop/Resize editor.
 
+## What's New in v3.23.0
+- **WhatsApp (`CharWA`) Single-Message & Multi-Select AI Rewrite:**
+  - Tap **`✨ AI`** on any single message bubble (or tap **`☑ Select`** in the chat header to select any subset of messages) and click **`✨ AI Rewrite`** (`rewriteWaMessagesWithLLM`) with an optional direction to surgically rewrite only those messages in-place while preserving surrounding context, sender voices, and timeline relevance — plus batch **`📖 RP`** share and **`🗑️`** delete.
+- **Lively Malaysian & TikTok Viral WhatsApp Stickers (`🎭`):**
+  - Built-in 30-sticker Malaysian + TikTok viral reaction pack (`WA_BUILT_IN_STICKERS` — *KOYAK*, *ASTAGHFIRULLAH*, *MENYALA ABANGKU*, *TIBERR*, *GENG BAWANG*, *OTW DAH (BARU BANGUN)*, *PENAT LAH*, *EH SERIOUS LA?*, *BLUE TICK*, *NGOPII JOM MAMAK*, *BOMBASTIC SIDE EYE*, *HUH?? APA BENDA NI*, *DELULU*, *MENANGIS GELAK SIA*, *SAPO TANYO?*, and more!) filtered by **`All` | `🇲🇾 MY Viral` | `🎵 TikTok` | `❤️ Cute` | `⭐ Custom`**.
+  - Upload your own PNG/WebP/JPG stickers (`+ Upload`) or create instant custom Malaysian meme stickers right inside the tray (`+ Make`), and AI characters naturally drop stickers during live chats!
+- **Normal Live WhatsApp Roleplay Conversations (Pretend to be Her, You, or Anyone!):**
+  - Upgraded live auto-reply (`triggerWaLiveReply`) with a 1-tap **`⚡ Live Reply`** toggle right beside `Send as:`: pretend to be **Her**, **You**, or **any group/DM contact** and the other person or group members immediately reply live with realistic typing indicators.
+- **Live API Cost Estimator & Main RP Reply Cost Calculator:**
+  - Added **API Pricing Model** selector (`Local/Free`, `Gemini 2.5 Flash`, `DeepSeek V3`, `GPT-4o-mini`, `DeepSeek R1`, `OpenRouter Mid-Tier`, `Gemini 2.5 Pro`, `GPT-4o`, `Claude Sonnet`, or **Custom `$/1M` rates**) in **Settings → ⚡ Token Economy, Anti-Spoiler & API Cost Estimator**, showing live session USD spend, KV cache savings, and probable **Main RP Reply Cost** (1st turn uncached, next turn ~80% KV cached, and per-100-replies) calculated from your active preset, character card, extension injections, and live RP history.
+
+## What's New in v3.22.0
+- **Long-Form Plot Director (Up to 60 Beats + Multi-Chapter Chunked Generation):**
+  - Lifted the old 12-beat cap across `Plot Director` (`MAX_PLOT_BEATS = 60`): choose **`Auto-scale from RP history`**, **`Match my beats`**, or **`6`, `8`, `12`, `16`, `20`, `24`, `30`, `40`, `50` beats** — plus tap **`➕ Extend (+6)`** (`extendPlotArcWithLLM`) anytime to seamlessly append new continuation chapters without losing progress on existing beats.
+  - Arcs over 12 beats automatically build in sequential **multi-chapter batches (8–10 beats per call)** with a compact continuity bridge from previous chapters, eliminating JSON truncation while keeping token usage lean.
+- **Multi-RP `.jsonl` Import (Replay 1–10+ Long RP Histories Together):**
+  - Select **1 or up to 20 `.jsonl` RP chat files at once** (or click **`+ Add More .jsonl`** to stack sessions chronologically) via `parseMultipleChatHistoriesJsonl` — each RP session gets dedicated chapter slicing (`importedChatChapters`) so every chapter batch reads the exact chronological slice of your RP history instead of compressing 10 RPs into 28 lines.
+- **Enhanced Live-Scene Interactions (`✨ Interaction Upgrade`):**
+  - Every beat now carries an editable **`Interaction & Chemistry Upgrade`** (`interaction`) field designed for **Replay & Enhance** mode—guiding *how* the live back-and-forth unfolds (push-pull banter, unspoken subtext, micro-reactions, earned tension, and slow-burn pacing instead of rushing straight to the finish) and injecting cleanly into the **Current Active Beat** with zero future spoiler leaks.
+
 ## What's New in v3.21.0
 - **Token Economy Engine & Prompt Deduplication (40–60% Fewer Tokens + Better KV Caching):**
   - Eliminated double/triple injections of lorebooks, chat history, Plot Director snippets, and full IG comment rubrics across every Instagram, WhatsApp, and preset-sandwich call (`getTokenBudget`, `compactPhotoVisual`, `getCompactIgVoiceGuide`, plus KV-cache-friendly static-before-volatile ordering in `buildCanonicalTimelineContext`).

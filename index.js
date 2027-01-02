@@ -269,6 +269,10 @@ const DEFAULT_SETTINGS = {
     waWebSearchEnabled: true, // Allow WhatsApp Web Find to search real links & photos for lively chats
     tokenEconomyMode: 'balanced', // 'ultra_lean' | 'balanced' | 'full' — controls context caps, vision sizing & prompt compactness
     plotHideSpoilers: true, // Hide future Endgame & Upcoming Beats spoilers from live RP chat (only inject current active beat)
+    apiPricingPreset: 'gemini_2_5_flash', // Pricing preset ID for live API & Main RP reply cost estimator
+    customInputRatePer1M: 0.15,
+    customCachedRatePer1M: 0.0375,
+    customOutputRatePer1M: 0.60,
     prosePrompt: DEFAULT_NATURAL_PROSE_PROMPT,
     igCommentStylePrompt: DEFAULT_IG_COMMENT_STYLE_PROMPT,
     commentDirection: '', // Optional default direction for AI-generated follower comments
@@ -322,9 +326,17 @@ let state = {
     waBusyMsg: '',
     waConfirmDeleteId: '',
     waEditingMsgId: '',
+    waAiRewriteMsgId: '',
+    waSelectMode: false,
+    waSelectedMsgIds: [],
+    waSelDirectionDraft: '',
+    waShowStickerPicker: false,
+    waStickerCategory: 'all',
     waScrollToBottom: false,
     waScrollToTop: false,
     waTypingChatId: '',
+    waTypingLabel: '',
+    waTypingIsOut: true,
     lastRenderedTab: '',
     lastRenderedWaChatId: '',
     lastPhoneAwarenessMap: {}, // { [charId]: lastInjectedString } for KV prefix cache stability
@@ -480,6 +492,171 @@ function recordSessionTokenUsage({ promptTokens = 0, completionTokens = 0, cache
     state.tokenUsageStats.cachedTokens += estCached;
     if (subsystem) state.tokenUsageStats.lastSubsystem = subsystem;
     state.tokenUsageStats.lastUpdated = Date.now();
+}
+
+// --- v3.23.0: API Cost Estimator (USD per 1M tokens) ---
+const API_PRICING_PRESETS = [
+    { id: 'local_free', label: 'Local / Self-Hosted (Gemma 4 / Ollama / llama.cpp)', inputPer1M: 0, cachedPer1M: 0, outputPer1M: 0, isFree: true },
+    { id: 'gemini_2_5_flash', label: 'Gemini 2.5 Flash (Budget & Fast)', inputPer1M: 0.15, cachedPer1M: 0.0375, outputPer1M: 0.60, isFree: false },
+    { id: 'deepseek_v3', label: 'DeepSeek V3 / Chat (Direct API)', inputPer1M: 0.27, cachedPer1M: 0.07, outputPer1M: 1.10, isFree: false },
+    { id: 'gpt_4o_mini', label: 'OpenAI GPT-4o-mini', inputPer1M: 0.15, cachedPer1M: 0.075, outputPer1M: 0.60, isFree: false },
+    { id: 'deepseek_r1', label: 'DeepSeek R1 / Reasoner', inputPer1M: 0.55, cachedPer1M: 0.14, outputPer1M: 2.19, isFree: false },
+    { id: 'openrouter_mid', label: 'OpenRouter Mid-Tier Avg (Qwen/DeepSeek/Mistral)', inputPer1M: 0.40, cachedPer1M: 0.10, outputPer1M: 1.20, isFree: false },
+    { id: 'gemini_2_5_pro', label: 'Gemini 2.5 Pro', inputPer1M: 1.25, cachedPer1M: 0.3125, outputPer1M: 10.00, isFree: false },
+    { id: 'gpt_4o', label: 'OpenAI GPT-4o', inputPer1M: 2.50, cachedPer1M: 1.25, outputPer1M: 10.00, isFree: false },
+    { id: 'claude_sonnet', label: 'Claude 3.7 / 4 Sonnet', inputPer1M: 3.00, cachedPer1M: 0.30, outputPer1M: 15.00, isFree: false },
+    { id: 'custom', label: 'Custom API Rates ($ / 1M tokens)', inputPer1M: 0.15, cachedPer1M: 0.0375, outputPer1M: 0.60, isFree: false },
+];
+
+function getActivePricingRates(settings = null) {
+    const cfg = settings && typeof settings === 'object'
+        ? settings
+        : (typeof getSettings === 'function' ? getSettings() : DEFAULT_SETTINGS);
+    const presetId = String(cfg?.apiPricingPreset || 'gemini_2_5_flash').trim();
+    const found = API_PRICING_PRESETS.find((p) => p.id === presetId) || API_PRICING_PRESETS[1];
+    if (found.id === 'custom') {
+        const inputPer1M = Math.max(0, Number(cfg?.customInputRatePer1M) || 0);
+        const cachedPer1M = Math.max(0, Number(cfg?.customCachedRatePer1M) || 0);
+        const outputPer1M = Math.max(0, Number(cfg?.customOutputRatePer1M) || 0);
+        return {
+            id: 'custom',
+            label: found.label,
+            inputPer1M,
+            cachedPer1M,
+            outputPer1M,
+            isFree: inputPer1M === 0 && cachedPer1M === 0 && outputPer1M === 0,
+        };
+    }
+    return { ...found };
+}
+
+function formatUsdSmart(amount) {
+    const n = Number(amount);
+    if (!Number.isFinite(n) || n <= 0) return '$0.00';
+    if (n < 0.0001) return '<$0.0001';
+    if (n < 0.01) return `$${n.toFixed(4)}`;
+    if (n < 1) return `$${n.toFixed(3)}`;
+    return `$${n.toFixed(2)}`;
+}
+
+function estimateTokenCostUsd({ promptTokens = 0, cachedTokens = 0, completionTokens = 0 } = {}, rates = null) {
+    const r = rates && typeof rates === 'object' ? rates : getActivePricingRates();
+    const pTok = Math.max(0, Number(promptTokens) || 0);
+    const cTok = Math.min(pTok, Math.max(0, Number(cachedTokens) || 0));
+    const uncachedTok = Math.max(0, pTok - cTok);
+    const outTok = Math.max(0, Number(completionTokens) || 0);
+
+    const uncachedInputUsd = (uncachedTok / 1_000_000) * (Number(r.inputPer1M) || 0);
+    const cachedInputUsd = (cTok / 1_000_000) * (Number(r.cachedPer1M) || 0);
+    const outputUsd = (outTok / 1_000_000) * (Number(r.outputPer1M) || 0);
+    const totalUsd = uncachedInputUsd + cachedInputUsd + outputUsd;
+    const uncachedBaselineUsd = ((pTok / 1_000_000) * (Number(r.inputPer1M) || 0)) + outputUsd;
+    const savedByCacheUsd = Math.max(0, uncachedBaselineUsd - totalUsd);
+
+    return {
+        totalUsd,
+        uncachedInputUsd,
+        cachedInputUsd,
+        outputUsd,
+        uncachedBaselineUsd,
+        savedByCacheUsd,
+        formatted: r.isFree ? 'Free ($0.00)' : formatUsdSmart(totalUsd),
+        savedFormatted: formatUsdSmart(savedByCacheUsd),
+    };
+}
+
+function estimateMainRpTurnCost(ctx = null, ig = null, settings = null, opts = {}) {
+    const cfg = settings && typeof settings === 'object'
+        ? settings
+        : (typeof getSettings === 'function' ? getSettings() : DEFAULT_SETTINGS);
+    const rates = getActivePricingRates(cfg);
+    const activeCtx = ctx || (typeof getCtx === 'function' ? getCtx() : null);
+    const activeIg = ig || state.igCache;
+
+    // 1. Preset prompt size
+    let presetChars = 2800;
+    try {
+        if (typeof resolveActivePreset === 'function' && activeCtx) {
+            const p = resolveActivePreset(activeCtx);
+            if (p && p.totalChars > 0) presetChars = p.totalChars;
+        }
+    } catch (_) {}
+
+    // 2. Character card & lorebook baseline
+    let charChars = 1800;
+    try {
+        const cObj = activeCtx?.characters?.[activeCtx?.characterId];
+        if (cObj) {
+            const rawLen = String(cObj.description || '').length
+                + String(cObj.personality || '').length
+                + String(cObj.scenario || '').length
+                + String(cObj.mes_example || '').length;
+            if (rawLen > 0) charChars = rawLen;
+        }
+    } catch (_) {}
+
+    // 3. Extension injections (Plot + Prose + Phone Awareness)
+    let extChars = 0;
+    try {
+        const cName = activeCtx?.characters?.[activeCtx?.characterId]?.name || 'Character';
+        if (activeIg?.plot && typeof buildPlotInjectionPrompt === 'function') {
+            extChars += buildPlotInjectionPrompt(activeIg.plot, cName, { hideSpoilers: cfg.plotHideSpoilers !== false }).length;
+        }
+        if (cfg.useNaturalProse !== false && cfg.injectProseToChat !== false && typeof getNaturalProseGuide === 'function') {
+            extChars += getNaturalProseGuide(cfg).length;
+        }
+        if (cfg.injectPhoneAwareness !== false && activeIg && typeof buildPhoneAwarenessPrompt === 'function') {
+            extChars += buildPhoneAwarenessPrompt(activeIg, { name: cName }).length;
+        }
+    } catch (_) {}
+
+    // 4. Current RP chat history (capped at realistic 64k char window ~16k tokens if huge)
+    let chatChars = 0;
+    let chatTurns = 0;
+    if (Array.isArray(activeCtx?.chat) && activeCtx.chat.length) {
+        const recent = activeCtx.chat.slice(-40);
+        chatTurns = recent.length;
+        chatChars = recent.reduce((acc, m) => acc + String(m?.mes || '').length, 0);
+    } else {
+        // Typical mid-RP baseline (~12 turns) when previewing outside an active chat
+        chatChars = 10500;
+        chatTurns = 12;
+    }
+    const cappedChatChars = Math.min(64000, chatChars);
+
+    const totalInputChars = presetChars + charChars + extChars + cappedChatChars;
+    const estimatedInputTokens = Math.max(400, Math.ceil(totalInputChars / 3.8));
+    const extensionInjectionTokens = Math.ceil(extChars / 3.8);
+    const estimatedOutputTokens = Math.max(120, Math.round(Number(opts.outputTokens) || 420));
+    const cacheHitRatio = Math.max(0, Math.min(0.95, Number(opts.cacheHitRatio ?? 0.80)));
+    const cachedPromptTokens = Math.round(estimatedInputTokens * cacheHitRatio);
+
+    const uncached = estimateTokenCostUsd({
+        promptTokens: estimatedInputTokens,
+        cachedTokens: 0,
+        completionTokens: estimatedOutputTokens,
+    }, rates);
+    const cached = estimateTokenCostUsd({
+        promptTokens: estimatedInputTokens,
+        cachedTokens: cachedPromptTokens,
+        completionTokens: estimatedOutputTokens,
+    }, rates);
+
+    return {
+        rates,
+        chatTurns,
+        estimatedInputTokens,
+        estimatedOutputTokens,
+        extensionInjectionTokens,
+        uncachedTurnUsd: uncached.totalUsd,
+        cachedTurnUsd: cached.totalUsd,
+        per100UncachedUsd: uncached.totalUsd * 100,
+        per100CachedUsd: cached.totalUsd * 100,
+        uncachedFormatted: uncached.formatted,
+        cachedFormatted: cached.formatted,
+        per100CachedFormatted: rates.isFree ? 'Free ($0.00)' : formatUsdSmart(cached.totalUsd * 100),
+        per100UncachedFormatted: rates.isFree ? 'Free ($0.00)' : formatUsdSmart(uncached.totalUsd * 100),
+    };
 }
 
 // --- Utilities ---
@@ -700,25 +877,37 @@ async function dbDeleteImage(id) {
     });
 }
 
+const MAX_PLOT_BEATS = 60;
+
 function defaultPlotData() {
     return {
         title: '',
         premise: '',
         endgame: '',
         userBeatsInput: '',
-        targetBeatCount: '6', // 'match' | '4' | '6' | '8' | '10' | '12'
+        targetBeatCount: '6', // 'auto' | 'match' | '3'..'60'
         replayMode: 'enhance', // 'enhance' | 'faithful' | 'fresh'
         useLiveChat: false,
         importedChatLabel: '',
         importedChatCount: 0,
         importedChatDigest: '',
+        importedChatFiles: [], // [{ name, messageCount, sampledCount, digest }]
+        importedChatChapters: [], // [{ label, messageCount, digest }]
         injectToChat: true,
         injectDepth: 1,
         autoTrackProgress: false,
-        beats: [], // [{ id, act, title, goal, twist, trigger, status, progress, notes }]
+        beats: [], // [{ id, act, title, goal, interaction, twist, trigger, status, progress, notes }]
         lastSyncAt: 0,
         lastSyncSummary: '',
     };
+}
+
+function normalizePlotTargetBeatCount(rawVal) {
+    const s = String(rawVal ?? '6').trim().toLowerCase();
+    if (s === 'match' || s === 'auto') return s;
+    const n = Math.round(Number(s));
+    if (Number.isFinite(n) && n >= 3 && n <= MAX_PLOT_BEATS) return String(n);
+    return '6';
 }
 
 function normalizePlotData(raw) {
@@ -726,9 +915,8 @@ function normalizePlotData(raw) {
     const src = raw && typeof raw === 'object' ? raw : {};
     const validStatuses = new Set(['pending', 'active', 'done', 'skipped']);
     const validReplayModes = new Set(['enhance', 'faithful', 'fresh']);
-    const validCounts = new Set(['match', '4', '6', '8', '10', '12']);
     const rawBeats = Array.isArray(src.beats) ? src.beats : [];
-    const beats = rawBeats.map((b, idx) => {
+    const beats = rawBeats.slice(0, MAX_PLOT_BEATS).map((b, idx) => {
         const status = validStatuses.has(b?.status) ? b.status : 'pending';
         const rawProg = Number(b?.progress);
         const progress = status === 'done' || status === 'skipped'
@@ -736,9 +924,10 @@ function normalizePlotData(raw) {
             : (Number.isFinite(rawProg) ? Math.max(0, Math.min(100, Math.round(rawProg))) : (status === 'active' ? 10 : 0));
         return {
             id: String(b?.id || `beat_${idx + 1}_${Date.now().toString(36)}`),
-            act: String(b?.act || `Act ${Math.min(3, Math.floor(idx / 2) + 1)}`).trim() || 'Act 1',
+            act: String(b?.act || `Act ${Math.min(5, Math.floor(idx / 3) + 1)}`).trim() || 'Act 1',
             title: String(b?.title || `Beat ${idx + 1}`).trim(),
             goal: String(b?.goal || '').trim(),
+            interaction: String(b?.interaction || '').trim(),
             twist: String(b?.twist || '').trim(),
             trigger: String(b?.trigger || '').trim(),
             status,
@@ -746,7 +935,27 @@ function normalizePlotData(raw) {
             notes: String(b?.notes || '').trim(),
         };
     });
-    const rawTargetCount = String(src.targetBeatCount || '6').trim();
+    const importedChatFiles = Array.isArray(src.importedChatFiles)
+        ? src.importedChatFiles
+            .filter((f) => f && typeof f === 'object' && String(f.digest || '').trim())
+            .slice(0, 20)
+            .map((f, i) => ({
+                name: String(f.name || `RP_${i + 1}.jsonl`).trim(),
+                messageCount: Math.max(0, Math.round(Number(f.messageCount) || 0)),
+                sampledCount: Math.max(0, Math.round(Number(f.sampledCount) || 0)),
+                digest: String(f.digest || '').trim(),
+            }))
+        : [];
+    const importedChatChapters = Array.isArray(src.importedChatChapters)
+        ? src.importedChatChapters
+            .filter((ch) => ch && typeof ch === 'object' && String(ch.digest || '').trim())
+            .slice(0, 24)
+            .map((ch, i) => ({
+                label: String(ch.label || `Chapter ${i + 1}`).trim(),
+                messageCount: Math.max(0, Math.round(Number(ch.messageCount) || 0)),
+                digest: String(ch.digest || '').trim(),
+            }))
+        : [];
     return {
         ...base,
         ...src,
@@ -754,12 +963,14 @@ function normalizePlotData(raw) {
         premise: String(src.premise || '').trim(),
         endgame: String(src.endgame || '').trim(),
         userBeatsInput: String(src.userBeatsInput || '').trim(),
-        targetBeatCount: validCounts.has(rawTargetCount) ? rawTargetCount : '6',
+        targetBeatCount: normalizePlotTargetBeatCount(src.targetBeatCount),
         replayMode: validReplayModes.has(src.replayMode) ? src.replayMode : 'enhance',
         useLiveChat: Boolean(src.useLiveChat),
         importedChatLabel: String(src.importedChatLabel || '').trim(),
         importedChatCount: Math.max(0, Math.round(Number(src.importedChatCount) || 0)),
         importedChatDigest: String(src.importedChatDigest || '').trim(),
+        importedChatFiles,
+        importedChatChapters,
         injectToChat: src.injectToChat !== false,
         injectDepth: Number.isFinite(Number(src.injectDepth)) ? Math.max(0, Math.min(10, Math.round(Number(src.injectDepth)))) : 1,
         autoTrackProgress: Boolean(src.autoTrackProgress),
@@ -875,7 +1086,140 @@ function normalizeWaLinkPreview(lp) {
     return { title, snippet, url: url || googleUrl, domain, imageUrl, query, googleUrl };
 }
 
-function normalizeWaMessage(m, idx = 0) {
+// --- v3.23.0: Malaysian + International TikTok & WhatsApp Viral Sticker Engine ---
+const WA_BUILT_IN_STICKERS = [
+    // 🇲🇾 Malaysian Viral WhatsApp & TikTok Classics
+    { id: 'koyak', cat: 'my', emoji: '🫠', topText: 'KOYAK', bottomText: 'TERUK NI', bg: 'linear-gradient(135deg,#450a0a,#991b1b)', border: '#fb923c', accent: '#fed7aa', tilt: 3 },
+    { id: 'astaghfirullah', cat: 'my', emoji: '📿', topText: 'ASTAGHFIRULLAH', bottomText: 'BAWA BERTAUBAT', bg: 'linear-gradient(135deg,#064e3b,#047857)', border: '#fcd34d', accent: '#fef08a', tilt: -2 },
+    { id: 'menyala', cat: 'my', emoji: '🔥', topText: 'MENYALA', bottomText: 'ABANGKU', bg: 'linear-gradient(135deg,#7c2d12,#ea580c)', border: '#fde047', accent: '#fef08a', tilt: 2 },
+    { id: 'tiberr', cat: 'my', emoji: '🤨', topText: 'TIBERR', bottomText: 'APA HAL KO', bg: 'linear-gradient(135deg,#312e81,#4f46e5)', border: '#a5b4fc', accent: '#e0e7ff', tilt: -3 },
+    { id: 'bawang', cat: 'my', emoji: '🧅', topText: 'GENG BAWANG', bottomText: 'ON DUTY', bg: 'linear-gradient(135deg,#4c1d95,#9333ea)', border: '#e9d5ff', accent: '#f3e8ff', tilt: 2 },
+    { id: 'otw_tipu', cat: 'my', emoji: '🛏️', topText: 'OTW DAH', bottomText: '(BARU BANGUN)', bg: 'linear-gradient(135deg,#172554,#1d4ed8)', border: '#38bdf8', accent: '#bae6fd', tilt: 3 },
+    { id: 'penat_lah', cat: 'my', emoji: '😮‍💨', topText: 'PENAT LAH', bottomText: 'NAK BALIK', bg: 'linear-gradient(135deg,#1e293b,#334155)', border: '#94a3b8', accent: '#f8fafc', tilt: -3 },
+    { id: 'eh_serious', cat: 'my', emoji: '😳', topText: 'EH SERIOUS LA?', bottomText: 'SPILL TEA', bg: 'linear-gradient(135deg,#7c2d12,#dc2626)', border: '#fca5a5', accent: '#fef2f2', tilt: -3 },
+    { id: 'geli_sial', cat: 'my', emoji: '🤢', topText: 'GELI MAT', bottomText: 'STOP PLS', bg: 'linear-gradient(135deg,#1a2e05,#4d7c0f)', border: '#a3e635', accent: '#ecfccb', tilt: -2 },
+    { id: 'perasan', cat: 'my', emoji: '🪞', topText: 'PERASAN', bottomText: 'SYOK SENDIRI', bg: 'linear-gradient(135deg,#500724,#be185d)', border: '#f9a8d4', accent: '#fce7f3', tilt: 3 },
+    { id: 'seen_blue_tick', cat: 'my', emoji: '👀', topText: 'BLUE TICK', bottomText: 'KOYAK KE TU', bg: 'linear-gradient(135deg,#0c4a6e,#0369a1)', border: '#38bdf8', accent: '#e0f2fe', tilt: -2 },
+    { id: 'kopi_dulu', cat: 'my', emoji: '☕', topText: 'NGOPII', bottomText: 'JOM MAMAK', bg: 'linear-gradient(135deg,#451a03,#92400e)', border: '#fcd34d', accent: '#fef3c7', tilt: 2 },
+    { id: 'alhamdulillah', cat: 'my', emoji: '🤲', topText: 'ALHAMDULILLAH', bottomText: 'SYUKUR SELALU', bg: 'linear-gradient(135deg,#065f46,#059669)', border: '#6ee7b7', accent: '#d1fae5', tilt: -2 },
+    { id: 'sabar_je', cat: 'my', emoji: '🧘', topText: 'SABAR JE LAH', bottomText: 'TARIK NAFAS', bg: 'linear-gradient(135deg,#134e4a,#0f766e)', border: '#5eead4', accent: '#ccfbf1', tilt: -2 },
+    { id: 'geram_sia', cat: 'my', emoji: '😤', topText: 'GERAM SIA', bottomText: 'SABAR AKU', bg: 'linear-gradient(135deg,#7f1d1d,#b91c1c)', border: '#fca5a5', accent: '#fee2e2', tilt: 3 },
+    { id: 'mantap', cat: 'my', emoji: '👌', topText: 'MANTAP', bottomText: 'PADU BEB', bg: 'linear-gradient(135deg,#713f12,#ca8a04)', border: '#fef08a', accent: '#fef9c3', tilt: 2 },
+    { id: 'tak_tahu', cat: 'my', emoji: '🤷', topText: 'ENTAH LAH', bottomText: 'MALAS LAYAN', bg: 'linear-gradient(135deg,#27272a,#52525b)', border: '#d4d4d8', accent: '#f4f4f5', tilt: -3 },
+    { id: 'duit_habis', cat: 'my', emoji: '💸', topText: 'GAJI MASUK', bottomText: 'DAH HABIS', bg: 'linear-gradient(135deg,#14532d,#15803d)', border: '#86efac', accent: '#dcfce7', tilt: 3 },
+    // 🎵 Viral TikTok & WhatsApp Classics Used Daily in Malaysia
+    { id: 'side_eye', cat: 'tiktok', emoji: '👀', topText: 'BOMBASTIC', bottomText: 'SIDE EYE', bg: 'linear-gradient(135deg,#3b0764,#6d28d9)', border: '#facc15', accent: '#fde047', tilt: -3 },
+    { id: 'cat_stare', cat: 'tiktok', emoji: '🐱', topText: 'HUH??', bottomText: 'APA BENDA NI', bg: 'linear-gradient(135deg,#1f2937,#4b5563)', border: '#fbbf24', accent: '#fef3c7', tilt: 2 },
+    { id: 'delulu', cat: 'tiktok', emoji: '✨', topText: 'DELULU IS', bottomText: 'THE SOLULU', bg: 'linear-gradient(135deg,#701a75,#ec4899)', border: '#f9a8d4', accent: '#fdf2f8', tilt: -3 },
+    { id: 'crying_laugh', cat: 'tiktok', emoji: '😭', topText: 'MENANGIS', bottomText: 'GELAK SIA', bg: 'linear-gradient(135deg,#0c4a6e,#0284c7)', border: '#7dd3fc', accent: '#e0f2fe', tilt: -2 },
+    { id: 'skull_dead', cat: 'tiktok', emoji: '💀', topText: 'I AM DEAD', bottomText: 'TAK BOLEH BRAIN', bg: 'linear-gradient(135deg,#09090b,#27272a)', border: '#e4e4e7', accent: '#ffffff', tilt: 3 },
+    { id: 'sus_rock', cat: 'tiktok', emoji: '🤨', topText: 'SUSPICIOUS', bottomText: 'LAIN MACAM NI', bg: 'linear-gradient(135deg,#0f172a,#1e3a8a)', border: '#60a5fa', accent: '#dbeafe', tilt: -2 },
+    { id: 'send_help', cat: 'tiktok', emoji: '🚨', topText: 'SEND HELP', bottomText: 'TOLONG WEH', bg: 'linear-gradient(135deg,#7f1d1d,#e11d48)', border: '#fda4af', accent: '#ffe4e6', tilt: 3 },
+    { id: 'who_asked', cat: 'tiktok', emoji: '💅', topText: 'WHO ASKED', bottomText: 'SAPO TANYO?', bg: 'linear-gradient(135deg,#581c87,#a21caf)', border: '#f0abfc', accent: '#fae8ff', tilt: -3 },
+    // ❤️ Cute / Flirty / Bestie Stickers
+    { id: 'malu_siot', cat: 'cute', emoji: '🫣', topText: 'MALU SIOT', bottomText: 'SOROK MUKA', bg: 'linear-gradient(135deg,#831843,#db2777)', border: '#fbcfe8', accent: '#fce7f3', tilt: 3 },
+    { id: 'no_thoughts', cat: 'cute', emoji: '🐥', topText: 'OTAK KOSONG', bottomText: 'NO THOUGHTS', bg: 'linear-gradient(135deg,#854d0e,#eab308)', border: '#fef08a', accent: '#fefce8', tilt: 2 },
+    { id: 'blush_shy', cat: 'cute', emoji: '🥺', topText: 'ALAAA', bottomText: 'JANGAN LAH', bg: 'linear-gradient(135deg,#9d174d,#f43f5e)', border: '#fecdd3', accent: '#fff1f2', tilt: -2 },
+    { id: 'sayang_hug', cat: 'cute', emoji: '🫂', topText: 'SAYANG', bottomText: 'BESTIE HUG', bg: 'linear-gradient(135deg,#be185d,#ec4899)', border: '#fbcfe8', accent: '#fdf2f8', tilt: 2 },
+];
+
+function normalizeWaCustomSticker(raw, idx = 0) {
+    if (!raw || typeof raw !== 'object') return null;
+    const id = String(raw.id || uid('stk')).trim().slice(0, 64);
+    const dataUrl = typeof raw.dataUrl === 'string' && raw.dataUrl.startsWith('data:image/') ? raw.dataUrl : '';
+    const emoji = String(raw.emoji || '').trim().slice(0, 8);
+    const topText = String(raw.topText || raw.label || '').trim().slice(0, 28);
+    const bottomText = String(raw.bottomText || '').trim().slice(0, 28);
+    if (!dataUrl && !emoji && !topText) return null;
+    return {
+        id,
+        cat: 'custom',
+        label: String(raw.label || topText || `Sticker ${idx + 1}`).trim().slice(0, 32),
+        dataUrl,
+        emoji: emoji || '✨',
+        topText: topText.toUpperCase(),
+        bottomText: bottomText.toUpperCase(),
+        bg: String(raw.bg || 'linear-gradient(135deg,#1e1b4b,#4338ca)').trim(),
+        border: String(raw.border || '#a5b4fc').trim(),
+        accent: String(raw.accent || '#e0e7ff').trim(),
+        tilt: Number.isFinite(Number(raw.tilt)) ? Math.max(-5, Math.min(5, Number(raw.tilt))) : (idx % 2 === 0 ? -2 : 2),
+        isCustom: true,
+    };
+}
+
+function normalizeWaSticker(raw, customStickers = []) {
+    if (!raw) return null;
+    const customs = Array.isArray(customStickers) ? customStickers : [];
+    if (typeof raw === 'string') {
+        const key = raw.trim().toLowerCase().replace(/[\s-]+/g, '_');
+        if (!key || key === 'none' || key === 'null') return null;
+        const built = WA_BUILT_IN_STICKERS.find((s) => s.id === key || s.topText.toLowerCase().replace(/\s+/g, '_') === key);
+        if (built) return { ...built };
+        const cust = customs.find((s) => String(s?.id || '').toLowerCase() === key || String(s?.label || '').toLowerCase().replace(/\s+/g, '_') === key);
+        if (cust) return { ...cust };
+        return null;
+    }
+    if (typeof raw === 'object') {
+        if (typeof raw.id === 'string' && !raw.dataUrl && !raw.topText && !raw.emoji) {
+            return normalizeWaSticker(raw.id, customs);
+        }
+        const builtMatch = typeof raw.id === 'string'
+            ? WA_BUILT_IN_STICKERS.find((s) => s.id === raw.id.trim().toLowerCase())
+            : null;
+        if (builtMatch && !raw.dataUrl && !raw.topText) return { ...builtMatch };
+        const dataUrl = typeof raw.dataUrl === 'string' && raw.dataUrl.startsWith('data:image/') ? raw.dataUrl : '';
+        const emoji = String(raw.emoji || builtMatch?.emoji || '').trim().slice(0, 8);
+        const topText = String(raw.topText || raw.label || builtMatch?.topText || '').trim().slice(0, 28);
+        const bottomText = String(raw.bottomText || builtMatch?.bottomText || '').trim().slice(0, 28);
+        if (!dataUrl && !emoji && !topText) return null;
+        return {
+            id: String(raw.id || builtMatch?.id || uid('stk')).trim().slice(0, 64),
+            cat: String(raw.cat || builtMatch?.cat || 'custom').trim(),
+            emoji: emoji || '✨',
+            topText,
+            bottomText,
+            label: String(raw.label || topText || 'Sticker').trim().slice(0, 32),
+            dataUrl,
+            bg: String(raw.bg || builtMatch?.bg || 'linear-gradient(135deg,#1e1b4b,#4338ca)').trim(),
+            border: String(raw.border || builtMatch?.border || '#facc15').trim(),
+            accent: String(raw.accent || builtMatch?.accent || '#fef08a').trim(),
+            tilt: Number.isFinite(Number(raw.tilt)) ? Math.max(-5, Math.min(5, Number(raw.tilt))) : (builtMatch?.tilt ?? -2),
+        };
+    }
+    return null;
+}
+
+function buildWaStickerCatalogHint() {
+    const ids = WA_BUILT_IN_STICKERS.map((s) => s.id).join(', ');
+    return `Optional lively Malaysian/TikTok stickers: on 1–2 expressive/funny/gossip reactions, you MAY include "sticker": "<id>" (and leave "text": "" or a short quip) from: ${ids}. Do not spam stickers on every message.`;
+}
+
+function formatWaStickerPreview(sticker) {
+    if (!sticker) return '';
+    const txt = [sticker.topText, sticker.bottomText].filter(Boolean).join(' ').trim() || sticker.label || 'Sticker';
+    return `🎭 ${sticker.emoji || ''} ${txt}`.trim();
+}
+
+function renderWaStickerHtml(sticker) {
+    if (!sticker) return '';
+    if (sticker.dataUrl) {
+        return `
+            <div class="crp-wa-sticker-img-wrap" title="${escHtml(sticker.label || 'Sticker')}">
+                <img class="crp-wa-sticker-img" src="${escHtml(sticker.dataUrl)}" alt="${escHtml(sticker.label || 'Sticker')}" />
+            </div>
+        `;
+    }
+    const tilt = Number.isFinite(Number(sticker.tilt)) ? Number(sticker.tilt) : -2;
+    return `
+        <div class="crp-wa-sticker-card" style="background:${escHtml(sticker.bg)};border-color:${escHtml(sticker.border)};transform:rotate(${tilt}deg);">
+            ${sticker.topText ? `<div class="crp-wa-sticker-top" style="color:${escHtml(sticker.accent)};">${escHtml(sticker.topText)}</div>` : ''}
+            <div class="crp-wa-sticker-emoji">${escHtml(sticker.emoji || '✨')}</div>
+            ${sticker.bottomText ? `<div class="crp-wa-sticker-bot">${escHtml(sticker.bottomText)}</div>` : ''}
+        </div>
+    `;
+}
+
+function normalizeWaMessage(m, idx = 0, customStickers = []) {
     const src = m && typeof m === 'object' ? m : {};
     const senderName = String(src.senderName || src.sender || 'Unknown').trim().slice(0, 60) || 'Unknown';
     const reactions = Array.isArray(src.reactions)
@@ -884,6 +1228,7 @@ function normalizeWaMessage(m, idx = 0) {
     const voiceNote = normalizeWaVoiceNote(src.voiceNote);
     const imageUrl = sanitizeHttpsUrl(src.imageUrl);
     const linkPreview = normalizeWaLinkPreview(src.linkPreview);
+    const sticker = normalizeWaSticker(src.sticker || src.stickerId, customStickers);
     return {
         id: String(src.id || uid('wamsg')),
         senderId: String(src.senderId || '').trim(),
@@ -901,6 +1246,7 @@ function normalizeWaMessage(m, idx = 0) {
         imageUrl,
         linkPreview,
         voiceNote,
+        sticker,
         createdAt: Number(src.createdAt) || (Date.now() - Math.max(0, 20 - idx) * 60000),
     };
 }
@@ -915,7 +1261,7 @@ const WA_GROUP_TYPE_PRESETS = [
     'Secret / Drama',
 ];
 
-function normalizeWaChat(c, idx = 0, charInfo = null) {
+function normalizeWaChat(c, idx = 0, charInfo = null, customStickers = []) {
     const src = c && typeof c === 'object' ? c : {};
     const type = src.type === 'dm' ? 'dm' : 'group';
     const name = String(src.name || (type === 'group' ? `Group ${idx + 1}` : `Contact ${idx + 1}`)).trim().slice(0, 80);
@@ -937,8 +1283,8 @@ function normalizeWaChat(c, idx = 0, charInfo = null) {
     }
 
     const messages = (Array.isArray(src.messages) ? src.messages : [])
-        .map((msg, i) => normalizeWaMessage(msg, i))
-        .filter((msg) => msg.text || msg.imageDataUrl || msg.imageUrl || msg.linkPreview || msg.voiceNote);
+        .map((msg, i) => normalizeWaMessage(msg, i, customStickers))
+        .filter((msg) => msg.text || msg.imageDataUrl || msg.imageUrl || msg.linkPreview || msg.voiceNote || msg.sticker);
 
     const lastMsgTs = messages.length ? messages[messages.length - 1].createdAt : 0;
     return {
@@ -964,13 +1310,18 @@ function normalizeWaChat(c, idx = 0, charInfo = null) {
 
 function normalizeWaData(raw, charInfo = null) {
     const src = raw && typeof raw === 'object' ? raw : {};
-    const chats = (Array.isArray(src.chats) ? src.chats : []).map((c, i) => normalizeWaChat(c, i, charInfo));
+    const customStickers = (Array.isArray(src.customStickers) ? src.customStickers : [])
+        .map((s, i) => normalizeWaCustomSticker(s, i))
+        .filter(Boolean)
+        .slice(0, 28);
+    const chats = (Array.isArray(src.chats) ? src.chats : []).map((c, i) => normalizeWaChat(c, i, charInfo, customStickers));
     chats.sort((a, b) => {
         if (Boolean(a.pinned) !== Boolean(b.pinned)) return a.pinned ? -1 : 1;
         return (Number(b.updatedAt) || 0) - (Number(a.updatedAt) || 0);
     });
     return {
         chats,
+        customStickers,
         lastGeneratedAt: Number(src.lastGeneratedAt) || 0,
     };
 }
@@ -1168,7 +1519,8 @@ function appendWaMessages(chat, rawMsgs, opts = {}) {
         const imageUrl = sanitizeHttpsUrl(rm?.imageUrl);
         const linkPreview = normalizeWaLinkPreview(rm?.linkPreview);
         let voiceNote = normalizeWaVoiceNote(rm?.voiceNote);
-        if (!text && !img && !imageUrl && !linkPreview && !voiceNote) return;
+        const sticker = normalizeWaSticker(rm?.sticker || rm?.stickerId, opts.customStickers);
+        if (!text && !img && !imageUrl && !linkPreview && !voiceNote && !sticker) return;
         const matched = matchWaSender(chat, rm, cName, uName);
         if (text) {
             if (!matched.isChar && !chat.isUserDm && !isFamily) {
@@ -1211,13 +1563,14 @@ function appendWaMessages(chat, rawMsgs, opts = {}) {
             imageUrl,
             linkPreview,
             voiceNote,
+            sticker,
             dayLabel: rm?.dayLabel || 'TODAY',
             timeLabel: rm?.timeLabel || formatWaClock(baseTs + idx * 30000),
             replyToId,
             replyToSender,
             replyToText,
             createdAt: Number(rm?.createdAt) || (baseTs + idx * 1000),
-        }, idx);
+        }, idx, opts.customStickers);
         added.push(msg);
     });
 
@@ -1245,12 +1598,16 @@ function prependWaHistoryMessages(chat, rawMsgs, opts = {}) {
 
     list.forEach((rm, idx) => {
         let text = String(rm?.text ?? rm?.message ?? rm?.content ?? rm?.body ?? '').trim();
-        if (!text) return;
+        const sticker = normalizeWaSticker(rm?.sticker || rm?.stickerId, opts.customStickers);
+        const voiceNote = normalizeWaVoiceNote(rm?.voiceNote);
+        if (!text && !sticker && !voiceNote) return;
         const matched = matchWaSender(chat, rm, cName, uName);
-        if (!matched.isChar && !chat.isUserDm && !isFamily) {
-            text = sanitizeStrangerKinship(text, { isChar: false, isTalkingToUser: false, publicName });
-        } else if (matched.isChar && chat.type === 'group' && !isFamily && !matched.isUser) {
-            text = sanitizeStrangerKinship(text, { isChar: true, isTalkingToUser: false, publicName });
+        if (text) {
+            if (!matched.isChar && !chat.isUserDm && !isFamily) {
+                text = sanitizeStrangerKinship(text, { isChar: false, isTalkingToUser: false, publicName });
+            } else if (matched.isChar && chat.type === 'group' && !isFamily && !matched.isUser) {
+                text = sanitizeStrangerKinship(text, { isChar: true, isTalkingToUser: false, publicName });
+            }
         }
         const ts = Number(rm?.createdAt) || (earliestTs - (list.length - idx + 2) * 3600000);
         const msg = normalizeWaMessage({
@@ -1261,10 +1618,12 @@ function prependWaHistoryMessages(chat, rawMsgs, opts = {}) {
             isChar: matched.isChar,
             isUser: matched.isUser,
             text,
+            voiceNote,
+            sticker,
             dayLabel: rm?.dayLabel || 'EARLIER',
             timeLabel: rm?.timeLabel || formatWaClock(ts),
             createdAt: ts,
-        }, idx);
+        }, idx, opts.customStickers);
         prepended.push(msg);
     });
 
@@ -5321,6 +5680,7 @@ function buildPlotInjectionPrompt(plotRaw, charName = '', opts = {}) {
         lines.push(`>>> CURRENT ACTIVE BEAT (${ab.progress}% complete) <<<`);
         lines.push(`Act: ${ab.act} | Beat: ${ab.title}`);
         if (ab.goal) lines.push(`Scene Goal: ${ab.goal}`);
+        if (ab.interaction) lines.push(`Interaction & Chemistry Upgrade (elevate how the live back-and-forth unfolds here): ${ab.interaction}`);
         if (ab.twist) {
             lines.push(hideSpoilers
                 ? `Subtle Current-Scene Subtext (reveal ONLY if organically triggered — NEVER blurt out): ${ab.twist}`
@@ -5328,7 +5688,7 @@ function buildPlotInjectionPrompt(plotRaw, charName = '', opts = {}) {
         }
         if (ab.trigger) lines.push(`Completion Trigger: ${ab.trigger}`);
         if (ab.notes) lines.push(`Progress So Far: ${ab.notes}`);
-        lines.push('Pacing & Relevance Rule: Stay strictly inside this present moment and active beat — do NOT rush, spoil future events, or force unrelated characters/secrets that are not naturally part of the current scene.');
+        lines.push('Pacing & Relevance Rule: Stay strictly inside this present moment and active beat — let the interaction breathe with subtext and push-pull instead of rushing, and NEVER spoil future events or force unrelated characters/secrets.');
     } else if (stats.total > 0 && stats.doneCount === stats.total) {
         lines.push('');
         lines.push('All planned beats are COMPLETE — play out natural aftermath / epilogue.');
@@ -5540,10 +5900,32 @@ function parseUserSeedBeats(userBeatsText = '', existingBeats = [], includeExist
         });
     }
 
-    return seeds.slice(0, 12);
+    return seeds.slice(0, MAX_PLOT_BEATS);
 }
 
-function buildChatHistoryPlotDigest(messages, maxChars = 6000) {
+function recommendPlotBeatCount({ messageCount = 0, fileCount = 0, seedBeatCount = 0 } = {}) {
+    const msgs = Math.max(0, Math.round(Number(messageCount) || 0));
+    const files = Math.max(0, Math.round(Number(fileCount) || 0));
+    const seeds = Math.max(0, Math.round(Number(seedBeatCount) || 0));
+    let target = 8;
+    if (files > 1) {
+        // Multi-RP replay (e.g. 2..10+ RP files): give each RP session breathing room (3-4 beats per RP, scaled by total turns)
+        target = Math.max(files * 3, Math.round(files * 2.5 + msgs / 40));
+    } else if (msgs > 0) {
+        if (msgs <= 25) target = 8;
+        else if (msgs <= 60) target = 12;
+        else if (msgs <= 120) target = 18;
+        else if (msgs <= 220) target = 24;
+        else if (msgs <= 360) target = 32;
+        else target = 40;
+    } else if (seeds > 0) {
+        target = Math.max(6, seeds);
+    }
+    if (seeds > target) target = seeds;
+    return Math.max(4, Math.min(50, target));
+}
+
+function buildChatHistoryPlotDigest(messages, maxChars = 6000, options = {}) {
     const cleanList = (Array.isArray(messages) ? messages : [])
         .map((m, idx) => {
             if (!m || typeof m !== 'object') return null;
@@ -5565,52 +5947,82 @@ function buildChatHistoryPlotDigest(messages, maxChars = 6000) {
         .filter(Boolean);
 
     if (!cleanList.length) {
-        return { messageCount: 0, sampledCount: 0, speakers: [], digest: '' };
+        return { messageCount: 0, sampledCount: 0, speakers: [], digest: '', chapters: [] };
     }
 
     const speakers = [...new Set(cleanList.map((m) => m.speaker))].slice(0, 8);
     const total = cleanList.length;
 
-    // Sample chronologically across the entire story arc so beginning, middle turning points, and ending are all visible!
-    const maxSamples = Math.min(total, 28);
-    const selectedIndices = new Set();
-    if (total <= maxSamples) {
-        for (let i = 0; i < total; i++) selectedIndices.add(i);
-    } else {
-        // Always include opening (first 3), ending (last 4), and evenly spaced turning points across the middle
-        for (let i = 0; i < 3; i++) selectedIndices.add(i);
-        for (let i = total - 4; i < total; i++) selectedIndices.add(i);
-        const midSlots = maxSamples - selectedIndices.size;
-        for (let s = 1; s <= midSlots; s++) {
-            const idx = Math.round(2 + ((total - 6) * s) / (midSlots + 1));
-            if (idx >= 0 && idx < total) selectedIndices.add(idx);
+    const sampleSlice = (sliceItems, sliceMaxChars, sliceMaxSamples) => {
+        const len = sliceItems.length;
+        const maxS = Math.min(len, Math.max(6, sliceMaxSamples));
+        const selectedIndices = new Set();
+        if (len <= maxS) {
+            for (let i = 0; i < len; i++) selectedIndices.add(i);
+        } else {
+            for (let i = 0; i < Math.min(3, len); i++) selectedIndices.add(i);
+            for (let i = Math.max(0, len - 4); i < len; i++) selectedIndices.add(i);
+            const midSlots = Math.max(0, maxS - selectedIndices.size);
+            for (let s = 1; s <= midSlots; s++) {
+                const idx = Math.round(2 + ((len - 6) * s) / (midSlots + 1));
+                if (idx >= 0 && idx < len) selectedIndices.add(idx);
+            }
         }
-    }
+        const ordered = [...selectedIndices].sort((a, b) => a - b).map((i) => sliceItems[i]);
+        const perMsgBudget = Math.max(115, Math.min(340, Math.floor((sliceMaxChars - 240) / Math.max(1, ordered.length))));
+        const lines = [];
+        let used = 0;
+        for (const item of ordered) {
+            const snippet = item.text.length > perMsgBudget
+                ? `${item.text.slice(0, perMsgBudget - 1).trim()}…`
+                : item.text;
+            const line = `[Msg #${item.index}/${total}] ${item.speaker}: ${snippet}`;
+            if (used + line.length + 1 > sliceMaxChars && lines.length >= 4) break;
+            lines.push(line);
+            used += line.length + 1;
+        }
+        return { lines, digest: lines.join('\n') };
+    };
 
-    const ordered = [...selectedIndices].sort((a, b) => a - b).map((i) => cleanList[i]);
-    const perMsgBudget = Math.max(120, Math.min(340, Math.floor((maxChars - 300) / Math.max(1, ordered.length))));
-    const lines = [];
-    let used = 0;
-    for (const item of ordered) {
-        const snippet = item.text.length > perMsgBudget
-            ? `${item.text.slice(0, perMsgBudget - 1).trim()}…`
-            : item.text;
-        const line = `[Msg #${item.index}/${total}] ${item.speaker}: ${snippet}`;
-        if (used + line.length + 1 > maxChars && lines.length >= 4) break;
-        lines.push(line);
-        used += line.length + 1;
+    const requestedSamples = Number(options.maxSamples) || Math.min(64, Math.max(28, Math.round(maxChars / 210)));
+    const full = sampleSlice(cleanList, maxChars, requestedSamples);
+
+    // Build chronological chapter slices for long RPs so multi-batch long-arc generation can inspect every phase without truncation!
+    const targetChapters = total >= 24 ? Math.min(10, Math.max(2, Math.ceil(total / 25))) : 1;
+    const chapters = [];
+    if (targetChapters === 1) {
+        chapters.push({
+            label: `Messages 1–${total}`,
+            messageCount: total,
+            digest: full.digest,
+        });
+    } else {
+        const chunkSize = Math.ceil(total / targetChapters);
+        const perChapterChars = Math.max(1800, Math.min(3800, Math.floor(Math.max(maxChars, 12000) / targetChapters) + 600));
+        for (let c = 0; c < targetChapters; c++) {
+            const start = c * chunkSize;
+            const slice = cleanList.slice(start, start + chunkSize);
+            if (!slice.length) continue;
+            const sampled = sampleSlice(slice, perChapterChars, 18);
+            chapters.push({
+                label: `Segment ${c + 1}/${targetChapters} (Msgs ${slice[0].index}–${slice[slice.length - 1].index})`,
+                messageCount: slice.length,
+                digest: sampled.digest,
+            });
+        }
     }
 
     return {
         messageCount: total,
-        sampledCount: lines.length,
+        sampledCount: full.lines.length,
         speakers,
-        digest: lines.join('\n'),
+        digest: full.digest,
+        chapters,
     };
 }
 
 function parseChatHistoryJsonl(rawText, options = {}) {
-    const maxChars = Math.max(1000, Math.min(12000, Number(options.maxChars) || 6000));
+    const maxChars = Math.max(1000, Math.min(24000, Number(options.maxChars) || 6000));
     const text = String(rawText || '').replace(/^\uFEFF/, '').trim();
     if (!text) {
         throw new Error('Chat history file is empty.');
@@ -5675,7 +6087,7 @@ function parseChatHistoryJsonl(rawText, options = {}) {
         }
     }
 
-    const built = buildChatHistoryPlotDigest(messages, maxChars);
+    const built = buildChatHistoryPlotDigest(messages, maxChars, options);
     if (!built.messageCount) {
         throw new Error('Could not find any readable chat messages in that .jsonl / chat file.');
     }
@@ -5691,6 +6103,76 @@ function parseChatHistoryJsonl(rawText, options = {}) {
         characterName: String(headerMeta?.character_name || '').trim(),
         userName: String(headerMeta?.user_name || '').trim(),
         digest: built.digest,
+        chapters: built.chapters,
+    };
+}
+
+function parseMultipleChatHistoriesJsonl(fileEntries, options = {}) {
+    const entries = (Array.isArray(fileEntries) ? fileEntries : [])
+        .filter((e) => e && String(e.rawText || '').trim())
+        .slice(0, 20);
+    if (!entries.length) {
+        throw new Error('No readable chat history files provided.');
+    }
+    const perFileMaxChars = entries.length === 1
+        ? Math.max(4000, Math.min(20000, Number(options.maxChars) || 12000))
+        : Math.max(1800, Math.min(4800, Math.floor(24000 / entries.length)));
+
+    const files = [];
+    const chapters = [];
+    const speakersSet = new Set();
+    let totalMessages = 0;
+    let totalSampled = 0;
+
+    entries.forEach((entry, idx) => {
+        const label = String(entry.name || `RP_${idx + 1}.jsonl`).trim();
+        const parsed = parseChatHistoryJsonl(entry.rawText, { maxChars: perFileMaxChars });
+        totalMessages += parsed.messageCount;
+        totalSampled += parsed.sampledCount;
+        parsed.speakers.forEach((s) => speakersSet.add(s));
+        files.push({
+            name: label,
+            messageCount: parsed.messageCount,
+            sampledCount: parsed.sampledCount,
+            digest: parsed.digest,
+        });
+        if (entries.length === 1 && Array.isArray(parsed.chapters) && parsed.chapters.length > 1) {
+            parsed.chapters.forEach((ch) => {
+                chapters.push({
+                    label: `${label} · ${ch.label}`,
+                    messageCount: ch.messageCount,
+                    digest: ch.digest,
+                });
+            });
+        } else {
+            chapters.push({
+                label: `RP #${idx + 1}: ${label} (${parsed.messageCount} msgs)`,
+                messageCount: parsed.messageCount,
+                digest: parsed.digest,
+            });
+        }
+    });
+
+    const combinedMax = Math.max(6000, Math.min(20000, Number(options.combinedMaxChars) || 12000));
+    const perFilePreview = Math.max(600, Math.floor(combinedMax / Math.max(1, files.length)) - 60);
+    const combinedDigest = files.map((f, i) => {
+        const body = f.digest.length > perFilePreview ? `${f.digest.slice(0, perFilePreview - 1).trim()}…` : f.digest;
+        return `=== [RP #${i + 1}: ${f.name} (${f.messageCount} msgs)] ===\n${body}`;
+    }).join('\n\n');
+
+    const label = files.length === 1
+        ? files[0].name
+        : `${files.length} RP files (${files[0].name} … ${files[files.length - 1].name})`;
+
+    return {
+        label,
+        fileCount: files.length,
+        messageCount: totalMessages,
+        sampledCount: totalSampled,
+        speakers: [...speakersSet].slice(0, 10),
+        digest: combinedDigest,
+        files,
+        chapters,
     };
 }
 
@@ -5698,6 +6180,33 @@ function getLiveChatPlotDigest(maxChars = 6000) {
     const ctx = getCtx();
     const chat = Array.isArray(ctx?.chat) ? ctx.chat : [];
     return buildChatHistoryPlotDigest(chat, maxChars);
+}
+
+function slicePlotHistoryForBatch(chatHistoryDigest, chatHistoryChapters, batchIndex, totalBatches, maxChars = 4800) {
+    const chapters = Array.isArray(chatHistoryChapters) ? chatHistoryChapters.filter((c) => c && c.digest) : [];
+    if (totalBatches <= 1) {
+        if (chapters.length > 1) {
+            const perCh = Math.max(500, Math.floor(maxChars / chapters.length) - 40);
+            return chapters.map((ch) => `[${ch.label}]\n${ch.digest.slice(0, perCh)}`).join('\n\n').slice(0, maxChars);
+        }
+        return String(chatHistoryDigest || '').slice(0, maxChars);
+    }
+    if (chapters.length) {
+        const startRatio = batchIndex / totalBatches;
+        const endRatio = (batchIndex + 1) / totalBatches;
+        const startIdx = Math.min(chapters.length - 1, Math.floor(startRatio * chapters.length));
+        const endIdx = Math.max(startIdx + 1, Math.min(chapters.length, Math.ceil(endRatio * chapters.length)));
+        const slice = chapters.slice(startIdx, endIdx);
+        const perCh = Math.max(900, Math.floor(maxChars / Math.max(1, slice.length)) - 50);
+        return slice.map((ch) => `=== ${ch.label} ===\n${ch.digest.slice(0, perCh)}`).join('\n\n').slice(0, maxChars);
+    }
+    const raw = String(chatHistoryDigest || '');
+    if (!raw) return '';
+    const lines = raw.split('\n').filter(Boolean);
+    if (lines.length <= 6) return raw.slice(0, maxChars);
+    const startLine = Math.floor((batchIndex / totalBatches) * lines.length);
+    const endLine = Math.max(startLine + 2, Math.ceil(((batchIndex + 1) / totalBatches) * lines.length));
+    return lines.slice(startLine, endLine).join('\n').slice(0, maxChars);
 }
 
 async function generatePlotOutlineWithLLM(premise, endgame = '', beatCount = 6, existingTitle = '', options = {}) {
@@ -5712,116 +6221,214 @@ async function generatePlotOutlineWithLLM(premise, endgame = '', beatCount = 6, 
     const seedBeats = parseUserSeedBeats(userBeatsText, existingBeats, useExistingBeats);
 
     const chatHistoryDigest = String(options.chatHistoryDigest || '').trim();
+    const chatHistoryChapters = Array.isArray(options.chatHistoryChapters) ? options.chatHistoryChapters : [];
     const chatHistoryLabel = String(options.chatHistoryLabel || '').trim();
+    const importedChatCount = Math.max(0, Number(options.importedChatCount) || 0);
+    const importedFileCount = Math.max(0, Number(options.importedFileCount) || (chatHistoryChapters.length > 1 ? chatHistoryChapters.length : (chatHistoryDigest ? 1 : 0)));
     const replayMode = ['enhance', 'faithful', 'fresh'].includes(options.replayMode)
         ? options.replayMode
         : (chatHistoryDigest ? 'enhance' : 'fresh');
+    const onProgress = typeof options.onProgress === 'function' ? options.onProgress : null;
 
-    if (!cleanPremise && !seedBeats.length && !cleanEndgame && !chatHistoryDigest) {
+    if (!cleanPremise && !seedBeats.length && !cleanEndgame && !chatHistoryDigest && !chatHistoryChapters.length) {
         throw new Error('Write a premise, give at least one beat, or load a .jsonl / chat history first.');
     }
 
     const matchUserBeatsCount = Boolean(options.matchUserBeatsCount || beatCount === 'match');
+    const autoScaleCount = Boolean(options.autoScaleCount || beatCount === 'auto');
     let count;
     if (matchUserBeatsCount && seedBeats.length > 0) {
-        count = Math.max(1, Math.min(12, seedBeats.length));
+        count = Math.max(1, Math.min(MAX_PLOT_BEATS, seedBeats.length));
+    } else if (autoScaleCount) {
+        count = recommendPlotBeatCount({
+            messageCount: importedChatCount || Math.round(chatHistoryDigest.length / 120),
+            fileCount: importedFileCount,
+            seedBeatCount: seedBeats.length,
+        });
     } else {
-        const requested = Math.max(3, Math.min(12, Math.round(Number(beatCount) || 6)));
-        count = seedBeats.length > 0 ? Math.min(12, Math.max(requested, seedBeats.length)) : requested;
+        const requested = Math.max(3, Math.min(MAX_PLOT_BEATS, Math.round(Number(beatCount) || 6)));
+        count = seedBeats.length > 0 ? Math.min(MAX_PLOT_BEATS, Math.max(requested, seedBeats.length)) : requested;
     }
 
-    const seedBeatRules = seedBeats.length
-        ? (count === seedBeats.length
-            ? `- AUTHOR'S MANDATORY BEATS (${seedBeats.length} given): You MUST structure these EXACT ${seedBeats.length} author-given beats in their EXACT chronological order (1-to-1). Flesh each one out with concrete Act, Title, Scene Goal, Twist/Secret, and Completion Trigger while keeping every specific event, dynamic, kink, conflict, and spoiler the author gave — NEVER replace, skip, censor, or reorder any author beat.`
-            : `- AUTHOR'S MANDATORY BEATS (${seedBeats.length} given out of ${count} total): You MUST include EVERY SINGLE ONE of the author's ${seedBeats.length} beats in their EXACT chronological order — NEVER skip, merge away, censor, or reorder them. Weave the remaining ${count - seedBeats.length} connecting/escalation beats naturally around/between the author's anchor beats so every author beat hits with maximum dramatic payoff.`)
-        : '';
+    // Split arcs > 12 beats into sequential chapter batches (8-10 beats per call) so JSON NEVER truncates and long RP histories get full chapter-level detail!
+    const batchSizes = [];
+    if (count <= 12) {
+        batchSizes.push(count);
+    } else {
+        const totalBatches = Math.ceil(count / 10);
+        const baseSize = Math.floor(count / totalBatches);
+        let rem = count % totalBatches;
+        for (let b = 0; b < totalBatches; b++) {
+            batchSizes.push(baseSize + (rem > 0 ? 1 : 0));
+            if (rem > 0) rem -= 1;
+        }
+    }
 
-    const replayRules = chatHistoryDigest
-        ? (replayMode === 'faithful'
-            ? `- CHAT HISTORY REPLAY MODE (FAITHFUL): Extract and map the actual chronological story arc from the provided chat history into clean, playable beats so the author can replay the story faithfully with full continuity and concrete progress triggers.`
-            : replayMode === 'enhance'
-                ? `- CHAT HISTORY REPLAY & ENHANCE MODE: Use the provided chat history as the story spine to REPLAY AND ENHANCE — keep the iconic scenes, character dynamics, secrets, and turning points from the chat history, while tightening the pacing, deepening tension/chemistry/twists, weaving in any author beats/endgame below, and upgrading weak transitions for an even better replay.`
-                : `- CHAT HISTORY CONTINUITY MODE: Treat the provided chat history as established backstory/continuity, and structure the NEW forward story arc that builds directly out of it.`)
-        : '';
+    const completedSeeds = seedBeats.filter((s) => s.source === 'timeline' && s.status === 'done');
+    const allGeneratedBeats = [];
+    let resolvedTitle = existingTitle;
 
-    const sys = `You are a master story-arc architect structuring a roleplay plot for the author (spoilers are WANTED and expected — be concrete, specific, and direct, never vague).
+    for (let batchIdx = 0; batchIdx < batchSizes.length; batchIdx++) {
+        const batchCount = batchSizes[batchIdx];
+        const totalBatches = batchSizes.length;
+        const beatStartNum = allGeneratedBeats.length + 1;
+        const beatEndNum = beatStartNum + batchCount - 1;
+        const isFirstBatch = batchIdx === 0;
+        const isLastBatch = batchIdx === totalBatches - 1;
+
+        if (onProgress) {
+            try {
+                onProgress({
+                    batchIndex: batchIdx + 1,
+                    totalBatches,
+                    beatsSoFar: allGeneratedBeats.length,
+                    targetCount: count,
+                });
+            } catch (_) {}
+        }
+
+        // Partition seed beats across batches cleanly
+        let batchSeeds = seedBeats;
+        if (totalBatches > 1 && seedBeats.length) {
+            const sStart = Math.floor((batchIdx / totalBatches) * seedBeats.length);
+            const sEnd = isLastBatch ? seedBeats.length : Math.floor(((batchIdx + 1) / totalBatches) * seedBeats.length);
+            batchSeeds = seedBeats.slice(sStart, sEnd);
+        }
+
+        const batchHistory = slicePlotHistoryForBatch(
+            chatHistoryDigest,
+            chatHistoryChapters,
+            batchIdx,
+            totalBatches,
+            totalBatches > 1 ? 4800 : 6200,
+        );
+
+        const seedBeatRules = batchSeeds.length
+            ? (batchCount === batchSeeds.length
+                ? `- AUTHOR'S MANDATORY BEATS (${batchSeeds.length} given): You MUST structure these EXACT ${batchSeeds.length} author-given beats in their EXACT chronological order (1-to-1). Flesh each one out with concrete Act, Title, Scene Goal, Interaction Upgrade, Twist/Secret, and Completion Trigger while keeping every specific event, dynamic, kink, conflict, and spoiler the author gave — NEVER replace, skip, censor, or reorder any author beat.`
+                : `- AUTHOR'S MANDATORY BEATS (${batchSeeds.length} given in this chapter out of ${batchCount}): You MUST include EVERY SINGLE ONE of these ${batchSeeds.length} beats in their EXACT chronological order — NEVER skip, merge away, censor, or reorder them. Weave the remaining ${Math.max(0, batchCount - batchSeeds.length)} connecting/escalation beats naturally around/between them so every anchor hits with maximum emotional & dramatic payoff.`)
+            : '';
+
+        const replayRules = batchHistory
+            ? (replayMode === 'faithful'
+                ? `- CHAT HISTORY REPLAY MODE (FAITHFUL): Extract and map the actual chronological story beats from the provided chat history into clean, playable scenes with concrete progress triggers and authentic interaction notes so the author can replay the experience faithfully.`
+                : replayMode === 'enhance'
+                    ? `- CHAT HISTORY REPLAY & ENHANCE MODE (UPGRADE THE INTERACTIONS — CRITICAL): Use the provided chat history as the story spine to REPLAY AND ELEVATE into a richer, longer-breathing experience! Keep the beloved events, dynamics, secrets, and turning points, while UPGRADING HOW THE INTERACTIONS ACTUALLY HAPPEN in every beat:
+  * Fill each beat's "interaction" field with concrete craft: sharper dialogue push-pull, unspoken subtext, lingering tension, micro-reactions/body language, earned emotional shifts, clever interruptions, or sensory hooks that make replaying this scene feel 10x more alive than the original chat.
+  * NEVER rush or compress big moments into 1-line summaries — let slow-burn buildup, banter, hesitation, jealousy, or confrontation unfold naturally across beats.`
+                    : `- CHAT HISTORY CONTINUITY MODE: Treat the provided chat history as established canonical backstory, and structure the NEW forward story arc that builds directly out of it with vivid, character-driven interactions.`)
+            : `- INTERACTION CRAFT: Fill each beat's "interaction" field with a sharp 1-sentence direction on HOW to make the live back-and-forth feel electric (push-pull subtext, emotional friction, body-language cues, or banter rhythm) instead of flatly rushing through plot points.`;
+
+        const chapterScopeRule = totalBatches > 1
+            ? `- MULTI-CHAPTER LONG ARC (Chapter ${batchIdx + 1} of ${totalBatches} — Beats #${beatStartNum} to #${beatEndNum} of ${count} total):
+  * Write ONLY the ${batchCount} sequential beats for THIS chapter (${isFirstBatch ? 'Opening / Setup & Rising Tension' : (isLastBatch ? 'Climax, Fallout & Epilogue' : `Middle Escalation & Deepening Arc — Chapter ${batchIdx + 1}`)}).
+  * Label each beat's "act" clearly (e.g. "Ch ${batchIdx + 1} · Act ${Math.min(5, batchIdx + 1)}" or natural chapter/act labels).
+  * ${isFirstBatch ? 'Do NOT rush to the final endgame yet — leave room for the remaining chapters!' : (isLastBatch ? 'Pay off the built-up tensions and author endgame cleanly.' : 'Continue directly from the last beat of the previous chapter with zero repetition and build toward later chapters without prematurely finishing the endgame.')}`
+            : `- Create EXACTLY ${batchCount} tightly structured sequential beats spanning Act 1, Act 2, Act 3, Climax, and Epilogue (proportional to ${batchCount}).`;
+
+        const sys = `You are a master story-arc architect structuring a rich, long-form roleplay plot for the author (spoilers are WANTED and expected — be concrete, specific, and direct, never vague).
 Follow the active Chat Completion Preset above as #1 authority for tone, genre, world rules, and boundaries.
 Return ONLY valid JSON:
-{"title": "Short Arc Title", "beats": [{"act": "Act 1", "title": "Short Beat Title", "goal": "Concrete scene/event that happens", "twist": "Optional secret/turning point or empty string", "trigger": "Clear cue that finishes this beat"}]}
+{"title": "Short Arc Title", "beats": [{"act": "Act 1", "title": "Short Beat Title", "goal": "Concrete scene/event that happens", "interaction": "Specific 1-sentence upgrade for HOW the live interaction/chemistry/subtext plays out here", "twist": "Optional secret/turning point or empty string", "trigger": "Clear cue that finishes this beat"}]}
 Rules:
-- Create EXACTLY ${count} tightly structured sequential beats spanning Act 1, Act 2, Act 3, Climax, and Epilogue (proportional to ${count}).
-- Every beat MUST have a specific, playable scene goal, clear progression from the previous beat, and a concrete completion trigger so progress can be tracked from 0% to 100%.
-- Include the author's planned twists and endgame explicitly (zero mystery-box vagueness).${seedBeatRules ? `\n${seedBeatRules}` : ''}${replayRules ? `\n${replayRules}` : ''}`;
+${chapterScopeRule}
+- Every beat MUST have a specific, playable scene goal, a vivid "interaction" chemistry/pacing note, clear progression from the previous beat, and a concrete completion trigger so progress can be tracked from 0% to 100%.
+- Include the author's planned twists and endgame explicitly where appropriate (zero mystery-box vagueness).${seedBeatRules ? `\n${seedBeatRules}` : ''}${replayRules ? `\n${replayRules}` : ''}`;
 
-    const seedBeatBlock = seedBeats.length
-        ? [
-            `AUTHOR'S MANDATORY STORY BEATS (MUST USE ALL ${seedBeats.length} IN THIS EXACT ORDER):`,
-            ...seedBeats.map((b, i) => `${i + 1}. ${b.act ? `[${b.act}] ` : ''}${b.text}${b.status === 'done' ? ' [ALREADY COMPLETED IN RP — keep canonical past intact]' : ''}`),
-        ].join('\n')
-        : '';
+        const priorBridge = allGeneratedBeats.length
+            ? [
+                `PRIOR CHAPTERS ALREADY GENERATED (${allGeneratedBeats.length} beats so far — pick up SEAMLESSLY right after Beat #${allGeneratedBeats.length}, ZERO repeats):`,
+                ...allGeneratedBeats.slice(-4).map((b, i) => {
+                    const num = allGeneratedBeats.length - Math.min(4, allGeneratedBeats.length) + i + 1;
+                    return `#${num} [${b.act}] "${b.title}" — Goal: ${b.goal}${b.trigger ? ` (Ended when: ${b.trigger})` : ''}`;
+                }),
+            ].join('\n')
+            : '';
 
-    const historyBlock = chatHistoryDigest
-        ? [
-            `SOURCE CHAT HISTORY${chatHistoryLabel ? ` (${chatHistoryLabel})` : ''} [Mode: ${replayMode.toUpperCase()}]:`,
-            chatHistoryDigest,
-        ].join('\n')
-        : '';
+        const seedBeatBlock = batchSeeds.length
+            ? [
+                `AUTHOR'S MANDATORY STORY BEATS FOR THIS CHAPTER (MUST USE ALL ${batchSeeds.length} IN THIS EXACT ORDER):`,
+                ...batchSeeds.map((b, i) => `${i + 1}. ${b.act ? `[${b.act}] ` : ''}${b.text}${b.status === 'done' ? ' [ALREADY COMPLETED IN RP — keep canonical past intact]' : ''}`),
+            ].join('\n')
+            : '';
 
-    const user = [
-        loreCtx ? `Character & World Context (${info.name} & ${userInfo.name}):\n${loreCtx}` : `Characters: ${info.name} and ${userInfo.name}`,
-        existingTitle ? `Working Arc Title: ${existingTitle}` : '',
-        cleanPremise ? `Author's Plot Premise / Setup:\n${cleanPremise}` : '',
-        seedBeatBlock,
-        cleanEndgame ? `Author's Planned Endgame / Twists (include explicitly):\n${cleanEndgame}` : '',
-        historyBlock,
-        seedBeats.length
-            ? `Structure the full ${count}-beat story arc around ALL ${seedBeats.length} author beats in exact order now.`
-            : (chatHistoryDigest
-                ? `Structure this ${replayMode === 'enhance' ? 'replayed & enhanced' : replayMode === 'faithful' ? 'faithful replay' : 'continuation'} story into ${count} tightly paced sequential beats now.`
-                : `Structure this into ${count} perfectly paced sequential beats now.`),
-    ].filter(Boolean).join('\n\n');
+        const historyBlock = batchHistory
+            ? [
+                `SOURCE CHAT HISTORY${chatHistoryLabel ? ` (${chatHistoryLabel})` : ''}${totalBatches > 1 ? ` — Chronological Slice ${batchIdx + 1}/${totalBatches}` : ''} [Mode: ${replayMode.toUpperCase()}]:`,
+                batchHistory,
+            ].join('\n')
+            : '';
 
-    const raw = await callLLM(sys, user, 1400, {
-        subsystem: 'plotDirector',
-        structuralOoc: true,
-        preferPresetSandwich: true,
-        strictJson: true,
-        includeRecentChat: false,
-        continuationPrefill: '{"title": "',
-    });
-    const obj = cleanJsonBlock(raw);
-    const rawBeats = Array.isArray(obj?.beats)
-        ? obj.beats
-        : (Array.isArray(obj?.outline)
-            ? obj.outline
-            : (Array.isArray(obj?.story_beats)
-                ? obj.story_beats
-                : (Array.isArray(obj?.plot?.beats) ? obj.plot.beats : [])));
-    if (!rawBeats.length) throw new Error('LLM did not return any plot beats.');
+        const user = [
+            loreCtx ? `Character & World Context (${info.name} & ${userInfo.name}):\n${loreCtx}` : `Characters: ${info.name} and ${userInfo.name}`,
+            resolvedTitle ? `Working Arc Title: ${resolvedTitle}` : '',
+            cleanPremise ? `Author's Plot Premise / Setup:\n${cleanPremise}` : '',
+            priorBridge,
+            seedBeatBlock,
+            cleanEndgame ? `Author's Planned Endgame / Twists${!isLastBatch && totalBatches > 1 ? ' (FORESHADOW ONLY — save final payoff for the last chapter)' : ' (include explicitly)'}:\n${cleanEndgame}` : '',
+            historyBlock,
+            totalBatches > 1
+                ? `Structure Chapter ${batchIdx + 1}/${totalBatches} (EXACTLY ${batchCount} sequential beats: #${beatStartNum}–#${beatEndNum} of ${count}) with enhanced live-scene interactions now.`
+                : (seedBeats.length
+                    ? `Structure the full ${batchCount}-beat story arc around ALL ${seedBeats.length} author beats in exact order now.`
+                    : (batchHistory
+                        ? `Structure this ${replayMode === 'enhance' ? 'replayed & interaction-enhanced' : replayMode === 'faithful' ? 'faithful replay' : 'continuation'} story into ${batchCount} tightly paced sequential beats now.`
+                        : `Structure this into ${batchCount} perfectly paced sequential beats now.`)),
+        ].filter(Boolean).join('\n\n');
 
-    // Preserve completed status/notes if an existing timeline beat was already marked done
-    const completedSeeds = seedBeats.filter((s) => s.source === 'timeline' && s.status === 'done');
-    const beats = rawBeats.slice(0, 12).map((b, idx) => {
-        const title = String(b?.title || `Beat ${idx + 1}`).trim();
-        const goal = String(b?.goal || '').trim();
-        const matchedDone = completedSeeds.find((s) => {
-            const st = String(s.title || '').toLowerCase();
-            return st && (title.toLowerCase().includes(st) || st.includes(title.toLowerCase()) || goal.toLowerCase().includes(st));
+        const tokenCap = Math.min(2600, Math.max(1400, batchCount * 210));
+        const raw = await callLLM(sys, user, tokenCap, {
+            subsystem: 'plotDirector',
+            structuralOoc: true,
+            preferPresetSandwich: true,
+            strictJson: true,
+            includeRecentChat: false,
+            continuationPrefill: '{"title": "',
         });
-        return {
-            id: uid('beat'),
-            act: String(b?.act || `Act ${Math.min(3, Math.floor(idx / 2) + 1)}`).trim(),
-            title,
-            goal,
-            twist: String(b?.twist || '').trim(),
-            trigger: String(b?.trigger || '').trim(),
-            status: matchedDone ? 'done' : 'pending',
-            progress: matchedDone ? 100 : 0,
-            notes: matchedDone ? matchedDone.notes : '',
-        };
-    });
+        const obj = cleanJsonBlock(raw);
+        if (isFirstBatch && obj?.title && !resolvedTitle) {
+            resolvedTitle = String(obj.title).trim();
+        } else if (isFirstBatch && obj?.title) {
+            resolvedTitle = String(obj.title).trim();
+        }
+        const rawBeats = Array.isArray(obj?.beats)
+            ? obj.beats
+            : (Array.isArray(obj?.outline)
+                ? obj.outline
+                : (Array.isArray(obj?.story_beats)
+                    ? obj.story_beats
+                    : (Array.isArray(obj?.plot?.beats) ? obj.plot.beats : [])));
+        if (!rawBeats.length) {
+            if (allGeneratedBeats.length) break;
+            throw new Error('LLM did not return any plot beats.');
+        }
 
-    // Ensure the first non-done beat is set active
+        const mapped = rawBeats.slice(0, batchCount + 2).map((b, idx) => {
+            const globalIdx = allGeneratedBeats.length + idx;
+            const title = String(b?.title || `Beat ${globalIdx + 1}`).trim();
+            const goal = String(b?.goal || '').trim();
+            const matchedDone = completedSeeds.find((s) => {
+                const st = String(s.title || '').toLowerCase();
+                return st && (title.toLowerCase().includes(st) || st.includes(title.toLowerCase()) || goal.toLowerCase().includes(st));
+            });
+            return {
+                id: uid('beat'),
+                act: String(b?.act || (totalBatches > 1 ? `Ch ${batchIdx + 1}` : `Act ${Math.min(3, Math.floor(globalIdx / 2) + 1)}`)).trim(),
+                title,
+                goal,
+                interaction: String(b?.interaction || b?.chemistry || '').trim(),
+                twist: String(b?.twist || '').trim(),
+                trigger: String(b?.trigger || '').trim(),
+                status: matchedDone ? 'done' : 'pending',
+                progress: matchedDone ? 100 : 0,
+                notes: matchedDone ? matchedDone.notes : '',
+            };
+        });
+        allGeneratedBeats.push(...mapped);
+        if (allGeneratedBeats.length >= MAX_PLOT_BEATS) break;
+    }
+
+    const beats = allGeneratedBeats.slice(0, MAX_PLOT_BEATS);
     const firstPending = beats.find((b) => b.status !== 'done');
     if (firstPending) {
         firstPending.status = 'active';
@@ -5829,10 +6436,81 @@ Rules:
     }
 
     return {
-        title: String(obj.title || existingTitle || 'Story Arc').trim(),
+        title: String(resolvedTitle || existingTitle || 'Story Arc').trim(),
         beats,
         usedSeedBeatsCount: seedBeats.length,
-        usedChatHistory: Boolean(chatHistoryDigest),
+        usedChatHistory: Boolean(chatHistoryDigest || chatHistoryChapters.length),
+        batchesRun: batchSizes.length,
+    };
+}
+
+async function extendPlotArcWithLLM(plotRaw, addCount = 6, direction = '', options = {}) {
+    const plot = normalizePlotData(plotRaw);
+    if (!plot.beats.length) throw new Error('Structure or add at least one beat before extending the arc.');
+    const remainingCapacity = Math.max(0, MAX_PLOT_BEATS - plot.beats.length);
+    if (remainingCapacity <= 0) throw new Error(`Arc already has the maximum ${MAX_PLOT_BEATS} beats.`);
+
+    const count = Math.max(2, Math.min(12, remainingCapacity, Math.round(Number(addCount) || 6)));
+    const info = getCharInfo();
+    const userInfo = getUserInfo();
+    const loreCtx = getCharacterLoreContext(1600);
+    const cleanDir = String(direction || '').trim();
+    const startNum = plot.beats.length + 1;
+    const recentBeats = plot.beats.slice(-5).map((b, i) => {
+        const num = plot.beats.length - Math.min(5, plot.beats.length) + i + 1;
+        return `#${num} [${b.act}] "${b.title}" — Goal: ${b.goal}${b.interaction ? ` | Interaction: ${b.interaction}` : ''}${b.trigger ? ` | Ended when: ${b.trigger}` : ''}`;
+    }).join('\n');
+
+    const chatHistoryTail = String(options.chatHistoryDigest || plot.importedChatDigest || '').slice(-3200);
+
+    const sys = `You are a master story-arc architect extending an existing long-form roleplay plot with ${count} brand-new continuation beats (#${startNum} to #${startNum + count - 1}).
+Follow the active Chat Completion Preset above as #1 authority.
+Return ONLY valid JSON:
+{"beats": [{"act": "Next Chapter / Act", "title": "Short Beat Title", "goal": "Concrete scene/event", "interaction": "Specific 1-sentence upgrade for HOW the live back-and-forth/subtext/chemistry plays out", "twist": "Optional secret/turning point or empty string", "trigger": "Clear cue that finishes this beat"}]}
+Rules:
+- Pick up SEAMLESSLY right after Beat #${plot.beats.length} with zero repetition of earlier beats.
+- Make every new beat feel like an enriched, slow-burn, character-driven scene where the interaction itself evolves meaningfully (subtext, push-pull banter, emotional tension, earned escalation).
+- Return EXACTLY ${count} new beats.`;
+
+    const user = [
+        loreCtx ? `Characters (${info.name} & ${userInfo.name}):\n${loreCtx}` : `Characters: ${info.name} and ${userInfo.name}`,
+        plot.title ? `Arc Title: ${plot.title}` : '',
+        plot.premise ? `Premise: ${plot.premise}` : '',
+        plot.endgame ? `Planned Endgame / Twists: ${plot.endgame}` : '',
+        `LATEST BEATS SO FAR (Total: ${plot.beats.length} beats):\n${recentBeats}`,
+        chatHistoryTail ? `Reference Chat History Tail:\n${chatHistoryTail}` : '',
+        cleanDir ? `Author Direction for Next ${count} Beats:\n${cleanDir}` : `Continue the story naturally for ${count} more deeply engaging beats.`,
+    ].filter(Boolean).join('\n\n');
+
+    const raw = await callLLM(sys, user, Math.min(2400, Math.max(1200, count * 210)), {
+        subsystem: 'plotDirector',
+        structuralOoc: true,
+        preferPresetSandwich: true,
+        strictJson: true,
+        includeRecentChat: false,
+        continuationPrefill: '{"beats": [{"act": "',
+    });
+    const obj = cleanJsonBlock(raw);
+    const rawBeats = Array.isArray(obj?.beats) ? obj.beats : (Array.isArray(obj) ? obj : []);
+    if (!rawBeats.length) throw new Error('AI did not return any new extension beats.');
+
+    const hasActive = plot.beats.some((b) => b.status === 'active');
+    const addedBeats = rawBeats.slice(0, count).map((b, idx) => ({
+        id: uid('beat'),
+        act: String(b?.act || `Ch ${Math.ceil((plot.beats.length + idx + 1) / 6)}`).trim(),
+        title: String(b?.title || `Beat ${plot.beats.length + idx + 1}`).trim(),
+        goal: String(b?.goal || '').trim(),
+        interaction: String(b?.interaction || b?.chemistry || '').trim(),
+        twist: String(b?.twist || '').trim(),
+        trigger: String(b?.trigger || '').trim(),
+        status: !hasActive && idx === 0 ? 'active' : 'pending',
+        progress: !hasActive && idx === 0 ? 10 : 0,
+        notes: '',
+    }));
+
+    return {
+        addedBeats,
+        beats: [...plot.beats, ...addedBeats].slice(0, MAX_PLOT_BEATS),
     };
 }
 
@@ -5850,6 +6528,7 @@ async function refinePlotWithLLM(plotRaw, instruction, options = {}) {
     const currentBeatsText = plot.beats.map((b, i) => [
         `#${i + 1} [${b.act}] "${b.title}" (${b.status.toUpperCase()} ${b.progress}%)`,
         b.goal ? `  Goal: ${b.goal}` : '',
+        b.interaction ? `  Interaction: ${b.interaction}` : '',
         b.twist ? `  Twist: ${b.twist}` : '',
         b.trigger ? `  Trigger: ${b.trigger}` : '',
         b.notes ? `  Notes: ${b.notes}` : '',
@@ -5858,11 +6537,11 @@ async function refinePlotWithLLM(plotRaw, instruction, options = {}) {
     const sys = `You are a master story-arc editor refining an existing roleplay plot outline per the author's exact instructions (spoilers are WANTED and expected — be concrete and direct).
 Follow the active Chat Completion Preset above as #1 authority for tone, genre, world rules, and boundaries.
 Return ONLY valid JSON:
-{"title": "Arc Title", "beats": [{"keepIndex": 1, "act": "Act 1", "title": "Short Beat Title", "goal": "Concrete scene/event", "twist": "Secret/turning point or empty string", "trigger": "Clear cue that finishes this beat"}]}
+{"title": "Arc Title", "beats": [{"keepIndex": 1, "act": "Act 1", "title": "Short Beat Title", "goal": "Concrete scene/event", "interaction": "Specific 1-sentence upgrade for how the live interaction unfolds", "twist": "Secret/turning point or empty string", "trigger": "Clear cue that finishes this beat"}]}
 Rules:
 - Apply the author's requested edits faithfully while keeping untouched beats intact.
 - If a beat is derived from an existing beat #k, set "keepIndex": k (1-based) so its progress/status is preserved; if it is a brand-new beat you added, set "keepIndex": 0.
-- Do NOT censor, soften, or skip anything the author asked for. Return between 1 and 12 beats.`;
+- Do NOT censor, soften, or skip anything the author asked for. Return between 1 and ${MAX_PLOT_BEATS} beats.`;
 
     const user = [
         loreCtx ? `Characters (${info.name} & ${userInfo.name}):\n${loreCtx}` : `Characters: ${info.name} and ${userInfo.name}`,
@@ -5876,7 +6555,8 @@ Rules:
         'Return the complete updated JSON plot outline now.',
     ].filter(Boolean).join('\n\n');
 
-    const raw = await callLLM(sys, user, 1400, {
+    const tokenCap = Math.min(3600, Math.max(1400, plot.beats.length * 170));
+    const raw = await callLLM(sys, user, tokenCap, {
         subsystem: 'plotDirector',
         structuralOoc: true,
         preferPresetSandwich: true,
@@ -5894,16 +6574,17 @@ Rules:
                 : (Array.isArray(obj?.plot?.beats) ? obj.plot.beats : [])));
     if (!rawBeats.length) throw new Error('AI editor did not return any updated beats.');
 
-    const updatedBeats = rawBeats.slice(0, 12).map((b, idx) => {
+    const updatedBeats = rawBeats.slice(0, MAX_PLOT_BEATS).map((b, idx) => {
         const keepIdx = Number(b?.keepIndex);
         const orig = Number.isInteger(keepIdx) && keepIdx >= 1 && keepIdx <= plot.beats.length
             ? plot.beats[keepIdx - 1]
             : null;
         return {
             id: orig?.id || uid('beat'),
-            act: String(b?.act || orig?.act || `Act ${Math.min(3, Math.floor(idx / 2) + 1)}`).trim(),
+            act: String(b?.act || orig?.act || `Act ${Math.min(5, Math.floor(idx / 3) + 1)}`).trim(),
             title: String(b?.title || orig?.title || `Beat ${idx + 1}`).trim(),
             goal: String(b?.goal || '').trim(),
+            interaction: String(b?.interaction !== undefined ? b.interaction : (orig?.interaction || '')).trim(),
             twist: String(b?.twist || '').trim(),
             trigger: String(b?.trigger || '').trim(),
             status: orig?.status || 'pending',
@@ -5944,7 +6625,7 @@ async function refineSinglePlotBeatWithLLM(plotRaw, beatIndex, instruction) {
     const sys = `You are a story-arc editor revising ONE single story beat inside a larger roleplay plot per the author's exact instructions.
 Follow the active Chat Completion Preset above as #1 authority.
 Return ONLY valid JSON:
-{"act": "Act X", "title": "Updated Beat Title", "goal": "Updated concrete scene goal", "twist": "Updated secret/turning point or empty string", "trigger": "Updated concrete completion trigger"}
+{"act": "Act X", "title": "Updated Beat Title", "goal": "Updated concrete scene goal", "interaction": "Specific 1-sentence upgrade for how the live back-and-forth/subtext unfolds", "twist": "Updated secret/turning point or empty string", "trigger": "Updated concrete completion trigger"}
 Rules:
 - Keep continuity seamless with the previous beat and next beat.
 - Apply the author's requested change directly, explicitly, and without softening or vagueness.`;
@@ -5955,13 +6636,13 @@ Rules:
         plot.premise ? `Premise: ${plot.premise}` : '',
         plot.endgame ? `Endgame: ${plot.endgame}` : '',
         prev ? `PREVIOUS BEAT (#${idx}): [${prev.act}] ${prev.title} — ${prev.goal}` : '',
-        `TARGET BEAT TO EDIT (#${idx + 1}):\nAct: ${target.act}\nTitle: ${target.title}\nGoal: ${target.goal}\nTwist: ${target.twist}\nTrigger: ${target.trigger}`,
+        `TARGET BEAT TO EDIT (#${idx + 1}):\nAct: ${target.act}\nTitle: ${target.title}\nGoal: ${target.goal}\nInteraction: ${target.interaction}\nTwist: ${target.twist}\nTrigger: ${target.trigger}`,
         next ? `NEXT BEAT (#${idx + 2}): [${next.act}] ${next.title} — ${next.goal}` : '',
         `AUTHOR'S EDIT INSTRUCTION FOR BEAT #${idx + 1}:\n${cleanInstruction}`,
         'Return the revised beat JSON now.',
     ].filter(Boolean).join('\n\n');
 
-    const raw = await callLLM(sys, user, 600, {
+    const raw = await callLLM(sys, user, 650, {
         subsystem: 'plotDirector',
         structuralOoc: true,
         preferPresetSandwich: true,
@@ -5975,6 +6656,7 @@ Rules:
         act: String(obj.act || target.act).trim(),
         title: String(obj.title || target.title).trim(),
         goal: String(obj.goal !== undefined ? obj.goal : target.goal).trim(),
+        interaction: String(obj.interaction !== undefined ? obj.interaction : target.interaction).trim(),
         twist: String(obj.twist !== undefined ? obj.twist : target.twist).trim(),
         trigger: String(obj.trigger !== undefined ? obj.trigger : target.trigger).trim(),
     };
@@ -6403,12 +7085,13 @@ Return ONLY valid JSON:
     {"name": "Name", "role": "Relationship to ${info.name}", "personality": "Distinct texting habit & vibe", "isAdmin": true}
   ],
   "messages": [
-    {"sender": "Name", "isChar": false, "isUser": false, "text": "message", "dayLabel": "5 DAYS AGO", "timeLabel": "8:41 PM", "replyToSender": "", "replyToText": "", "reactions": []}
+    {"sender": "Name", "isChar": false, "isUser": false, "text": "message", "sticker": null, "dayLabel": "5 DAYS AGO", "timeLabel": "8:41 PM", "replyToSender": "", "replyToText": "", "reactions": []}
   ]
 }
 Rules:
 - Create strictly ONE group matching the requested type${groupType ? ` ("${groupType}")` : ''} — do NOT create multiple groups or duplicate existing group names on her phone.${membersPrompt ? `\n- MANDATORY USER-REQUESTED MEMBERS: Include EVERY member, name, role, and personality requested by the user below faithfully (do NOT drop or rename them!). Add 0–2 supporting members only if needed to hit at least 3 members.` : `\n- Create 3–5 distinct curated members (plus ${info.name}${includeUser ? ` and ${userInfo.name}` : ''}) with believable names and sharply contrasting personalities fitting "${groupType || `${info.name}'s life`}".`}
 - Real WhatsApp texting rhythm: short bursts, natural split double-texts, varied typing habits (lowercase rush, ALL CAPS bursts, dry one-worders, voice-note mentions, quoted replies, emoji reactions), petty friction, gossip, complaints, teasing, and real moodiness — NEVER artificial group cheerfulness or essay paragraphs. MIX IN LOTS OF UNGUIDED EVERYDAY SMALL TALK (lunch/mamak cravings, weather/rain/jam, tired shift rants, random links/memes they saw online, tiny errands) so it feels genuinely alive instead of strictly on-topic or scripted! If Malaysian Malay/English/Manglish fits, use natural mobile shorthand ("kt", "xde", "mmg", "mcm", "je", "ni", "tu", "weh") and consistent pronouns, zero textbook Malay or "lah/leh/lor" spam. No asterisks or literary narration unless the active preset uses them.
+- ${buildWaStickerCatalogHint()}
 - ${isFamilyGroup ? `Family kinship terms (like "Maklang" / "Mak Lang") are OK only where the family relationship actually fits.` : `This is NOT a family group with ${userInfo.name} — reserve private kinship nicknames like "Maklang" ONLY for speaking to ${userInfo.name}. Other members should call ${info.name} by her everyday/public name (e.g. "Kaklin", "Alin", or her name).`}
 - Generate ${msgCount} messages spanning 3–4 separate days (e.g. "LAST WEEK", "3 DAYS AGO", "YESTERDAY", "TODAY") so the group feels lived-in with real history, running jokes, and friction.
 - ZERO PROMPT-PARROTING: translate any requested concept/drama into natural in-world texts — never repeat prompt instructions literally.`;
@@ -6465,13 +7148,14 @@ Return ONLY valid JSON:
   "contactRole": "Relationship to ${info.name}",
   "contactPersonality": "Texting vibe & psychology",
   "messages": [
-    {"sender": "Name", "isChar": false, "isUser": false, "text": "message", "dayLabel": "3 DAYS AGO", "timeLabel": "10:12 PM", "replyToSender": "", "replyToText": "", "reactions": []}
+    {"sender": "Name", "isChar": false, "isUser": false, "text": "message", "sticker": null, "dayLabel": "3 DAYS AGO", "timeLabel": "10:12 PM", "replyToSender": "", "replyToText": "", "reactions": []}
   ]
 }
 Rules:
 - Generate ${msgCount} realistic 1-on-1 back-and-forth messages across 2–4 days (e.g. "4 DAYS AGO", "YESTERDAY", "TODAY") with rapid split double-texts, delayed-reply timing cues, subtext, quoted replies, and occasional reactions.
 - ${info.name} is the phone owner (isChar: true). The other person has isChar: false${isUserDm ? ` and isUser: true (${userInfo.name})` : ''}.
 - Make the intimacy, trust, awkwardness, or tension match their exact relationship — never robotic, overly polite, or generic. If Malaysian Malay/English/Manglish fits, use natural mobile shorthand ("kt", "xde", "mmg", "mcm", "je", "ni", "tu", "weh") and consistent pronouns — zero textbook Malay or "lah/leh/lor" spam. No asterisks or literary narration unless the active preset uses them.
+- ${buildWaStickerCatalogHint()}
 - ZERO PROMPT-PARROTING: translate any direction into organic texts without repeating prompt wording literally.`;
 
     const user = [
@@ -6518,9 +7202,10 @@ async function generateWhatsAppHistoryWithLLM(ig = state.igCache, chat, options 
     const anchorSlice = mode === 'backfill'
         ? existingMsgs.slice(0, budget.waBackfillAnchor || 6)
         : existingMsgs.slice(-(budget.waContinueAnchor || 11));
-    const anchorTranscript = anchorSlice.map((m) =>
-        `[${m.dayLabel} ${m.timeLabel}] ${m.senderName}: ${m.text}`,
-    ).join('\n');
+    const anchorTranscript = anchorSlice.map((m) => {
+        const body = [m.text, m.sticker ? formatWaStickerPreview(m.sticker) : '', m.voiceNote?.transcript ? `[Voice note: ${m.voiceNote.transcript}]` : ''].filter(Boolean).join(' ');
+        return `[${m.dayLabel} ${m.timeLabel}] ${m.senderName}: ${body}`;
+    }).join('\n');
 
     const modeDirective = mode === 'backfill'
         ? `BACKFILL EARLIER HISTORY MODE:
@@ -6537,13 +7222,14 @@ Follow the active Chat Completion Preset above as #1 authority.
 Return ONLY valid JSON:
 {
   "messages": [
-    {"sender": "Exact Member Name", "isChar": false, "isUser": false, "text": "message", "dayLabel": "TODAY", "timeLabel": "10:15 PM", "replyToSender": "", "replyToText": "", "reactions": []}
+    {"sender": "Exact Member Name", "isChar": false, "isUser": false, "text": "message", "sticker": null, "dayLabel": "TODAY", "timeLabel": "10:15 PM", "replyToSender": "", "replyToText": "", "reactions": []}
   ]
 }
 ${modeDirective}
 Voice Rules:
 - Keep each member's voice sharply distinct according to their curated personality, relationship to ${info.name}, and hidden motive — think WHO is typing, WHY they're texting right now, and HOW they actually phrase it (distinct punctuation, capitalization, emoji habits, slang).
 - Real phone texting rhythm: rapid-fire split texts, double-texting, blunt reactions, unread/late-reply timing, gossip, complaints, passive-aggression, petty friction, dry sarcasm, and real moodiness (NOT artificial group cheerfulness). MIX IN NATURAL SMALL TALK (food/coffee cravings, weather, jam, random things they saw online, mundane check-ins, teasing) so the chat feels genuinely alive instead of strictly guided by prompts. If Malaysian Malay/English/Manglish fits, use natural mobile shorthand ("kt", "xde", "mmg", "mcm", "je", "ni", "tu", "weh") and consistent pronouns — zero textbook Malay or "lah/leh/lor" spam. No stiff literary narration or asterisks unless the active preset explicitly uses them.
+- ${buildWaStickerCatalogHint()}
 - Addressing rule: reserve private kinship terms like "Maklang" strictly for actual family relationships or speaking directly to ${userInfo.name}.
 - ZERO PROMPT-PARROTING: if Author Direction is given below, TRANSLATE it into organic in-world WhatsApp messages — NEVER quote, echo, or write back the direction's literal phrasing or meta-labels inside messages.`;
 
@@ -6574,9 +7260,10 @@ Voice Rules:
 
     // Re-resolve the LIVE chat inside ig.whatsapp.chats right before mutating (prevents detached clone loss if UI re-normalized during generation!)
     const targetChat = resolveLiveWaChat(ig, startChat.id) || startChat;
+    const customStickers = Array.isArray(ig?.whatsapp?.customStickers) ? ig.whatsapp.customStickers : [];
     const added = mode === 'backfill'
-        ? prependWaHistoryMessages(targetChat, msgs, { charName: info.name, userName: userInfo.name })
-        : appendWaMessages(targetChat, msgs, { charName: info.name, userName: userInfo.name });
+        ? prependWaHistoryMessages(targetChat, msgs, { charName: info.name, userName: userInfo.name, customStickers })
+        : appendWaMessages(targetChat, msgs, { charName: info.name, userName: userInfo.name, customStickers });
     if (!added.length) throw new Error('Model returned messages with empty text — please try again.');
 
     return { chat: targetChat, added, mode };
@@ -6623,41 +7310,145 @@ Rules:
     return { chat: targetChat, member: created };
 }
 
-async function triggerWaDmAutoReply(ig = state.igCache, chat, userSentMsg, info = getCharInfo(), userInfo = getUserInfo()) {
+async function triggerWaLiveReply(ig = state.igCache, chat, sentMsg, info = getCharInfo(), userInfo = getUserInfo()) {
     const liveChat = resolveLiveWaChat(ig, chat);
-    if (!liveChat || !liveChat.isUserDm) return [];
+    if (!liveChat) return [];
     const { contextText, budget } = buildWaWorldContextBlock(ig, liveChat);
     const recentMsgs = (Array.isArray(liveChat.messages) ? liveChat.messages : []).slice(-(budget.waDmAnchor || 10));
     const transcript = recentMsgs.map((m) => {
-        const body = m.voiceNote?.transcript ? `[Voice note ${m.voiceNote.durationSec}s]: ${m.voiceNote.transcript}` : m.text;
+        const body = [
+            m.voiceNote?.transcript ? `[Voice note ${m.voiceNote.durationSec}s]: ${m.voiceNote.transcript}` : '',
+            m.sticker ? formatWaStickerPreview(m.sticker) : '',
+            m.text,
+        ].filter(Boolean).join(' ');
         return `[${m.dayLabel} ${m.timeLabel}] ${m.senderName}: ${body}`;
     }).join('\n');
-    const latestTxt = userSentMsg?.voiceNote?.transcript
-        ? `[Sent a ${userSentMsg.voiceNote.durationSec}s voice note]: "${userSentMsg.voiceNote.transcript}"`
-        : String(userSentMsg?.text || '').trim();
 
-    const sys = `You are ${info.name} replying live in your private 1-on-1 WhatsApp DM with ${userInfo.name}.
-Follow the active Chat Completion Preset above as #1 authority (language, dialect, uncensored realism, relationship dynamic, and character psychology).
+    const senderName = String(sentMsg?.senderName || (sentMsg?.isChar ? info.name : userInfo.name)).trim() || info.name;
+    const senderIsChar = Boolean(sentMsg?.isChar);
+    const senderIsUser = Boolean(sentMsg?.isUser);
+    const latestTxt = sentMsg?.voiceNote?.transcript
+        ? `[Sent a ${sentMsg.voiceNote.durationSec}s voice note]: "${sentMsg.voiceNote.transcript}"`
+        : (sentMsg?.sticker && !sentMsg?.text
+            ? `[Sent sticker ${formatWaStickerPreview(sentMsg.sticker)}]`
+            : String(sentMsg?.text || '').trim());
+
+    const members = Array.isArray(liveChat.members) ? liveChat.members : [];
+    const isGroup = liveChat.type === 'group';
+    const isFamily = isWaFamilyGroup(liveChat);
+
+    if (!isGroup) {
+        // Personal 1-on-1 DM: if user spoke as Her -> other contact replies; if user spoke as Contact/You -> Her replies!
+        const otherMember = members.find((m) => !m.isChar) || {
+            id: liveChat.isUserDm ? '__user__' : uid('wam'),
+            name: liveChat.name || (liveChat.isUserDm ? userInfo.name : 'Contact'),
+            role: liveChat.contactRole || (liveChat.isUserDm ? 'You' : 'Friend'),
+            personality: liveChat.contactPersonality || '',
+            isChar: false,
+            isUser: Boolean(liveChat.isUserDm),
+        };
+        const responder = senderIsChar
+            ? {
+                senderId: otherMember.id,
+                name: otherMember.name,
+                role: otherMember.role || liveChat.contactRole || 'Contact',
+                personality: otherMember.personality || liveChat.contactPersonality || '',
+                isChar: false,
+                isUser: Boolean(otherMember.isUser || liveChat.isUserDm),
+            }
+            : {
+                senderId: '__char__',
+                name: info.name,
+                role: 'Phone Owner',
+                personality: 'Main character',
+                isChar: true,
+                isUser: false,
+            };
+
+        const sys = `You are ${responder.name} replying live in a private 1-on-1 WhatsApp DM with ${senderName}.
+Follow the active Chat Completion Preset above as #1 authority (language, dialect, uncensored realism, relationship dynamic, and psychology).
 Return ONLY valid JSON:
 {
   "messages": [
-    {"sender": "${info.name}", "isChar": true, "isUser": false, "text": "natural reply bubble", "voiceNote": null}
+    {"sender": "${responder.name}", "isChar": ${responder.isChar ? 'true' : 'false'}, "isUser": ${responder.isUser ? 'true' : 'false'}, "text": "natural reply bubble", "sticker": null, "voiceNote": null}
   ]
 }
 RULES:
 - Write 1 to 3 realistic consecutive WhatsApp reply bubbles (like real split-texting — never long paragraphs or literary narration!).
-- React directly to what ${userInfo.name} just sent ("${latestTxt.slice(0, 140)}"), carrying ${info.name}'s current mood, subtext, recent RP context, and relationship dynamic with ${userInfo.name}.
-- If her voice is Malaysian Malay / English / Manglish, use natural mobile shorthand ("kt", "xde", "mmg", "mcm", "je", "ni", "tu", "weh", "jap") and consistent pronouns — zero textbook Malay or "lah/leh/lor" spam.
+- React directly to what ${senderName} just sent ("${latestTxt.slice(0, 140)}"), staying 100% in-character as ${responder.name}${responder.role && !responder.isChar ? ` (${responder.role}${responder.personality ? ` — ${responder.personality}` : ''})` : ''}.
+- If their voice is Malaysian Malay / English / Manglish, use natural mobile shorthand ("kt", "xde", "mmg", "mcm", "je", "ni", "tu", "weh", "jap") and consistent pronouns — zero textbook Malay or "lah/leh/lor" spam.
+- ${buildWaStickerCatalogHint()}
+- ${!liveChat.isUserDm && !responder.isChar ? `Reserve private family kinship terms like "Maklang" strictly for actual family — call ${info.name} by her everyday/public name.` : 'Match their exact relationship intimacy and dynamic.'}
 - Optional voice note: only occasionally (e.g. if replying while busy/driving/tired or responding to a voice note), you MAY set ONE item's "voiceNote": {"durationSec": 6, "transcript": "spoken lines"} instead of long text.`;
+
+        const user = [
+            contextText,
+            `Recent DM Thread (${info.name} <-> ${otherMember.name}):\n${transcript}`,
+            `${senderName} just sent: ${latestTxt}`,
+            `Write ${responder.name}'s 1–3 realistic WhatsApp reply messages now.`,
+        ].filter(Boolean).join('\n\n');
+
+        const raw = await callLLM(sys, user, 480, {
+            subsystem: 'whatsapp',
+            structuralOoc: true,
+            preferPresetSandwich: true,
+            strictJson: true,
+            includeRecentChat: false,
+            continuationPrefill: '{"messages": [{"sender": "',
+        });
+        const obj = cleanJsonBlock(raw);
+        const list = Array.isArray(obj?.messages) ? obj.messages : (Array.isArray(obj) ? obj : []);
+        return list.slice(0, 3).map((m) => ({
+            ...m,
+            senderId: responder.senderId,
+            sender: responder.name,
+            senderName: responder.name,
+            isChar: responder.isChar,
+            isUser: responder.isUser,
+            dayLabel: 'TODAY',
+            timeLabel: formatWaClock(Date.now()),
+        }));
+    }
+
+    // Group Chat: user pretended to be Her, You, or any group member -> 1–3 OTHER group members reply live!
+    const otherMembers = members.filter((m) => {
+        if (senderIsChar && m.isChar) return false;
+        if (senderIsUser && m.isUser) return false;
+        if (sentMsg?.senderId && m.id === sentMsg.senderId) return false;
+        if (m.name.toLowerCase() === senderName.toLowerCase()) return false;
+        return true;
+    });
+    if (!otherMembers.length) return [];
+
+    const otherRoster = otherMembers
+        .map((m) => `- ${m.name} (${m.isChar ? 'Phone Owner / Main Character' : (m.isUser ? 'You' : (m.role || 'Member'))})${m.personality ? `: ${m.personality}` : ''}`)
+        .join('\n');
+
+    const sys = `You are replying live as the OTHER members of the WhatsApp Group "${liveChat.name}" right after ${senderName} just sent a message.
+Follow the active Chat Completion Preset above as #1 authority.
+Return ONLY valid JSON:
+{
+  "messages": [
+    {"sender": "Exact Other Member Name", "isChar": false, "isUser": false, "text": "natural reply bubble", "sticker": null, "voiceNote": null}
+  ]
+}
+RULES:
+- Write 1 to 3 quick, natural live WhatsApp group reply bubbles from ONLY the eligible OTHER members listed below (NEVER write a message as ${senderName} — they just spoke!).
+- React directly to what ${senderName} just sent ("${latestTxt.slice(0, 140)}") with real group chemistry, teasing, gossip, blunt reactions, or split texts — zero essays or asterisks.
+- If Malaysian Malay/English/Manglish fits, use natural mobile shorthand ("kt", "xde", "mmg", "mcm", "je", "ni", "tu", "weh", "jap") — zero textbook Malay or "lah/leh/lor" spam.
+- ${buildWaStickerCatalogHint()}
+- ${isFamily ? 'Family kinship terms are OK where they fit.' : `Reserve private kinship terms like "Maklang" strictly for speaking to ${userInfo.name} — non-family members should use ${info.name}'s everyday/public name.`}`;
 
     const user = [
         contextText,
-        `Recent DM Thread (${info.name} <-> ${userInfo.name}):\n${transcript}`,
-        `${userInfo.name} just sent: ${latestTxt}`,
-        `Write ${info.name}'s 1–3 realistic WhatsApp reply messages now.`,
+        `Group: ${liveChat.name}${liveChat.description ? ` — ${liveChat.description}` : ''}`,
+        `Eligible Responders (ONLY these members may reply now — DO NOT reply as ${senderName}):\n${otherRoster}`,
+        `Recent Group Messages:\n${transcript}`,
+        `${senderName} just sent: ${latestTxt}`,
+        `Write 1–3 realistic live reply messages from the other group members now.`,
     ].filter(Boolean).join('\n\n');
 
-    const raw = await callLLM(sys, user, 480, {
+    const raw = await callLLM(sys, user, 560, {
         subsystem: 'whatsapp',
         structuralOoc: true,
         preferPresetSandwich: true,
@@ -6667,15 +7458,131 @@ RULES:
     });
     const obj = cleanJsonBlock(raw);
     const list = Array.isArray(obj?.messages) ? obj.messages : (Array.isArray(obj) ? obj : []);
-    return list.slice(0, 3).map((m) => ({
-        ...m,
-        sender: info.name,
-        senderName: info.name,
-        isChar: true,
-        isUser: false,
-        dayLabel: 'TODAY',
-        timeLabel: formatWaClock(Date.now()),
-    }));
+    return list
+        .slice(0, 3)
+        .filter((m) => String(m?.sender || m?.senderName || '').trim().toLowerCase() !== senderName.toLowerCase())
+        .map((m) => ({
+            ...m,
+            dayLabel: 'TODAY',
+            timeLabel: formatWaClock(Date.now()),
+        }));
+}
+
+async function triggerWaDmAutoReply(ig = state.igCache, chat, userSentMsg, info = getCharInfo(), userInfo = getUserInfo()) {
+    const liveChat = resolveLiveWaChat(ig, chat);
+    if (!liveChat) return [];
+    const sent = userSentMsg && typeof userSentMsg === 'object'
+        ? { isUser: !userSentMsg.isChar, senderName: userSentMsg.senderName || userInfo.name, ...userSentMsg }
+        : { text: String(userSentMsg || ''), isChar: false, isUser: true, senderName: userInfo.name };
+    return triggerWaLiveReply(ig, liveChat, sent, info, userInfo);
+}
+
+async function rewriteWaMessagesWithLLM(ig = state.igCache, chatOrId, targetMsgIds = [], instruction = '') {
+    const startChat = resolveLiveWaChat(ig, chatOrId);
+    if (!startChat) throw new Error('No WhatsApp chat selected.');
+    const rawIds = Array.isArray(targetMsgIds) ? targetMsgIds : [targetMsgIds];
+    const idSet = new Set(rawIds.map((x) => String(x || '').trim()).filter(Boolean));
+    if (!idSet.size) throw new Error('Select at least one message to rewrite.');
+
+    const allMsgs = Array.isArray(startChat.messages) ? startChat.messages : [];
+    const targetIndices = [];
+    allMsgs.forEach((m, idx) => {
+        if (idSet.has(m.id)) targetIndices.push(idx);
+    });
+    if (!targetIndices.length) throw new Error('Selected message(s) could not be found in this chat.');
+
+    const firstIdx = Math.max(0, targetIndices[0] - 4);
+    const lastIdx = Math.min(allMsgs.length - 1, targetIndices[targetIndices.length - 1] + 3);
+    const windowSlice = allMsgs.slice(firstIdx, lastIdx + 1);
+    const selectedOrder = targetIndices.map((idx) => allMsgs[idx]);
+
+    const { info, userInfo, contextText } = buildWaWorldContextBlock(ig, startChat);
+    const roster = buildWaChatRosterSummary(startChat);
+    const dir = String(instruction || '').trim();
+
+    const transcriptWindow = windowSlice.map((m) => {
+        const body = [m.text, m.sticker ? formatWaStickerPreview(m.sticker) : '', m.voiceNote?.transcript ? `[Voice note: ${m.voiceNote.transcript}]` : ''].filter(Boolean).join(' ');
+        const tag = idSet.has(m.id) ? `[REWRITE id="${m.id}"]` : '[KEEP CONTEXT]';
+        return `${tag} [${m.dayLabel} ${m.timeLabel}] ${m.senderName}: ${body}`;
+    }).join('\n');
+
+    const sys = `You are surgically rewriting ${selectedOrder.length === 1 ? 'ONE specific WhatsApp message' : `${selectedOrder.length} selected WhatsApp messages`} inside "${startChat.name}" on ${info.name}'s phone so ${selectedOrder.length === 1 ? 'it feels' : 'they feel'} genuinely relevant, natural, and lively in context.
+Follow the active Chat Completion Preset above as #1 authority.
+Return ONLY valid JSON:
+{
+  "rewrites": [
+    {"id": "exact_msg_id", "text": "rewritten message", "sticker": null}
+  ]
+}
+RULES:
+- Rewrite ONLY the messages marked [REWRITE id="..."] and preserve their exact "id" and original speaker's personality/voice.
+- Keep surrounding [KEEP CONTEXT] messages intact — your rewrite MUST flow naturally right between the messages before and after it!
+- Keep real WhatsApp mobile rhythm (short bursts, Malaysian Malay/Manglish/English shorthand when fitting, natural reactions, zero essay prose, zero asterisks, zero prompt-parroting).
+- ${buildWaStickerCatalogHint()}
+- Addressing rule: reserve private kinship terms like "Maklang" strictly for actual family relationships or speaking directly to ${userInfo.name}.`;
+
+    const user = [
+        contextText,
+        `Chat: ${startChat.name} (${startChat.type === 'group' ? 'Group' : 'Personal DM'})${startChat.description ? ` — ${startChat.description}` : ''}`,
+        `Curated Roster:\n${roster}`,
+        `Conversation Window (rewrite ONLY [REWRITE] items):\n${transcriptWindow}`,
+        dir
+            ? `User Rewrite Direction (TRANSLATE into natural WhatsApp texting — never echo this literally):\n${dir}`
+            : `Direction: Make the selected message(s) sharper, livelier, and seamlessly relevant to the surrounding conversation and current RP timeline.`,
+        `Return JSON with exactly ${selectedOrder.length} item(s) in "rewrites" matching these exact IDs: ${selectedOrder.map((m) => m.id).join(', ')}.`,
+    ].filter(Boolean).join('\n\n');
+
+    const raw = await callLLM(sys, user, Math.max(480, selectedOrder.length * 160), {
+        subsystem: 'whatsapp',
+        structuralOoc: true,
+        preferPresetSandwich: true,
+        strictJson: true,
+        includeRecentChat: false,
+        continuationPrefill: '{"rewrites": [',
+    });
+    const obj = cleanJsonBlock(raw);
+    const list = Array.isArray(obj?.rewrites)
+        ? obj.rewrites
+        : (Array.isArray(obj?.messages) ? obj.messages : (Array.isArray(obj) ? obj : []));
+    if (!list.length) throw new Error('Model returned no rewritten messages.');
+
+    // Re-resolve LIVE chat right before applying mutations!
+    const targetChat = resolveLiveWaChat(ig, startChat.id) || startChat;
+    const customStickers = Array.isArray(ig?.whatsapp?.customStickers) ? ig.whatsapp.customStickers : [];
+    const isFamily = isWaFamilyGroup(targetChat);
+    const publicName = resolvePublicCharName(null, { name: info.name });
+    const updatedIds = [];
+
+    // Match by exact ID first, falling back to positional order if count matches
+    selectedOrder.forEach((origMsg, idx) => {
+        const liveMsg = targetChat.messages.find((m) => m.id === origMsg.id);
+        if (!liveMsg) return;
+        const item = list.find((r) => String(r?.id || '').trim() === liveMsg.id)
+            || (list.length === selectedOrder.length ? list[idx] : null);
+        if (!item) return;
+
+        let nextText = String(item.text ?? item.message ?? item.content ?? '').trim();
+        const hasStickerField = Object.prototype.hasOwnProperty.call(item, 'sticker') || Object.prototype.hasOwnProperty.call(item, 'stickerId');
+        const nextSticker = hasStickerField
+            ? normalizeWaSticker(item.sticker || item.stickerId, customStickers)
+            : liveMsg.sticker;
+
+        if (!nextText && !nextSticker && !liveMsg.imageDataUrl && !liveMsg.imageUrl && !liveMsg.voiceNote) return;
+
+        if (nextText) {
+            if (!liveMsg.isChar && !targetChat.isUserDm && !isFamily) {
+                nextText = sanitizeStrangerKinship(nextText, { isChar: false, isTalkingToUser: false, publicName });
+            } else if (liveMsg.isChar && targetChat.type === 'group' && !isFamily && !liveMsg.isUser) {
+                nextText = sanitizeStrangerKinship(nextText, { isChar: true, isTalkingToUser: false, publicName });
+            }
+        }
+        liveMsg.text = nextText.slice(0, 1200);
+        if (hasStickerField) liveMsg.sticker = nextSticker;
+        updatedIds.push(liveMsg.id);
+    });
+
+    if (!updatedIds.length) throw new Error('Could not match rewritten messages to selected IDs.');
+    return { chat: targetChat, updatedCount: updatedIds.length, updatedIds };
 }
 
 async function generatePrivateNoteWithLLM(ig = state.igCache, direction = '') {
@@ -11531,7 +12438,7 @@ function renderWaChatList(listEl, ig, info) {
             ? (last.isChar ? '✓✓ ' : (chat.type === 'group' ? `${last.senderName}: ` : ''))
             : '';
         const previewText = last
-            ? (last.text || (last.imageDataUrl ? '📷 Photo' : ''))
+            ? (last.text || (last.sticker ? formatWaStickerPreview(last.sticker) : (last.voiceNote ? `🎤 Voice note (${last.voiceNote.durationSec}s)` : (last.imageDataUrl || last.imageUrl ? '📷 Photo' : ''))))
             : (chat.description || (chat.type === 'group' ? 'Tap to generate group history...' : 'Tap to start DM...'));
         const lastTime = last ? (last.dayLabel === 'TODAY' ? last.timeLabel : last.dayLabel) : '';
         const memberCount = (chat.members || []).length;
@@ -11566,6 +12473,10 @@ function renderWaChatList(listEl, ig, info) {
             state.waReplyToId = '';
             state.waConfirmDeleteId = '';
             state.waEditingMsgId = '';
+            state.waAiRewriteMsgId = '';
+            state.waSelectMode = false;
+            state.waSelectedMsgIds = [];
+            state.waShowStickerPicker = false;
             state.waScrollToBottom = true;
             if (chat.unreadCount > 0) {
                 chat.unreadCount = 0;
@@ -11764,6 +12675,16 @@ function renderWhatsAppConversation(main, ig, chat, info, userInfo, settings) {
     ].join('');
 
     const replyTarget = state.waReplyToId ? chat.messages.find((m) => m.id === state.waReplyToId) : null;
+    const validMsgIdSet = new Set(chat.messages.map((m) => m.id));
+    state.waSelectedMsgIds = (Array.isArray(state.waSelectedMsgIds) ? state.waSelectedMsgIds : []).filter((id) => validMsgIdSet.has(id));
+    const selectedSet = new Set(state.waSelectedMsgIds);
+    const customStickers = Array.isArray(ig?.whatsapp?.customStickers) ? ig.whatsapp.customStickers : [];
+    const activeStickerCat = state.waStickerCategory || 'all';
+    const visibleStickers = activeStickerCat === 'custom'
+        ? customStickers
+        : (activeStickerCat === 'all'
+            ? [...customStickers, ...WA_BUILT_IN_STICKERS]
+            : WA_BUILT_IN_STICKERS.filter((s) => s.cat === activeStickerCat));
 
     view.innerHTML = `
         <div class="crp-wa-chat-head">
@@ -11773,11 +12694,34 @@ function renderWhatsAppConversation(main, ig, chat, info, userInfo, settings) {
                 <div class="crp-wa-chat-head-name">${escHtml(chat.name)}</div>
                 <div class="crp-wa-chat-head-sub">${escHtml(subtitle)}</div>
             </div>
-            <button class="crp-btn ${state.waShowMembers ? 'crp-btn-wa' : ''}" id="crp-wa-toggle-curate" style="padding:5px 9px;font-size:11px;" title="Curate Group & Members">
+            <button class="crp-btn ${state.waSelectMode ? 'crp-btn-wa' : ''}" id="crp-wa-toggle-select" style="padding:5px 8px;font-size:11px;" title="Select 1 or multiple messages to AI Rewrite, Share, or Delete">
+                <i class="fa-solid fa-check-double"></i> ${state.waSelectMode ? 'Done' : 'Select'}
+            </button>
+            <button class="crp-btn ${state.waShowMembers ? 'crp-btn-wa' : ''}" id="crp-wa-toggle-curate" style="padding:5px 8px;font-size:11px;" title="Curate Group & Members">
                 <i class="fa-solid fa-users-gear"></i> Curate
             </button>
             <button class="crp-ig-icon-btn" id="crp-wa-share-rp" title="Send recent messages to Main RP Chat"><i class="fa-solid fa-share-from-square"></i></button>
         </div>
+
+        ${state.waSelectMode ? `
+            <div class="crp-wa-select-bar" id="crp-wa-select-bar">
+                <div class="crp-row-between" style="gap:6px;flex-wrap:wrap;">
+                    <span class="crp-wa-sel-badge"><b>${selectedSet.size}</b> / ${chat.messages.length} selected</span>
+                    <div class="crp-row" style="gap:4px;">
+                        <button type="button" class="crp-btn crp-btn-sm" id="crp-wa-sel-all">Select All</button>
+                        <button type="button" class="crp-btn crp-btn-sm" id="crp-wa-sel-none">Clear</button>
+                        <button type="button" class="crp-btn crp-btn-sm" id="crp-wa-sel-share" ${selectedSet.size ? '' : 'disabled'} title="Send selected messages into Main RP Chat">📖 RP</button>
+                        <button type="button" class="crp-btn crp-btn-danger crp-btn-sm" id="crp-wa-sel-del" ${selectedSet.size ? '' : 'disabled'} title="Delete selected messages">🗑️</button>
+                    </div>
+                </div>
+                <div class="crp-row" style="gap:6px;">
+                    <input class="crp-input" id="crp-wa-sel-dir" style="flex:1;padding:5px 9px;font-size:11.5px;background:#0b141a;border-color:#26343d;" placeholder="Optional AI rewrite direction (e.g. stay on topic, funnier Manglish, add tea/sticker)..." value="${escHtml(state.waSelDirectionDraft || '')}" />
+                    <button type="button" class="crp-btn crp-btn-wa" id="crp-wa-sel-rewrite" style="padding:5px 10px;font-size:11.5px;white-space:nowrap;" ${selectedSet.size ? '' : 'disabled'}>
+                        ✨ AI Rewrite (${selectedSet.size})
+                    </button>
+                </div>
+            </div>
+        ` : ''}
 
         <div class="crp-wa-action-strip">
             <div class="crp-row" style="gap:6px;flex-wrap:wrap;">
@@ -11807,16 +12751,54 @@ function renderWhatsAppConversation(main, ig, chat, info, userInfo, settings) {
                 <div class="crp-wa-quote" style="margin:0;display:flex;align-items:center;justify-content:space-between;gap:8px;">
                     <div style="min-width:0;">
                         <div class="crp-wa-quote-sender">Replying to ${escHtml(replyTarget.senderName)}</div>
-                        <div class="crp-wa-quote-text">${escHtml(replyTarget.text)}</div>
+                        <div class="crp-wa-quote-text">${escHtml(replyTarget.text || (replyTarget.sticker ? formatWaStickerPreview(replyTarget.sticker) : '[Media]'))}</div>
                     </div>
                     <button class="crp-ig-icon-btn" id="crp-wa-cancel-reply" style="font-size:14px;">&times;</button>
                 </div>
             ` : ''}
-            <div class="crp-row" style="gap:6px;">
+            ${state.waShowStickerPicker ? `
+                <div class="crp-wa-sticker-tray" id="crp-wa-sticker-tray">
+                    <div class="crp-wa-sticker-tabs">
+                        <button type="button" class="crp-wa-stk-tab ${activeStickerCat === 'all' ? 'active' : ''}" data-stk-cat="all">All</button>
+                        <button type="button" class="crp-wa-stk-tab ${activeStickerCat === 'my' ? 'active' : ''}" data-stk-cat="my">🇲🇾 MY Viral</button>
+                        <button type="button" class="crp-wa-stk-tab ${activeStickerCat === 'tiktok' ? 'active' : ''}" data-stk-cat="tiktok">🎵 TikTok</button>
+                        <button type="button" class="crp-wa-stk-tab ${activeStickerCat === 'cute' ? 'active' : ''}" data-stk-cat="cute">❤️ Cute</button>
+                        <button type="button" class="crp-wa-stk-tab ${activeStickerCat === 'custom' ? 'active' : ''}" data-stk-cat="custom">⭐ Custom (${customStickers.length})</button>
+                        <label class="crp-wa-stk-upload" title="Upload your own PNG/WebP/JPG sticker from device">
+                            + Upload
+                            <input type="file" id="crp-wa-sticker-upload" accept="image/*" style="display:none;" />
+                        </label>
+                    </div>
+                    <div class="crp-wa-sticker-grid" id="crp-wa-sticker-grid">
+                        ${visibleStickers.length ? visibleStickers.map((stk) => `
+                            <div class="crp-wa-stk-cell">
+                                <button type="button" class="crp-wa-stk-pick" data-stk-id="${escHtml(stk.id)}" title="${escHtml([stk.topText, stk.bottomText].filter(Boolean).join(' ') || stk.label)}">
+                                    ${renderWaStickerHtml(stk)}
+                                </button>
+                                ${stk.isCustom ? `<button type="button" class="crp-wa-stk-del" data-stk-del="${escHtml(stk.id)}" title="Delete custom sticker">&times;</button>` : ''}
+                            </div>
+                        `).join('') : `<div class="crp-muted" style="grid-column:1/-1;text-align:center;padding:12px;font-size:11.5px;">No custom stickers yet — tap <b>+ Upload</b> or make a Malaysian meme sticker below!</div>`}
+                    </div>
+                    <div class="crp-wa-stk-maker">
+                        <input class="crp-input" id="crp-wa-stk-emoji" value="🔥" maxlength="4" style="width:42px;text-align:center;padding:4px;font-size:13px;background:#0b141a;" title="Sticker emoji" />
+                        <input class="crp-input" id="crp-wa-stk-top" placeholder="Top text (e.g. KOYAK KE?)" maxlength="24" style="flex:1;padding:4px 7px;font-size:11px;background:#0b141a;" />
+                        <input class="crp-input" id="crp-wa-stk-bot" placeholder="Bottom (e.g. JOM MAMAK)" maxlength="24" style="flex:1;padding:4px 7px;font-size:11px;background:#0b141a;" />
+                        <button type="button" class="crp-btn crp-btn-wa crp-btn-sm" id="crp-wa-stk-create" style="white-space:nowrap;">+ Make</button>
+                    </div>
+                </div>
+            ` : ''}
+            <div class="crp-row" style="gap:5px;flex-wrap:wrap;">
                 <span class="crp-muted" style="font-size:11px;white-space:nowrap;">Send as:</span>
-                <select class="crp-select" id="crp-wa-send-as" style="padding:4px 8px;font-size:11.5px;background:#2a3942;border-color:#354752;flex:1;">
+                <select class="crp-select" id="crp-wa-send-as" style="padding:4px 8px;font-size:11.5px;background:#2a3942;border-color:#354752;flex:1;min-width:110px;">
                     ${senderOptions}
                 </select>
+                <label class="crp-wa-live-toggle" title="When ON, the other person or group members automatically reply live when you send a message (pretend to be Her, You, or anyone!)">
+                    <input type="checkbox" id="crp-wa-auto-reply-toggle" ${settings.waAutoReplyDm !== false ? 'checked' : ''} />
+                    <span>⚡ Live Reply</span>
+                </label>
+                <button type="button" class="crp-btn ${state.waShowStickerPicker ? 'crp-btn-wa' : ''}" id="crp-wa-sticker-btn" style="padding:4px 8px;font-size:11px;" title="Malaysian & TikTok Stickers">
+                    🎭
+                </button>
                 <button type="button" class="crp-btn" id="crp-wa-voice-btn" style="padding:4px 8px;font-size:11px;" title="Send a Voice Note">
                     <i class="fa-solid fa-microphone"></i>
                 </button>
@@ -11843,6 +12825,17 @@ function renderWhatsAppConversation(main, ig, chat, info, userInfo, settings) {
         state.waComposerDraft = '';
         state.waShowMembers = false;
         state.waReplyToId = '';
+        state.waSelectMode = false;
+        state.waSelectedMsgIds = [];
+        state.waShowStickerPicker = false;
+        state.waAiRewriteMsgId = '';
+        renderIgApp();
+    });
+    view.querySelector('#crp-wa-toggle-select')?.addEventListener('click', () => {
+        state.waSelectMode = !state.waSelectMode;
+        if (!state.waSelectMode) state.waSelectedMsgIds = [];
+        state.waEditingMsgId = '';
+        state.waAiRewriteMsgId = '';
         renderIgApp();
     });
     const toggleCurate = () => { state.waShowMembers = !state.waShowMembers; renderIgApp(); };
@@ -12127,6 +13120,79 @@ function renderWhatsAppConversation(main, ig, chat, info, userInfo, settings) {
         curateSlot.appendChild(panel);
     }
 
+    // Multi-Select bar handlers
+    if (state.waSelectMode) {
+        view.querySelector('#crp-wa-sel-dir')?.addEventListener('input', (e) => {
+            state.waSelDirectionDraft = e.target.value;
+        });
+        view.querySelector('#crp-wa-sel-all')?.addEventListener('click', () => {
+            state.waSelectedMsgIds = chat.messages.map((m) => m.id);
+            renderIgApp();
+        });
+        view.querySelector('#crp-wa-sel-none')?.addEventListener('click', () => {
+            state.waSelectedMsgIds = [];
+            renderIgApp();
+        });
+        view.querySelector('#crp-wa-sel-del')?.addEventListener('click', async () => {
+            if (!state.waSelectedMsgIds.length) return;
+            const drop = new Set(state.waSelectedMsgIds);
+            const removed = chat.messages.length - chat.messages.filter((m) => !drop.has(m.id)).length;
+            chat.messages = chat.messages.filter((m) => !drop.has(m.id));
+            state.waSelectedMsgIds = [];
+            await saveIgData(ig);
+            window.toastr?.info?.(`Deleted ${removed} selected message(s).`, 'WhatsApp');
+            renderIgApp();
+        });
+        view.querySelector('#crp-wa-sel-share')?.addEventListener('click', async () => {
+            const ctx = getCtx();
+            if (!ctx?.chat) { window.toastr?.warning?.('No active RP chat found to share into.', 'WhatsApp'); return; }
+            const chosen = chat.messages.filter((m) => selectedSet.has(m.id));
+            if (!chosen.length) return;
+            const lines = chosen.map((m) => {
+                const body = [m.text, m.sticker ? formatWaStickerPreview(m.sticker) : '', m.voiceNote?.transcript ? `[Voice note: ${m.voiceNote.transcript}]` : ''].filter(Boolean).join(' ');
+                return `${m.senderName}: ${body}`;
+            }).join('\n');
+            const msg = {
+                name: userInfo.name,
+                is_user: true,
+                is_system: false,
+                send_date: new Date().toISOString(),
+                mes: `[Selected WhatsApp messages from "${chat.name}" on ${info.name}'s phone:]\n${lines}`,
+            };
+            ctx.chat.push(msg);
+            ctx.addOneMessage?.(msg);
+            await ctx.saveChat?.();
+            state.waSelectMode = false;
+            state.waSelectedMsgIds = [];
+            window.toastr?.success?.(`Shared ${chosen.length} selected message(s) to Main RP Chat!`, 'WhatsApp');
+            renderIgApp();
+        });
+        view.querySelector('#crp-wa-sel-rewrite')?.addEventListener('click', async () => {
+            const idsToRewrite = [...state.waSelectedMsgIds];
+            if (!idsToRewrite.length) return;
+            const dir = state.waSelDirectionDraft || '';
+            state.waBusyMsg = `AI rewriting ${idsToRewrite.length} selected message${idsToRewrite.length === 1 ? '' : 's'}...`;
+            await renderIgApp();
+            try {
+                const liveIg = await loadIgData();
+                const liveChat = resolveLiveWaChat(liveIg, chatId);
+                if (!liveChat) throw new Error('Active WhatsApp chat could not be found.');
+                const res = await rewriteWaMessagesWithLLM(liveIg, liveChat, idsToRewrite, dir);
+                await saveIgData(liveIg);
+                state.waBusyMsg = '';
+                state.waSelDirectionDraft = '';
+                state.waSelectedMsgIds = [];
+                state.waSelectMode = false;
+                window.toastr?.success?.(`Rewrote ${res.updatedCount} message${res.updatedCount === 1 ? '' : 's'} in "${res.chat.name}"!`, 'WhatsApp');
+                await renderIgApp();
+            } catch (err) {
+                state.waBusyMsg = '';
+                window.toastr?.error?.(String(err?.message || err), 'WhatsApp Rewrite');
+                renderIgApp();
+            }
+        });
+    }
+
     // Render Message Thread
     const msgWrap = view.querySelector('#crp-wa-messages');
     if (!chat.messages.length) {
@@ -12150,11 +13216,13 @@ function renderWhatsAppConversation(main, ig, chat, info, userInfo, settings) {
             const isOut = Boolean(m.isChar);
             const memberMatch = members.find((x) => x.id === m.senderId || x.name.toLowerCase() === m.senderName.toLowerCase());
             const senderColor = memberMatch?.color || pickWaColor(m.senderName);
+            const isSelected = state.waSelectMode && selectedSet.has(m.id);
 
             const row = document.createElement('div');
-            row.className = `crp-wa-msg-row ${isOut ? 'out' : 'in'}`;
+            row.className = `crp-wa-msg-row ${isOut ? 'out' : 'in'}${state.waSelectMode ? ' select-mode' : ''}${isSelected ? ' is-selected' : ''}`;
 
             const isEditing = state.waEditingMsgId === m.id;
+            const isAiRewriting = state.waAiRewriteMsgId === m.id;
             const vn = m.voiceNote;
             const vnBarsHtml = vn
                 ? getVoiceWaveformHeights(m.id, 22).map((h) => `<span class="crp-wa-vn-bar" style="height:${h}%;"></span>`).join('')
@@ -12163,8 +13231,11 @@ function renderWhatsAppConversation(main, ig, chat, info, userInfo, settings) {
             const vnTimeText = vn
                 ? (isVnPlaying ? `${formatVoiceSeconds(state.voicePlayback.elapsed)} / ${formatVoiceSeconds(vn.durationSec)}` : formatVoiceSeconds(vn.durationSec))
                 : '';
+            const isStickerOnly = Boolean(m.sticker && !m.text && !m.imageDataUrl && !m.imageUrl && !m.linkPreview && !vn && !isEditing && !isAiRewriting);
+
             row.innerHTML = `
-                <div class="crp-wa-bubble">
+                ${state.waSelectMode ? `<button type="button" class="crp-wa-msg-check ${isSelected ? 'checked' : ''}" data-sel-toggle aria-label="Select message">${isSelected ? '✓' : ''}</button>` : ''}
+                <div class="crp-wa-bubble ${isStickerOnly ? 'crp-wa-bubble-sticker-only' : ''}">
                     ${!isOut && chat.type === 'group' ? `
                         <div class="crp-wa-sender" style="color:${escHtml(senderColor)};">
                             <span>${escHtml(m.senderName)}</span>
@@ -12177,6 +13248,7 @@ function renderWhatsAppConversation(main, ig, chat, info, userInfo, settings) {
                             <div class="crp-wa-quote-text">${escHtml(m.replyToText)}</div>
                         </div>
                     ` : ''}
+                    ${m.sticker ? `<div class="crp-wa-sticker-bubble">${renderWaStickerHtml(m.sticker)}</div>` : ''}
                     ${(m.imageDataUrl || m.imageUrl) ? `
                         <div class="crp-wa-img-wrap">
                             <img src="${escHtml(m.imageDataUrl || m.imageUrl)}" alt="Attachment" referrerpolicy="no-referrer" style="width:100%;max-height:240px;object-fit:cover;border-radius:7px;display:block;" onerror="this.style.display='none';" />
@@ -12221,20 +13293,32 @@ function renderWhatsAppConversation(main, ig, chat, info, userInfo, settings) {
                             </div>
                         </div>
                     ` : (m.text ? `<div style="white-space:pre-wrap;">${escHtml(m.text)}</div>` : '')}
+                    ${isAiRewriting ? `
+                        <div class="crp-wa-inline-rewrite">
+                            <input class="crp-input" data-airw-dir placeholder="How to rewrite this message? (blank = livelier &amp; relevant)" style="font-size:11.5px;padding:5px 8px;background:#0b141a;" />
+                            <div class="crp-row" style="gap:5px;">
+                                <button type="button" class="crp-btn crp-btn-wa" data-airw-go style="padding:3px 9px;font-size:11px;">✨ Rewrite</button>
+                                <button type="button" class="crp-btn" data-airw-cancel style="padding:3px 9px;font-size:11px;">Cancel</button>
+                            </div>
+                        </div>
+                    ` : ''}
                     <div class="crp-wa-bubble-foot">
                         <span>${escHtml(m.timeLabel || '')}</span>
                         ${isOut ? `<span class="crp-wa-ticks">✓✓</span>` : ''}
                     </div>
                 </div>
                 ${m.reactions?.length ? `<div class="crp-wa-reactions">${escHtml(m.reactions.join(' '))}</div>` : ''}
-                <div class="crp-wa-msg-tools">
-                    <button class="crp-wa-tool-btn" data-act="reply">↩ Reply</button>
-                    <button class="crp-wa-tool-btn" data-act="react" data-em="😂">😂</button>
-                    <button class="crp-wa-tool-btn" data-act="react" data-em="❤️">❤️</button>
-                    <button class="crp-wa-tool-btn" data-act="react" data-em="👀">👀</button>
-                    <button class="crp-wa-tool-btn" data-act="edit">✎</button>
-                    <button class="crp-wa-tool-btn" data-act="del">✕</button>
-                </div>
+                ${!state.waSelectMode ? `
+                    <div class="crp-wa-msg-tools">
+                        <button class="crp-wa-tool-btn" data-act="reply">↩ Reply</button>
+                        <button class="crp-wa-tool-btn" data-act="ai-rewrite" title="AI rewrite this single message in-place">✨ AI</button>
+                        <button class="crp-wa-tool-btn" data-act="react" data-em="😂">😂</button>
+                        <button class="crp-wa-tool-btn" data-act="react" data-em="❤️">❤️</button>
+                        <button class="crp-wa-tool-btn" data-act="react" data-em="👀">👀</button>
+                        <button class="crp-wa-tool-btn" data-act="edit" title="Edit manually">✎</button>
+                        <button class="crp-wa-tool-btn" data-act="del" title="Delete message">✕</button>
+                    </div>
+                ` : ''}
             `;
 
             if (vn) {
@@ -12254,12 +13338,59 @@ function renderWhatsAppConversation(main, ig, chat, info, userInfo, settings) {
                 });
             }
 
+            const toggleRowSelected = () => {
+                const list = Array.isArray(state.waSelectedMsgIds) ? [...state.waSelectedMsgIds] : [];
+                if (list.includes(m.id)) state.waSelectedMsgIds = list.filter((x) => x !== m.id);
+                else state.waSelectedMsgIds = [...list, m.id];
+                renderIgApp();
+            };
+
+            row.querySelector('[data-sel-toggle]')?.addEventListener('click', (ev) => {
+                ev.stopPropagation();
+                toggleRowSelected();
+            });
+
             row.querySelector('.crp-wa-bubble').addEventListener('click', () => {
-                if (!isEditing) row.classList.toggle('show-tools');
+                if (state.waSelectMode) {
+                    toggleRowSelected();
+                    return;
+                }
+                if (!isEditing && !isAiRewriting) row.classList.toggle('show-tools');
             });
             row.querySelector('[data-act="reply"]')?.addEventListener('click', () => {
                 state.waReplyToId = m.id;
                 renderIgApp();
+            });
+            row.querySelector('[data-act="ai-rewrite"]')?.addEventListener('click', () => {
+                state.waAiRewriteMsgId = m.id;
+                state.waEditingMsgId = '';
+                renderIgApp();
+            });
+            row.querySelector('[data-airw-cancel]')?.addEventListener('click', (ev) => {
+                ev.stopPropagation();
+                state.waAiRewriteMsgId = '';
+                renderIgApp();
+            });
+            row.querySelector('[data-airw-go]')?.addEventListener('click', async (ev) => {
+                ev.stopPropagation();
+                const dir = row.querySelector('[data-airw-dir]')?.value?.trim() || '';
+                state.waAiRewriteMsgId = '';
+                state.waBusyMsg = `AI rewriting ${m.senderName}'s message...`;
+                await renderIgApp();
+                try {
+                    const liveIg = await loadIgData();
+                    const liveChat = resolveLiveWaChat(liveIg, chatId);
+                    if (!liveChat) throw new Error('Active WhatsApp chat could not be found.');
+                    await rewriteWaMessagesWithLLM(liveIg, liveChat, [m.id], dir);
+                    await saveIgData(liveIg);
+                    state.waBusyMsg = '';
+                    window.toastr?.success?.(`Rewrote ${m.senderName}'s message!`, 'WhatsApp');
+                    await renderIgApp();
+                } catch (err) {
+                    state.waBusyMsg = '';
+                    window.toastr?.error?.(String(err?.message || err), 'WhatsApp Rewrite');
+                    renderIgApp();
+                }
             });
             row.querySelectorAll('[data-act="react"]').forEach((rb) => {
                 rb.addEventListener('click', async () => {
@@ -12273,6 +13404,7 @@ function renderWhatsAppConversation(main, ig, chat, info, userInfo, settings) {
             });
             row.querySelector('[data-act="edit"]')?.addEventListener('click', () => {
                 state.waEditingMsgId = m.id;
+                state.waAiRewriteMsgId = '';
                 renderIgApp();
             });
             row.querySelector('[data-ed-cancel]')?.addEventListener('click', () => {
@@ -12281,7 +13413,7 @@ function renderWhatsAppConversation(main, ig, chat, info, userInfo, settings) {
             });
             row.querySelector('[data-ed-save]')?.addEventListener('click', async () => {
                 const nextTxt = row.querySelector('[data-ed-txt]').value.trim();
-                if (nextTxt) m.text = nextTxt;
+                if (nextTxt || m.sticker) m.text = nextTxt;
                 state.waEditingMsgId = '';
                 await saveIgData(ig);
                 renderIgApp();
@@ -12298,11 +13430,11 @@ function renderWhatsAppConversation(main, ig, chat, info, userInfo, settings) {
 
     if (state.waTypingChatId === chat.id) {
         const typingRow = document.createElement('div');
-        typingRow.className = 'crp-wa-msg-row out';
+        typingRow.className = `crp-wa-msg-row ${state.waTypingIsOut ? 'out' : 'in'}`;
         typingRow.innerHTML = `
             <div class="crp-wa-bubble crp-wa-typing-bubble">
                 <span class="crp-wa-typing-dots"><span></span><span></span><span></span></span>
-                <span class="crp-wa-typing-label">${escHtml(info.name)} is typing...</span>
+                <span class="crp-wa-typing-label">${escHtml(state.waTypingLabel || `${info.name} is typing...`)}</span>
             </div>
         `;
         msgWrap.appendChild(typingRow);
@@ -12315,6 +13447,10 @@ function renderWhatsAppConversation(main, ig, chat, info, userInfo, settings) {
     });
     const sendAsSel = view.querySelector('#crp-wa-send-as');
     sendAsSel.addEventListener('change', (e) => { state.waSendAsId = e.target.value; });
+    view.querySelector('#crp-wa-auto-reply-toggle')?.addEventListener('change', (e) => {
+        settings.waAutoReplyDm = Boolean(e.target.checked);
+        saveSettings();
+    });
 
     const voiceTray = view.querySelector('#crp-wa-voice-tray');
     view.querySelector('#crp-wa-voice-btn')?.addEventListener('click', () => {
@@ -12323,10 +13459,15 @@ function renderWhatsAppConversation(main, ig, chat, info, userInfo, settings) {
         if (!open) view.querySelector('#crp-wa-vn-transcript')?.focus();
     });
 
-    const doSend = async (imageDataUrl = '', voiceNotePayload = null) => {
+    view.querySelector('#crp-wa-sticker-btn')?.addEventListener('click', () => {
+        state.waShowStickerPicker = !state.waShowStickerPicker;
+        renderIgApp();
+    });
+
+    const doSend = async (imageDataUrl = '', voiceNotePayload = null, stickerPayload = null) => {
         const inp = view.querySelector('#crp-wa-input');
-        const text = voiceNotePayload ? '' : inp.value.trim();
-        if (!text && !imageDataUrl && !voiceNotePayload) return;
+        const text = (voiceNotePayload || stickerPayload) ? '' : inp.value.trim();
+        if (!text && !imageDataUrl && !voiceNotePayload && !stickerPayload) return;
         const asId = state.waSendAsId || '__char__';
         let senderMeta = { senderId: '__char__', senderName: info.name, isChar: true, isUser: false };
         if (asId === '__user__') {
@@ -12342,25 +13483,43 @@ function renderWhatsAppConversation(main, ig, chat, info, userInfo, settings) {
             text,
             imageDataUrl,
             voiceNote: voiceNotePayload,
+            sticker: stickerPayload,
             dayLabel: 'TODAY',
             timeLabel: formatWaClock(Date.now()),
             replyToId: replyTarget?.id || '',
             replyToSender: replyTarget?.senderName || '',
-            replyToText: replyTarget?.text?.slice(0, 120) || (replyTarget?.voiceNote ? '[Voice Note]' : ''),
-        }], { charName: info.name, userName: userInfo.name });
+            replyToText: replyTarget?.text?.slice(0, 120) || (replyTarget?.sticker ? formatWaStickerPreview(replyTarget.sticker) : (replyTarget?.voiceNote ? '[Voice Note]' : '')),
+        }], { charName: info.name, userName: userInfo.name, customStickers });
 
         inp.value = '';
         state.waComposerDraft = '';
         state.waReplyToId = '';
+        state.waShowStickerPicker = false;
         state.waScrollToBottom = true;
         await saveIgData(ig);
 
-        const shouldAutoReply = Boolean(senderMeta.isUser && chat.isUserDm && settings.waAutoReplyDm !== false);
+        // Live conversation auto-reply: works in ANY DM or Group no matter who you pretend to be (Her, You, or another member!)
+        const hasOtherParticipant = chat.type === 'dm'
+            ? true
+            : members.some((m) => m.id !== senderMeta.senderId && m.name.toLowerCase() !== senderMeta.senderName.toLowerCase());
+        const shouldAutoReply = Boolean(settings.waAutoReplyDm !== false && hasOtherParticipant);
         if (shouldAutoReply) {
             state.waTypingChatId = chat.id;
+            if (chat.type === 'group') {
+                state.waTypingLabel = 'Group members are typing...';
+                state.waTypingIsOut = false;
+            } else if (senderMeta.isChar) {
+                const other = members.find((m) => !m.isChar);
+                state.waTypingLabel = `${other?.name || chat.name} is typing...`;
+                state.waTypingIsOut = false;
+            } else {
+                state.waTypingLabel = `${info.name} is typing...`;
+                state.waTypingIsOut = true;
+            }
             await renderIgApp();
             try {
-                const replies = await triggerWaDmAutoReply(ig, chat, added[0] || { text, voiceNote: voiceNotePayload }, info, userInfo);
+                const sentPayload = added[0] || { ...senderMeta, text, voiceNote: voiceNotePayload, sticker: stickerPayload };
+                const replies = await triggerWaLiveReply(ig, chat, sentPayload, info, userInfo);
                 if (getCharInfo().id === expectedCharId && replies.length) {
                     const freshIg = await loadIgData();
                     const freshChat = freshIg.whatsapp?.chats?.find((c) => c.id === chat.id);
@@ -12374,6 +13533,7 @@ function renderWhatsAppConversation(main, ig, chat, info, userInfo, settings) {
                             charName: info.name,
                             userName: userInfo.name,
                             markUnread: !isViewingThis,
+                            customStickers: freshIg.whatsapp?.customStickers || [],
                         });
                         await saveIgData(freshIg);
                         if (pushed.length) {
@@ -12381,8 +13541,10 @@ function renderWhatsAppConversation(main, ig, chat, info, userInfo, settings) {
                             if (!isViewingThis) {
                                 const lastReply = pushed[pushed.length - 1];
                                 pushPhoneNotification({
-                                    title: `${info.name} (WhatsApp)`,
-                                    body: lastReply.voiceNote ? `🎤 Voice note (${lastReply.voiceNote.durationSec}s)` : lastReply.text,
+                                    title: `${lastReply.senderName || chat.name} (WhatsApp)`,
+                                    body: lastReply.voiceNote
+                                        ? `🎤 Voice note (${lastReply.voiceNote.durationSec}s)`
+                                        : (lastReply.sticker && !lastReply.text ? formatWaStickerPreview(lastReply.sticker) : lastReply.text),
                                     tab: 'whatsapp',
                                     chatId: chat.id,
                                 });
@@ -12391,15 +13553,100 @@ function renderWhatsAppConversation(main, ig, chat, info, userInfo, settings) {
                     }
                 }
             } catch (err) {
-                window.toastr?.warning?.(`DM auto-reply failed: ${err?.message || err}`, 'WhatsApp');
+                window.toastr?.warning?.(`Live reply failed: ${err?.message || err}`, 'WhatsApp');
             } finally {
-                if (state.waTypingChatId === chat.id) state.waTypingChatId = '';
+                if (state.waTypingChatId === chat.id) {
+                    state.waTypingChatId = '';
+                    state.waTypingLabel = '';
+                }
                 if (document.getElementById('crp-ig-backdrop')) await renderIgApp();
             }
         } else {
             renderIgApp();
         }
     };
+
+    // Sticker tray bindings
+    if (state.waShowStickerPicker) {
+        view.querySelectorAll('[data-stk-cat]').forEach((tabBtn) => {
+            tabBtn.addEventListener('click', () => {
+                state.waStickerCategory = tabBtn.dataset.stkCat || 'all';
+                renderIgApp();
+            });
+        });
+        view.querySelectorAll('[data-stk-id]').forEach((pickBtn) => {
+            pickBtn.addEventListener('click', async () => {
+                const stk = normalizeWaSticker(pickBtn.dataset.stkId, customStickers);
+                if (!stk) return;
+                await doSend('', null, stk);
+            });
+        });
+        view.querySelectorAll('[data-stk-del]').forEach((delBtn) => {
+            delBtn.addEventListener('click', async (ev) => {
+                ev.stopPropagation();
+                const delId = delBtn.dataset.stkDel;
+                ig.whatsapp.customStickers = (ig.whatsapp.customStickers || []).filter((s) => s.id !== delId);
+                await saveIgData(ig);
+                renderIgApp();
+            });
+        });
+        view.querySelector('#crp-wa-sticker-upload')?.addEventListener('change', async (e) => {
+            const file = e.target.files?.[0];
+            if (!file) return;
+            try {
+                const rawUrl = await fileToDataUrl(file);
+                const resized = typeof downscaleDataUrlForVision === 'function'
+                    ? await downscaleDataUrlForVision(rawUrl, 256, 0.85)
+                    : rawUrl;
+                const label = String(file.name || 'Sticker').replace(/\.[^.]+$/, '').slice(0, 24) || 'Sticker';
+                const created = normalizeWaCustomSticker({ id: uid('stk'), label, dataUrl: resized });
+                if (created) {
+                    if (!Array.isArray(ig.whatsapp.customStickers)) ig.whatsapp.customStickers = [];
+                    ig.whatsapp.customStickers.unshift(created);
+                    ig.whatsapp.customStickers = ig.whatsapp.customStickers.slice(0, 28);
+                    state.waStickerCategory = 'custom';
+                    await saveIgData(ig);
+                    window.toastr?.success?.(`Added custom sticker "${created.label}"!`, 'WhatsApp');
+                    renderIgApp();
+                }
+            } catch (err) {
+                window.toastr?.error?.(`Sticker upload failed: ${err?.message || err}`, 'WhatsApp');
+            }
+        });
+        view.querySelector('#crp-wa-stk-create')?.addEventListener('click', async () => {
+            const emoji = view.querySelector('#crp-wa-stk-emoji')?.value?.trim() || '🔥';
+            const topText = view.querySelector('#crp-wa-stk-top')?.value?.trim() || '';
+            const bottomText = view.querySelector('#crp-wa-stk-bot')?.value?.trim() || '';
+            if (!topText && !bottomText) {
+                window.toastr?.warning?.('Type a short caption for your sticker first.', 'WhatsApp');
+                return;
+            }
+            const palettes = [
+                { bg: 'linear-gradient(135deg,#4c1d95,#9333ea)', border: '#fde047', accent: '#fef08a' },
+                { bg: 'linear-gradient(135deg,#7c2d12,#ea580c)', border: '#fed7aa', accent: '#fff7ed' },
+                { bg: 'linear-gradient(135deg,#064e3b,#059669)', border: '#6ee7b7', accent: '#ecfdf5' },
+                { bg: 'linear-gradient(135deg,#831843,#db2777)', border: '#fbcfe8', accent: '#fdf2f8' },
+            ];
+            const pal = palettes[(ig.whatsapp.customStickers?.length || 0) % palettes.length];
+            const created = normalizeWaCustomSticker({
+                id: uid('stk'),
+                label: topText || bottomText,
+                emoji,
+                topText,
+                bottomText,
+                ...pal,
+            });
+            if (created) {
+                if (!Array.isArray(ig.whatsapp.customStickers)) ig.whatsapp.customStickers = [];
+                ig.whatsapp.customStickers.unshift(created);
+                ig.whatsapp.customStickers = ig.whatsapp.customStickers.slice(0, 28);
+                state.waStickerCategory = 'custom';
+                await saveIgData(ig);
+                window.toastr?.success?.(`Created sticker "${created.topText || created.bottomText}"!`, 'WhatsApp');
+                renderIgApp();
+            }
+        });
+    }
 
     view.querySelector('#crp-wa-vn-send')?.addEventListener('click', async () => {
         const tr = view.querySelector('#crp-wa-vn-transcript')?.value?.trim() || '';
@@ -13174,6 +14421,7 @@ function renderPlotTab(main, ig, settings) {
                     </div>
                     <div style="font-size:13px;font-weight:700;color:#f5f5f5;margin-top:4px;">${escHtml(stats.activeBeat.title)}</div>
                     ${stats.activeBeat.goal ? `<div style="font-size:12px;color:#d4d4d4;margin-top:2px;"><b>Goal:</b> ${escHtml(stats.activeBeat.goal)}</div>` : ''}
+                    ${stats.activeBeat.interaction ? `<div style="font-size:11px;color:#c4b5fd;margin-top:2px;"><b>✨ Interaction Upgrade:</b> ${escHtml(stats.activeBeat.interaction)}</div>` : ''}
                     ${stats.activeBeat.twist ? `<div style="font-size:11px;color:#f5b971;margin-top:2px;"><b>Spoiler / Twist:</b> ${escHtml(stats.activeBeat.twist)}</div>` : ''}
                     ${stats.activeBeat.trigger ? `<div style="font-size:11px;color:#93c5fd;margin-top:2px;"><b>Finishes when:</b> ${escHtml(stats.activeBeat.trigger)}</div>` : ''}
                     ${stats.nextBeat ? `<div style="font-size:11px;color:#8e8e8e;margin-top:4px;border-top:1px solid #262626;padding-top:4px;"><b>Next up:</b> [${escHtml(stats.nextBeat.act)}] ${escHtml(stats.nextBeat.title)}</div>` : ''}
@@ -13250,18 +14498,19 @@ function renderPlotTab(main, ig, settings) {
                     </select>
                 </div>
                 <div class="crp-row" style="flex-wrap:wrap;gap:6px;align-items:center;">
-                    <input type="file" id="crp-plot-jsonl-file" accept=".jsonl,.json,.txt" style="display:none;" />
-                    <button type="button" class="crp-btn crp-btn-sm" id="crp-plot-import-jsonl">📂 Import .jsonl Chat</button>
+                    <input type="file" id="crp-plot-jsonl-file" accept=".jsonl,.json,.txt" multiple style="display:none;" />
+                    <button type="button" class="crp-btn crp-btn-sm" id="crp-plot-import-jsonl" title="Select 1 or up to 20 .jsonl RP chat files in chronological order">📂 Import .jsonl (1–10+ RPs)</button>
+                    ${plot.importedChatDigest ? `<button type="button" class="crp-btn crp-btn-sm" id="crp-plot-append-jsonl" title="Append more .jsonl RP files to your loaded history">+ Add More .jsonl</button>` : ''}
                     <label class="crp-row" style="font-size:11px;cursor:pointer;gap:4px;">
                         <input type="checkbox" id="crp-plot-use-live-chat" ${plot.useLiveChat ? 'checked' : ''} />
                         Use current RP chat
                     </label>
-                    ${plot.importedChatDigest ? `<button type="button" class="crp-btn crp-btn-danger crp-btn-sm" id="crp-plot-clear-jsonl">✕ Clear .jsonl</button>` : ''}
+                    ${plot.importedChatDigest ? `<button type="button" class="crp-btn crp-btn-danger crp-btn-sm" id="crp-plot-clear-jsonl">✕ Clear</button>` : ''}
                 </div>
                 <div id="crp-plot-jsonl-info" style="font-size:11px;color:${plot.importedChatDigest ? '#8bf0b3' : '#9ca3af'};">
                     ${plot.importedChatDigest
-                        ? `✓ Loaded ${plot.importedChatCount} msgs from ${escHtml(plot.importedChatLabel || 'chat.jsonl')} — ready to plot &amp; enhance!`
-                        : 'Import any SillyTavern / TauriTavern .jsonl chat export (or check "Use current RP chat") to extract its story arc for replay &amp; enhancement.'}
+                        ? `✓ Loaded ${plot.importedChatFiles?.length > 1 ? `${plot.importedChatFiles.length} RP files · ` : ''}${plot.importedChatCount} msgs${plot.importedChatChapters?.length > 1 ? ` across ${plot.importedChatChapters.length} chapters` : ''} (${escHtml(plot.importedChatLabel || 'chat.jsonl')}) — ready for long-arc replay &amp; interaction enhancement!`
+                        : 'Select 1 or multiple SillyTavern / TauriTavern .jsonl RP chats (up to 10+ RPs!) to replay &amp; elevate their interactions into a full long-form arc.'}
                 </div>
             </div>
 
@@ -13269,12 +14518,17 @@ function renderPlotTab(main, ig, settings) {
                 <label class="crp-row" style="font-size:12px;gap:6px;">
                     Beats
                     <select class="crp-select" id="crp-plot-count" style="width:auto;padding:4px 8px;font-size:12px;">
+                        <option value="auto" ${String(plot.targetBeatCount) === 'auto' ? 'selected' : ''}>Auto-scale from RP history</option>
                         <option value="match" ${String(plot.targetBeatCount) === 'match' ? 'selected' : ''}>Match my beats</option>
-                        <option value="4" ${String(plot.targetBeatCount) === '4' ? 'selected' : ''}>4 beats</option>
-                        <option value="6" ${!plot.targetBeatCount || String(plot.targetBeatCount) === '6' ? 'selected' : ''}>6 beats</option>
+                        <option value="6" ${!plot.targetBeatCount || String(plot.targetBeatCount) === '6' ? 'selected' : ''}>6 beats (Short)</option>
                         <option value="8" ${String(plot.targetBeatCount) === '8' ? 'selected' : ''}>8 beats</option>
-                        <option value="10" ${String(plot.targetBeatCount) === '10' ? 'selected' : ''}>10 beats</option>
-                        <option value="12" ${String(plot.targetBeatCount) === '12' ? 'selected' : ''}>12 beats</option>
+                        <option value="12" ${String(plot.targetBeatCount) === '12' ? 'selected' : ''}>12 beats (Standard)</option>
+                        <option value="16" ${String(plot.targetBeatCount) === '16' ? 'selected' : ''}>16 beats (2 Chapters)</option>
+                        <option value="20" ${String(plot.targetBeatCount) === '20' ? 'selected' : ''}>20 beats (2 Chapters)</option>
+                        <option value="24" ${String(plot.targetBeatCount) === '24' ? 'selected' : ''}>24 beats (3 Chapters)</option>
+                        <option value="30" ${String(plot.targetBeatCount) === '30' ? 'selected' : ''}>30 beats (Long RP)</option>
+                        <option value="40" ${String(plot.targetBeatCount) === '40' ? 'selected' : ''}>40 beats (Epic Multi-RP)</option>
+                        <option value="50" ${String(plot.targetBeatCount) === '50' ? 'selected' : ''}>50 beats (Saga)</option>
                     </select>
                 </label>
                 <button type="button" class="crp-btn crp-btn-ig" id="crp-plot-generate" style="flex:1;">✨ AI Structure Plot (Active Preset)</button>
@@ -13284,14 +14538,15 @@ function renderPlotTab(main, ig, settings) {
         <div class="crp-ig-card">
             <div class="crp-ig-card-title">
                 <span>📋 Story Beats Timeline (Edit with AI or Manually)</span>
-                <span style="font-size:11px;color:#8e8e8e;">${stats.total} total</span>
+                <span style="font-size:11px;color:#8e8e8e;">${stats.total}/${MAX_PLOT_BEATS} beats</span>
             </div>
             ${stats.total ? `
                 <div style="border:1px solid #2b2b34;border-radius:8px;padding:8px;background:#141418;display:flex;flex-direction:column;gap:6px;margin-bottom:6px;">
-                    <div style="font-size:11px;font-weight:700;color:#c4b5fd;">🪄 AI Edit Whole Plot (Keeps your progress &amp; preset priority)</div>
-                    <div class="crp-row" style="gap:6px;">
-                        <input class="crp-input" id="crp-plot-ai-edit-input" style="flex:1;font-size:12px;" placeholder="e.g. Make Act 2 slower burn &amp; spicier, add a jealousy scene before the climax, keep Beat 1..." />
+                    <div style="font-size:11px;font-weight:700;color:#c4b5fd;">🪄 AI Edit or Extend Long Arc (Keeps your progress &amp; preset priority)</div>
+                    <div class="crp-row" style="gap:6px;flex-wrap:wrap;">
+                        <input class="crp-input" id="crp-plot-ai-edit-input" style="flex:1;min-width:160px;font-size:12px;" placeholder="Edit existing arc OR guide the next 6 beats (e.g. deeper slow-burn banter, clinic trip)..." />
                         <button type="button" class="crp-btn crp-btn-primary crp-btn-sm" id="crp-plot-ai-edit-btn">🪄 AI Edit</button>
+                        <button type="button" class="crp-btn crp-btn-sm" id="crp-plot-extend-btn" ${stats.total >= MAX_PLOT_BEATS ? 'disabled' : ''} title="Seamlessly append 6 more continuation beats after Beat #${stats.total}">➕ Extend (+6)</button>
                     </div>
                 </div>
             ` : ''}
@@ -13338,7 +14593,7 @@ function renderPlotTab(main, ig, settings) {
     bindPlotTextField('#crp-plot-premise', 'premise');
     bindPlotTextField('#crp-plot-endgame', 'endgame');
     wrap.querySelector('#crp-plot-count')?.addEventListener('change', (e) => {
-        plot.targetBeatCount = e.target.value === 'match' ? 'match' : (Number(e.target.value) || 6);
+        plot.targetBeatCount = normalizePlotTargetBeatCount(e.target.value);
         persistPlot(false);
     });
     wrap.querySelector('#crp-plot-replay-mode').addEventListener('change', (e) => { plot.replayMode = e.target.value; persistPlot(false); });
@@ -13354,24 +14609,58 @@ function renderPlotTab(main, ig, settings) {
     });
 
     const jsonlFileInput = wrap.querySelector('#crp-plot-jsonl-file');
-    wrap.querySelector('#crp-plot-import-jsonl').addEventListener('click', () => jsonlFileInput.click());
+    let jsonlAppendMode = false;
+    wrap.querySelector('#crp-plot-import-jsonl').addEventListener('click', () => {
+        jsonlAppendMode = false;
+        jsonlFileInput.click();
+    });
+    wrap.querySelector('#crp-plot-append-jsonl')?.addEventListener('click', () => {
+        jsonlAppendMode = true;
+        jsonlFileInput.click();
+    });
     jsonlFileInput.addEventListener('change', async (e) => {
-        const file = e.target.files?.[0];
-        if (!file) return;
+        const pickedFiles = Array.from(e.target.files || []);
+        if (!pickedFiles.length) return;
         try {
-            const rawText = await file.text();
-            const parsed = parseChatHistoryJsonl(rawText, { maxChars: 6000 });
-            plot.importedChatLabel = file.name;
-            plot.importedChatCount = parsed.messageCount;
-            plot.importedChatDigest = parsed.digest;
+            const newEntries = [];
+            for (const f of pickedFiles) {
+                const rawText = await f.text();
+                newEntries.push({ name: f.name, rawText });
+            }
+            const parsedNew = parseMultipleChatHistoriesJsonl(newEntries, { maxChars: 14000, combinedMaxChars: 16000 });
+            if (jsonlAppendMode && Array.isArray(plot.importedChatFiles) && plot.importedChatFiles.length) {
+                const mergedFiles = [...plot.importedChatFiles, ...parsedNew.files].slice(0, 20);
+                const mergedChapters = [...(Array.isArray(plot.importedChatChapters) ? plot.importedChatChapters : []), ...parsedNew.chapters].slice(0, 24);
+                const totalMsgs = mergedFiles.reduce((acc, f) => acc + (Number(f.messageCount) || 0), 0);
+                const perPreview = Math.max(550, Math.floor(16000 / Math.max(1, mergedFiles.length)) - 60);
+                plot.importedChatFiles = mergedFiles;
+                plot.importedChatChapters = mergedChapters;
+                plot.importedChatCount = totalMsgs;
+                plot.importedChatLabel = `${mergedFiles.length} RP files (${mergedFiles[0].name} … ${mergedFiles[mergedFiles.length - 1].name})`;
+                plot.importedChatDigest = mergedFiles.map((f, i) => `=== [RP #${i + 1}: ${f.name} (${f.messageCount} msgs)] ===\n${f.digest.slice(0, perPreview)}`).join('\n\n');
+            } else {
+                plot.importedChatFiles = parsedNew.files;
+                plot.importedChatChapters = parsedNew.chapters;
+                plot.importedChatLabel = parsedNew.label;
+                plot.importedChatCount = parsedNew.messageCount;
+                plot.importedChatDigest = parsedNew.digest;
+            }
             if (!plot.replayMode || plot.replayMode === 'fresh') plot.replayMode = 'enhance';
-            plot.lastSyncSummary = `Imported ${parsed.messageCount} messages from ${file.name} (${parsed.sampledCount} key turns sampled across full arc).`;
+            if ((plot.importedChatFiles.length > 1 || plot.importedChatCount > 60) && String(plot.targetBeatCount || '6') === '6') {
+                plot.targetBeatCount = 'auto';
+            }
+            const recommended = recommendPlotBeatCount({
+                messageCount: plot.importedChatCount,
+                fileCount: plot.importedChatFiles.length,
+            });
+            plot.lastSyncSummary = `Loaded ${plot.importedChatFiles.length} RP file${plot.importedChatFiles.length === 1 ? '' : 's'} (${plot.importedChatCount} msgs across ${plot.importedChatChapters.length} chapters — auto-recommended ~${recommended} beats).`;
             await persistPlot(true);
-            window.toastr?.success?.(`Loaded ${parsed.messageCount} messages from ${file.name}`, 'Plot Director');
+            window.toastr?.success?.(`Loaded ${plot.importedChatFiles.length} RP file(s) · ${plot.importedChatCount} messages`, 'Plot Director');
         } catch (err) {
             statusEl.textContent = `Could not import chat history: ${err?.message || err}`;
             statusEl.className = 'crp-status err';
         } finally {
+            jsonlAppendMode = false;
             e.target.value = '';
         }
     });
@@ -13379,6 +14668,8 @@ function renderPlotTab(main, ig, settings) {
         plot.importedChatLabel = '';
         plot.importedChatCount = 0;
         plot.importedChatDigest = '';
+        plot.importedChatFiles = [];
+        plot.importedChatChapters = [];
         await persistPlot(true);
     });
 
@@ -13393,17 +14684,25 @@ function renderPlotTab(main, ig, settings) {
         const useExistingEl = wrap.querySelector('#crp-plot-use-existing');
         const useExistingBeats = useExistingEl ? Boolean(useExistingEl.checked) : false;
         const countRaw = wrap.querySelector('#crp-plot-count').value;
-        const beatCount = countRaw === 'match' ? 'match' : (Number(countRaw) || 6);
-        plot.targetBeatCount = beatCount;
+        const beatCount = (countRaw === 'match' || countRaw === 'auto') ? countRaw : (Number(countRaw) || 6);
+        plot.targetBeatCount = normalizePlotTargetBeatCount(beatCount);
 
         let chatDigest = plot.importedChatDigest || '';
+        let chatChapters = Array.isArray(plot.importedChatChapters) ? [...plot.importedChatChapters] : [];
         let chatLabel = plot.importedChatLabel || '';
+        let totalChatCount = plot.importedChatCount || 0;
         if (plot.useLiveChat) {
-            const live = getLiveChatPlotDigest(chatDigest ? 2600 : 6000);
+            const live = getLiveChatPlotDigest(chatDigest ? 3200 : 8000);
             if (live.digest) {
                 chatDigest = chatDigest
-                    ? `${chatDigest.slice(0, 3400)}\n\n[CURRENT LIVE RP CHAT (${live.messageCount} msgs)]\n${live.digest}`
+                    ? `${chatDigest.slice(0, 6000)}\n\n[CURRENT LIVE RP CHAT (${live.messageCount} msgs)]\n${live.digest}`
                     : live.digest;
+                chatChapters.push({
+                    label: `Current Live RP Chat (${live.messageCount} msgs)`,
+                    messageCount: live.messageCount,
+                    digest: live.digest,
+                });
+                totalChatCount += live.messageCount;
                 chatLabel = chatLabel ? `${chatLabel} + Current RP Chat` : `Current RP Chat (${live.messageCount} msgs)`;
             }
         }
@@ -13424,16 +14723,26 @@ function renderPlotTab(main, ig, settings) {
                 existingBeats: plot.beats,
                 useExistingBeats,
                 matchUserBeatsCount: countRaw === 'match',
+                autoScaleCount: countRaw === 'auto',
                 chatHistoryDigest: chatDigest,
+                chatHistoryChapters: chatChapters,
                 chatHistoryLabel: chatLabel,
+                importedChatCount: totalChatCount,
+                importedFileCount: plot.importedChatFiles?.length || (chatDigest ? 1 : 0),
                 replayMode: plot.replayMode,
+                onProgress: ({ batchIndex, totalBatches, beatsSoFar, targetCount }) => {
+                    if (totalBatches > 1) {
+                        btn.textContent = `Chapter ${batchIndex}/${totalBatches}...`;
+                        statusEl.textContent = `Structuring long arc — Chapter ${batchIndex}/${totalBatches} (${beatsSoFar}/${targetCount} beats built so far)...`;
+                    }
+                },
             });
             plot.title = generated.title || plot.title;
             plot.beats = generated.beats;
-            const summaryBits = [`Structured ${generated.beats.length} beats`];
+            const summaryBits = [`Structured ${generated.beats.length} beats${generated.batchesRun > 1 ? ` across ${generated.batchesRun} chapters` : ''}`];
             if (generated.usedSeedBeatsCount) summaryBits.push(`using all ${generated.usedSeedBeatsCount} of your beats`);
             if (generated.usedChatHistory) summaryBits.push(`from ${chatLabel || 'chat history'} (${plot.replayMode})`);
-            plot.lastSyncSummary = `${summaryBits.join(' ')} — synced to RP chat! Edit manually or with AI below.`;
+            plot.lastSyncSummary = `${summaryBits.join(' ')} — synced to RP chat! Edit or extend below.`;
             await persistPlot(true);
             window.toastr?.success?.(`Plot structured (${generated.beats.length} beats)!`, 'Plot Director');
         } catch (err) {
@@ -13471,6 +14780,29 @@ function renderPlotTab(main, ig, settings) {
         } finally {
             btn.disabled = false;
             btn.textContent = '🪄 AI Edit';
+        }
+    });
+
+    wrap.querySelector('#crp-plot-extend-btn')?.addEventListener('click', async (e) => {
+        const btn = e.currentTarget;
+        const inputEl = wrap.querySelector('#crp-plot-ai-edit-input');
+        const direction = inputEl?.value?.trim() || '';
+        btn.disabled = true;
+        btn.textContent = 'Extending...';
+        statusEl.textContent = `Generating 6 new continuation beats after Beat #${plot.beats.length}...`;
+        statusEl.className = 'crp-status';
+        try {
+            const extRes = await extendPlotArcWithLLM(plot, 6, direction);
+            plot.beats = extRes.beats;
+            plot.lastSyncSummary = `Extended arc with +${extRes.addedBeats.length} beats (now ${extRes.beats.length} total) — synced to RP chat.`;
+            await persistPlot(true);
+            window.toastr?.success?.(`Added +${extRes.addedBeats.length} beats (total ${extRes.beats.length})!`, 'Plot Director');
+        } catch (err) {
+            statusEl.textContent = `Extend arc failed: ${err?.message || err}`;
+            statusEl.className = 'crp-status err';
+        } finally {
+            btn.disabled = false;
+            btn.textContent = '➕ Extend (+6)';
         }
     });
 
@@ -13546,6 +14878,9 @@ function renderPlotTab(main, ig, settings) {
                 </div>
                 <label class="crp-label" style="font-size:11px;">Scene Goal
                     <textarea class="crp-textarea" data-field="goal" style="min-height:42px;font-size:12px;" placeholder="What needs to happen in this beat...">${escHtml(beat.goal)}</textarea>
+                </label>
+                <label class="crp-label" style="font-size:11px;">✨ Interaction &amp; Chemistry Upgrade (how the live scene plays out)
+                    <input class="crp-input" data-field="interaction" style="font-size:11px;" value="${escHtml(beat.interaction || '')}" placeholder="e.g. Slow-burn teasing, guarded eye contact, unspoken jealousy, playful push-pull..." />
                 </label>
                 <div class="crp-row" style="gap:6px;">
                     <label class="crp-label" style="flex:1;font-size:11px;">Spoiler / Twist
@@ -13807,7 +15142,7 @@ function renderSettingsTab(main, ig, settings) {
 
         <div class="crp-ig-card">
             <div class="crp-ig-card-title">
-                <span>⚡ Token Economy &amp; Anti-Spoiler Engine</span>
+                <span>⚡ Token Economy, Anti-Spoiler &amp; API Cost Estimator</span>
                 <button type="button" class="crp-btn crp-btn-sm" id="crp-ig-token-reset" title="Reset session token usage counters">↺ Reset</button>
             </div>
             <label class="crp-label">Token Economy Mode (deduplicates prompts &amp; optimizes KV cache)
@@ -13821,7 +15156,24 @@ function renderSettingsTab(main, ig, settings) {
                 <input type="checkbox" id="crp-ig-s-hide-spoilers" ${settings.plotHideSpoilers !== false ? 'checked' : ''} />
                 Hide future Plot spoilers &amp; spoiler-tagged lorebook entries from RP &amp; social apps (prevents premature twists &amp; irrelevant user-character mentions)
             </label>
+            <label class="crp-label">API Pricing Model (estimates your session &amp; Main RP reply cost)
+                <select class="crp-select" id="crp-ig-s-pricing-preset">
+                    ${API_PRICING_PRESETS.map((p) => `<option value="${escHtml(p.id)}" ${(settings.apiPricingPreset || 'gemini_2_5_flash') === p.id ? 'selected' : ''}>${escHtml(p.label)}</option>`).join('')}
+                </select>
+            </label>
+            <div class="crp-cost-rates-row" id="crp-ig-custom-rates">
+                <label class="crp-label" style="flex:1;">Input $/1M
+                    <input type="number" step="0.01" min="0" class="crp-input" id="crp-ig-s-rate-in" value="${escHtml(getActivePricingRates(settings).inputPer1M)}" />
+                </label>
+                <label class="crp-label" style="flex:1;">Cached $/1M
+                    <input type="number" step="0.005" min="0" class="crp-input" id="crp-ig-s-rate-cached" value="${escHtml(getActivePricingRates(settings).cachedPer1M)}" />
+                </label>
+                <label class="crp-label" style="flex:1;">Output $/1M
+                    <input type="number" step="0.01" min="0" class="crp-input" id="crp-ig-s-rate-out" value="${escHtml(getActivePricingRates(settings).outputPer1M)}" />
+                </label>
+            </div>
             <div class="crp-token-stats-bar" id="crp-ig-token-stats"></div>
+            <div class="crp-cost-estimate-box" id="crp-ig-rp-cost-box"></div>
         </div>
 
         <div class="crp-ig-card">
@@ -14244,19 +15596,75 @@ function renderSettingsTab(main, ig, settings) {
     });
     const renderTokenStats = () => {
         const el = wrap.querySelector('#crp-ig-token-stats');
-        if (!el) return;
+        const costEl = wrap.querySelector('#crp-ig-rp-cost-box');
         const st = state.tokenUsageStats || { calls: 0, promptTokens: 0, completionTokens: 0, cachedTokens: 0, lastSubsystem: '' };
         const cachePct = st.promptTokens > 0 ? Math.min(100, Math.round((st.cachedTokens / st.promptTokens) * 100)) : 0;
         const budget = getTokenBudget(settings);
-        el.innerHTML = `
-            <span class="crp-token-chip">Calls: <b>${Number(st.calls || 0).toLocaleString()}</b></span>
-            <span class="crp-token-chip">Prompt: <b>${Number(st.promptTokens || 0).toLocaleString()}t</b></span>
-            <span class="crp-token-chip">Out: <b>${Number(st.completionTokens || 0).toLocaleString()}t</b></span>
-            <span class="crp-token-chip ok">KV Cached: <b>${Number(st.cachedTokens || 0).toLocaleString()}t</b> (${cachePct}%)</span>
-            <span class="crp-token-chip">Cap: <b>${budget.loreMax}c</b> lore · <b>${budget.chatMsgs}</b> turns</span>
-        `;
+        const rates = getActivePricingRates(settings);
+        const sessionCost = estimateTokenCostUsd(st, rates);
+        if (el) {
+            el.innerHTML = `
+                <span class="crp-token-chip">Calls: <b>${Number(st.calls || 0).toLocaleString()}</b></span>
+                <span class="crp-token-chip">Prompt: <b>${Number(st.promptTokens || 0).toLocaleString()}t</b></span>
+                <span class="crp-token-chip">Out: <b>${Number(st.completionTokens || 0).toLocaleString()}t</b></span>
+                <span class="crp-token-chip ok">KV Cached: <b>${Number(st.cachedTokens || 0).toLocaleString()}t</b> (${cachePct}%)</span>
+                <span class="crp-token-chip cost">Session: <b>${escHtml(sessionCost.formatted)}</b>${sessionCost.savedByCacheUsd > 0 ? ` (saved ${escHtml(sessionCost.savedFormatted)})` : ''}</span>
+                <span class="crp-token-chip">Cap: <b>${budget.loreMax}c</b> lore · <b>${budget.chatMsgs}</b> turns</span>
+            `;
+        }
+        if (costEl) {
+            const rpEst = estimateMainRpTurnCost(getCtx(), ig, settings);
+            costEl.innerHTML = `
+                <div class="crp-cost-title">💰 Probable Main RP Reply Cost <span class="crp-muted">(${escHtml(rpEst.rates.label)})</span></div>
+                <div class="crp-cost-grid">
+                    <div class="crp-cost-stat">
+                        <span class="crp-cost-k">1st Turn (Uncached)</span>
+                        <strong class="crp-cost-v">${escHtml(rpEst.uncachedFormatted)}</strong>
+                    </div>
+                    <div class="crp-cost-stat hi">
+                        <span class="crp-cost-k">Next Reply (~80% KV Cache)</span>
+                        <strong class="crp-cost-v">${escHtml(rpEst.cachedFormatted)}</strong>
+                    </div>
+                    <div class="crp-cost-stat">
+                        <span class="crp-cost-k">100 RP Replies (Cached)</span>
+                        <strong class="crp-cost-v">${escHtml(rpEst.per100CachedFormatted)}</strong>
+                    </div>
+                </div>
+                <div class="crp-cost-sub">
+                    Based on ~<b>${rpEst.estimatedInputTokens.toLocaleString()}</b> input tokens (preset + card + ${rpEst.chatTurns} RP turns + <b>${rpEst.extensionInjectionTokens.toLocaleString()}t</b> extension injection) &amp; ~<b>${rpEst.estimatedOutputTokens}</b> output tokens/reply.
+                </div>
+            `;
+        }
     };
     renderTokenStats();
+    const syncRateInputsFromPreset = () => {
+        const r = getActivePricingRates(settings);
+        const inEl = wrap.querySelector('#crp-ig-s-rate-in');
+        const caEl = wrap.querySelector('#crp-ig-s-rate-cached');
+        const outEl = wrap.querySelector('#crp-ig-s-rate-out');
+        if (inEl) inEl.value = String(r.inputPer1M);
+        if (caEl) caEl.value = String(r.cachedPer1M);
+        if (outEl) outEl.value = String(r.outputPer1M);
+    };
+    wrap.querySelector('#crp-ig-s-pricing-preset')?.addEventListener('change', (e) => {
+        settings.apiPricingPreset = String(e.target.value || 'gemini_2_5_flash');
+        if (settings.apiPricingPreset !== 'custom') syncRateInputsFromPreset();
+        saveSettings();
+        renderTokenStats();
+    });
+    const onCustomRateInput = () => {
+        settings.apiPricingPreset = 'custom';
+        const sel = wrap.querySelector('#crp-ig-s-pricing-preset');
+        if (sel) sel.value = 'custom';
+        settings.customInputRatePer1M = Math.max(0, Number(wrap.querySelector('#crp-ig-s-rate-in')?.value) || 0);
+        settings.customCachedRatePer1M = Math.max(0, Number(wrap.querySelector('#crp-ig-s-rate-cached')?.value) || 0);
+        settings.customOutputRatePer1M = Math.max(0, Number(wrap.querySelector('#crp-ig-s-rate-out')?.value) || 0);
+        saveSettings();
+        renderTokenStats();
+    };
+    wrap.querySelector('#crp-ig-s-rate-in')?.addEventListener('input', onCustomRateInput);
+    wrap.querySelector('#crp-ig-s-rate-cached')?.addEventListener('input', onCustomRateInput);
+    wrap.querySelector('#crp-ig-s-rate-out')?.addEventListener('input', onCustomRateInput);
     wrap.querySelector('#crp-ig-s-token-mode')?.addEventListener('change', (e) => {
         const v = String(e.target.value || 'balanced');
         settings.tokenEconomyMode = (v === 'ultra_lean' || v === 'full') ? v : 'balanced';
@@ -14268,6 +15676,7 @@ function renderSettingsTab(main, ig, settings) {
         settings.plotHideSpoilers = e.target.checked;
         saveSettings();
         syncExtensionPromptsToChat(ig);
+        renderTokenStats();
         renderPresetDiag();
     });
     wrap.querySelector('#crp-ig-token-reset')?.addEventListener('click', () => {
@@ -14492,7 +15901,7 @@ function init() {
         registerChatHook();
     });
     obs.observe(document.body, { childList: true, subtree: true });
-    console.log('[CharGram / ComfyUI Ref Picker] Loaded v3.21.0.');
+    console.log('[CharGram / ComfyUI Ref Picker] Loaded v3.23.0.');
 }
 
 if (document.readyState === 'loading') {
