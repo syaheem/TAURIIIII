@@ -3,15 +3,25 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
 import vm from 'node:vm';
+import { execFileSync } from 'node:child_process';
 import {
   buildDemoTauriPreset,
+  buildProfileScopedPayload,
   cleanJsonBlock,
+  extractChatCompletionUsage,
+  listAvailableConnectionProfiles,
   resolveLegacyV35Preset,
   resolvePresetSnapshot,
+  resolveSubsystemProfile,
+  shouldPrependContinuationPrefill,
   stripReasoningBlocks,
 } from './presetEngine';
 
-function loadPatchedExtensionFns(mockCtx: Record<string, unknown>, mockSettings: Record<string, unknown> = {}) {
+function loadPatchedExtensionFns(
+  mockCtx: Record<string, unknown>,
+  mockSettings: Record<string, unknown> = {},
+  extraGlobals: Record<string, unknown> = {},
+) {
   const indexPath = path.resolve(process.cwd(), 'index.js');
   const source = fs.readFileSync(indexPath, 'utf8');
 
@@ -22,6 +32,7 @@ function loadPatchedExtensionFns(mockCtx: Record<string, unknown>, mockSettings:
     },
     addEventListener: () => {},
     toastr: { success: () => {}, error: () => {}, info: () => {} },
+    ...((extraGlobals.window as Record<string, unknown>) || {}),
   };
   const mockDocument = {
     readyState: 'loading',
@@ -29,6 +40,7 @@ function loadPatchedExtensionFns(mockCtx: Record<string, unknown>, mockSettings:
     getElementById: () => null,
     querySelector: () => null,
     createElement: () => ({ style: {}, setAttribute: () => {}, appendChild: () => {}, addEventListener: () => {} }),
+    ...((extraGlobals.document as Record<string, unknown>) || {}),
   };
 
   const sandbox: Record<string, unknown> = {
@@ -37,6 +49,9 @@ function loadPatchedExtensionFns(mockCtx: Record<string, unknown>, mockSettings:
     console,
     setTimeout,
     clearTimeout,
+    setInterval,
+    clearInterval,
+    AbortController: typeof AbortController !== 'undefined' ? AbortController : undefined,
     URL,
     Date,
     Math,
@@ -50,11 +65,16 @@ function loadPatchedExtensionFns(mockCtx: Record<string, unknown>, mockSettings:
     Boolean,
     RegExp,
     Error,
+    SyntaxError,
+    TypeError,
     Promise,
     indexedDB: undefined,
     localStorage: { getItem: () => null, setItem: () => {} },
     jQuery: undefined,
+    ...extraGlobals,
   };
+  sandbox.window = mockWindow;
+  sandbox.document = mockDocument;
   sandbox.globalThis = sandbox;
 
   const instrumented = `${source}
@@ -68,6 +88,15 @@ function loadPatchedExtensionFns(mockCtx: Record<string, unknown>, mockSettings:
     extractPhotoVisualSummary,
     isLikelyRefusal,
     callLLM,
+    callDedicatedProfileLLM,
+    withTempClearedCrpExtensionPrompts,
+    getCurrentPresetMaxTokens,
+    shouldPrependContinuationPrefill,
+    finalizeLLMOutput,
+    getCharInfo,
+    handleChatReplyHook,
+    loadIgData,
+    saveIgData,
     stripReasoningBlocks,
     cleanJsonBlock,
     detectReasoningEnabled,
@@ -89,6 +118,12 @@ function loadPatchedExtensionFns(mockCtx: Record<string, unknown>, mockSettings:
     generateRandomReplyToCharComment,
     generateCommentArgumentThread,
     collectCommentChainContext,
+    computeDataUrlFingerprint,
+    normalizeRefAnalysisEntry,
+    buildMultiRefCompatibilityBlock,
+    buildGeometricFallbackRefAnalysis,
+    inspectReferenceImage,
+    inspectAllSelectedReferences,
     inspectReferenceFraming,
     REFERENCE_SUITABILITY_RULE,
     generateReactionsToUserPost,
@@ -101,14 +136,20 @@ function loadPatchedExtensionFns(mockCtx: Record<string, unknown>, mockSettings:
     prepareVisionImageDataUrl,
     isVisionSupportedImageUrl,
     extractChatCompletionText,
+    extractChatCompletionUsage,
     buildDirectChatCompletionVisionPayload,
     buildUploadedMediaRecord,
     isImageNotSeenResponse,
     isCommentEchoingDirection,
     buildAudienceAddressingRule,
+    listAvailableConnectionProfiles,
+    resolveSubsystemProfile,
+    buildProfileScopedPayload,
     LEGACY_NATURAL_PROSE_PROMPTS,
     LEGACY_NATURAL_PROSE_PROMPT_V3152,
+    LEGACY_NATURAL_PROSE_PROMPT_V316,
     LEGACY_IG_COMMENT_STYLE_PROMPTS,
+    LEGACY_IG_COMMENT_STYLE_PROMPT_V316,
     DEFAULT_NATURAL_PROSE_PROMPT,
     DEFAULT_IG_COMMENT_STYLE_PROMPT,
     getNaturalProseGuide,
@@ -119,6 +160,7 @@ function loadPatchedExtensionFns(mockCtx: Record<string, unknown>, mockSettings:
     setPlotBeatActive,
     markPlotBeatDone,
     buildPlotInjectionPrompt,
+    buildPhoneAwarenessPrompt,
     syncExtensionPromptsToChat,
     parseUserSeedBeats,
     buildChatHistoryPlotDigest,
@@ -129,6 +171,10 @@ function loadPatchedExtensionFns(mockCtx: Record<string, unknown>, mockSettings:
     evaluatePlotProgressFromChat,
     defaultWaData,
     normalizeWaData,
+    normalizeWaChat,
+    normalizeWaMessage,
+    normalizeWaVoiceNote,
+    isWaFamilyGroup,
     createWaGroup,
     createWaDm,
     upsertWaMember,
@@ -136,11 +182,25 @@ function loadPatchedExtensionFns(mockCtx: Record<string, unknown>, mockSettings:
     appendWaMessages,
     prependWaHistoryMessages,
     getWaUnreadTotal,
+    getVoiceWaveformHeights,
+    formatVoiceSeconds,
+    toggleWaVoicePlayback,
+    stopWaVoicePlayback,
+    normalizeNoteEntry,
+    sortNotesList,
+    generatePrivateNoteWithLLM,
+    triggerWaDmAutoReply,
     generateWhatsAppWorldWithLLM,
     generateWhatsAppGroupWithLLM,
     generateWhatsAppDmWithLLM,
     generateWhatsAppHistoryWithLLM,
     generateWhatsAppMemberWithLLM,
+    queueAndWait,
+    fetchWithTimeout,
+    escapeAttrValue,
+    isUserEditingInPhone,
+    updateIgNavBadgesInPlace,
+    renderSettingsTab,
     DEFAULT_SETTINGS,
     NEGATIVE_TURBO_PROMPT,
     NEGATIVE_DETAIL_PROMPT,
@@ -2807,6 +2867,997 @@ test('ACTUAL extension/index.js v3.16.0 polishes WhatsApp 1-group prompted creat
   assert.equal(migratedV316.prosePrompt, ext.DEFAULT_NATURAL_PROSE_PROMPT, 'v3.15.2 default prose prompt must auto-migrate to v3.16.0');
   mockCtx.extensionSettings.comfy_ref_picker.prosePrompt = 'Custom user RP prose instructions';
   assert.equal(ext.getSettings().prosePrompt, 'Custom user RP prose instructions', 'Custom prose prompt must never be overwritten');
+});
+
+function createMockIndexedDb(initialIgByChar: Record<string, any> = {}, initialImages: any[] = []) {
+  const igStore = new Map<string, any>(Object.entries(initialIgByChar));
+  const imgStore = new Map<string, any>(initialImages.map((im) => [im.id, im]));
+  const storeFor = (name: string) => (name === 'ig_data' ? igStore : imgStore);
+
+  const db = {
+    objectStoreNames: { contains: () => true },
+    transaction(storeName: string) {
+      const map = storeFor(storeName);
+      const tx: any = {
+        oncomplete: null,
+        onerror: null,
+        objectStore() {
+          return {
+            get(key: string) {
+              const req: any = { result: undefined, onsuccess: null, onerror: null };
+              queueMicrotask(() => {
+                const hit = map.get(key);
+                req.result = hit ? JSON.parse(JSON.stringify(hit)) : undefined;
+                req.onsuccess?.();
+              });
+              return req;
+            },
+            getAll() {
+              const req: any = { result: [], onsuccess: null, onerror: null };
+              queueMicrotask(() => {
+                req.result = Array.from(map.values()).map((v) => JSON.parse(JSON.stringify(v)));
+                req.onsuccess?.();
+              });
+              return req;
+            },
+            put(val: any) {
+              const key = storeName === 'ig_data' ? val.charId : val.id;
+              map.set(key, JSON.parse(JSON.stringify(val)));
+              const req: any = { result: key, onsuccess: null, onerror: null };
+              queueMicrotask(() => {
+                req.onsuccess?.();
+                tx.oncomplete?.();
+              });
+              return req;
+            },
+            delete(key: string) {
+              map.delete(key);
+              const req: any = { onsuccess: null, onerror: null };
+              queueMicrotask(() => {
+                req.onsuccess?.();
+                tx.oncomplete?.();
+              });
+              return req;
+            },
+          };
+        },
+      };
+      return tx;
+    },
+  };
+
+  return {
+    _igStore: igStore,
+    open() {
+      const req: any = { result: db, onupgradeneeded: null, onsuccess: null, onerror: null };
+      queueMicrotask(() => req.onsuccess?.());
+      return req;
+    },
+  };
+}
+
+test('v3.17.0 BUG-PD-01..05: Plot Director clears/restores crp_* prompts, scales max_tokens upward only, repairs JSON, avoids double-prefill, and guards group/clobber', async () => {
+  const demo = buildDemoTauriPreset();
+  const seenPromptsDuringQuiet: Array<Record<string, string>> = [];
+  const quietCalls: any[] = [];
+  const rawCalls: any[] = [];
+
+  const mockCtx: any = {
+    mainApi: 'openai',
+    name1: 'Syaheem',
+    name2: 'Alin',
+    characterId: 0,
+    characters: [{ name: 'Alin', avatar: 'alin.png', data: { description: 'Pharmacist in KL.' } }],
+    extensionSettings: {},
+    extensionPrompts: {
+      crp_prose_style: 'RP_PROSE_RULE_SHOULD_CLEAR',
+      crp_plot_director: 'OLD_PLOT_SHOULD_CLEAR',
+      crp_phone_awareness: 'PHONE_AWARENESS_SHOULD_CLEAR',
+      unrelated_ext: 'KEEP_UNRELATED',
+    },
+    saveSettingsDebounced: () => {},
+    getPresetManager: () => ({ getSelectedPresetName: () => demo.presetName }),
+    substituteParams: (s: string) => s,
+    chatCompletionSettings: {
+      preset_settings_openai: demo.presetName,
+      reasoning_effort: 'high',
+      openai_max_tokens: 1200,
+      assistant_prefill: '*She narrows her eyes*',
+      prompts: demo.prompts,
+      prompt_order: demo.prompt_order,
+    },
+    chat: [
+      { is_user: true, is_system: false, name: 'Syaheem', mes: 'CHAT_LEAK_SENTINEL_123' },
+    ],
+    generateQuietPrompt: async (opts: any) => {
+      quietCalls.push(opts);
+      seenPromptsDuringQuiet.push({ ...mockCtx.extensionPrompts });
+      return JSON.stringify({
+        title: 'Clinic Twist',
+        outline: [
+          { act: 'Act 1', title: 'Beat One', goal: 'Open door', twist: '', trigger: 'Entered' },
+          { act: 'Act 2', title: 'Beat Two', goal: 'Confrontation', twist: 'Secret note', trigger: 'Revealed' },
+          { act: 'Climax', title: 'Beat Three', goal: 'Resolution', twist: '', trigger: 'Resolved' },
+        ],
+      });
+    },
+    generateRaw: async (opts: any) => {
+      rawCalls.push(opts);
+      return JSON.stringify({
+        title: 'Fallback Arc',
+        story_beats: [
+          { act: 'Act 1', title: 'Fallback Beat', goal: 'Do thing', twist: '', trigger: 'Done' },
+        ],
+      });
+    },
+  };
+
+  const ext = loadPatchedExtensionFns(mockCtx, { useActivePreset: true, presetRoutingMode: 'native_first' });
+
+  // 1) Preserves native_first, temporarily clears crp_* during structuralOoc/strictJson, restores after, and scales responseLength >= 3200 upward
+  const outline = await ext.generatePlotOutlineWithLLM('Premise here', 'Endgame here', 3);
+  assert.equal(quietCalls.length, 1, 'native_first must call generateQuietPrompt first');
+  assert.equal(seenPromptsDuringQuiet[0].crp_prose_style, undefined);
+  assert.equal(seenPromptsDuringQuiet[0].crp_plot_director, undefined);
+  assert.equal(seenPromptsDuringQuiet[0].crp_phone_awareness, undefined);
+  assert.equal(seenPromptsDuringQuiet[0].unrelated_ext, 'KEEP_UNRELATED');
+  assert.equal(mockCtx.extensionPrompts.crp_prose_style, 'RP_PROSE_RULE_SHOULD_CLEAR');
+  assert.equal(mockCtx.extensionPrompts.crp_plot_director, 'OLD_PLOT_SHOULD_CLEAR');
+  assert.equal(mockCtx.extensionPrompts.crp_phone_awareness, 'PHONE_AWARENESS_SHOULD_CLEAR');
+  assert.equal(quietCalls[0].responseLength, 3200, 'Must lift responseLength to >= 3200 when reasoning is enabled and preset cap is 1200');
+  assert.equal(outline.beats.length, 3, 'Must accept outline alias key');
+
+  // Verify upward-only scaling NEVER lowers a larger preset max (e.g. 6000 > 3200 -> responseLength stays null)
+  mockCtx.chatCompletionSettings.openai_max_tokens = 6000;
+  mockCtx.generateQuietPrompt = async () => {
+    throw new Error('Force raw fallback');
+  };
+  const fallbackOutline = await ext.generatePlotOutlineWithLLM('Premise', 'Endgame', 3);
+  assert.equal(fallbackOutline.beats.length, 1, 'Must accept story_beats alias key');
+  assert.equal(rawCalls[0].responseLength, null, 'Must NEVER lower preset openai_max_tokens when 6000 > 3200');
+  const rawJoined = (rawCalls[0].prompt as Array<{ role: string; content: string }>).map((m) => m.content).join('\n');
+  assert.ok(!rawJoined.includes('CHAT_LEAK_SENTINEL_123'), 'generatePlotOutlineWithLLM must keep includeRecentChat: false');
+  assert.notEqual(
+    rawCalls[0].prompt[rawCalls[0].prompt.length - 1].role,
+    'assistant',
+    'strictJson fallback must NOT append RP assistant_prefill',
+  );
+  assert.ok(!rawJoined.includes('*She narrows her eyes*'), 'strictJson fallback must NOT leak RP assistant_prefill text');
+
+  // Also verify plot?.beats alias and throwing restoration on withTempClearedCrpExtensionPrompts
+  mockCtx.generateQuietPrompt = async () => JSON.stringify({
+    title: 'Nested Arc',
+    plot: { beats: [{ act: 'Act 1', title: 'Nested Beat', goal: 'G', twist: '', trigger: 'T' }] },
+  });
+  const nestedOutline = await ext.generatePlotOutlineWithLLM('Premise', '', 3);
+  assert.equal(nestedOutline.beats[0].title, 'Nested Beat');
+
+  await assert.rejects(
+    () => ext.withTempClearedCrpExtensionPrompts(mockCtx, true, async () => {
+      assert.equal(mockCtx.extensionPrompts.crp_prose_style, undefined);
+      throw new Error('boom');
+    }),
+    /boom/,
+  );
+  assert.equal(mockCtx.extensionPrompts.crp_prose_style, 'RP_PROSE_RULE_SHOULD_CLEAR');
+
+  // 2) cleanJsonBlock repair & shouldPrependContinuationPrefill (BUG-PD-02) in both presetEngine.ts and index.js
+  const repairCases = [
+    {
+      name: 'BOM + thinking + trailing comma + raw newline in string',
+      raw: `\uFEFF<think>plan</think>\`\`\`json\n{"title": "Line 1\nLine 2", "beats": [{"act": "Act 1",}],}\n\`\`\``,
+      check: (v: any) => v.title === 'Line 1\nLine 2' && v.beats.length === 1,
+    },
+    {
+      name: 'Bare top-level array',
+      raw: 'Here is array:\n[{"sender":"Alin","text":"ok",}]',
+      check: (v: any) => Array.isArray(v) && v[0].sender === 'Alin',
+    },
+    {
+      name: 'Truncated JSON object inside unclosed fence',
+      raw: '```json\n{"title":"Cut Arc","beats":[{"act":"Act 1","title":"One"},{"act":"Act 2","title":"Two"',
+      check: (v: any) => v.title === 'Cut Arc' && Array.isArray(v.beats) && v.beats.length === 2,
+    },
+  ];
+  for (const tc of repairCases) {
+    assert.ok(tc.check(cleanJsonBlock(tc.raw)), `presetEngine cleanJsonBlock failed: ${tc.name}`);
+    assert.ok(tc.check(ext.cleanJsonBlock(tc.raw)), `index.js cleanJsonBlock failed: ${tc.name}`);
+  }
+
+  assert.equal(shouldPrependContinuationPrefill('{"title":"My Arc"}', '{"title": "', true), false);
+  assert.equal(shouldPrependContinuationPrefill('[1, 2]', '{"title": "', true), false);
+  assert.equal(shouldPrependContinuationPrefill('My Arc", "beats": []}', '{"title": "', true), true);
+  assert.equal(ext.shouldPrependContinuationPrefill('{"title":"My Arc"}', '{"title": "', true), false);
+  const fin = ext.finalizeLLMOutput('{"title":"My Arc","beats":[]}', { strictJson: true, continuationPrefill: '{"title": "' });
+  assert.equal(fin.text, '{"title":"My Arc","beats":[]}');
+
+  // 3) getCharInfo groupId support, targetBeatCount persistence, string "85%" progress, and handleChatReplyHook clobber guard (BUG-PD-03..05)
+  const groupCtx: any = { groupId: '42', characterId: null, name2: '' };
+  const groupExt = loadPatchedExtensionFns(groupCtx, {});
+  assert.equal(groupExt.getCharInfo().id, 'group_42');
+  assert.equal(groupExt.getCharInfo().isGroup, true);
+
+  const normPlot = ext.normalizePlotData({ targetBeatCount: 'match', beats: [] });
+  assert.equal(normPlot.targetBeatCount, 'match');
+
+  // Verify handleChatReplyHook aborts save when characterId changes mid-await (clobber guard)
+  const seedBeatId = 'b_clobber_1';
+  const mockIdb = createMockIndexedDb({
+    'alin.png': {
+      charId: 'alin.png',
+      profile: { displayName: 'Alin', handle: 'alin', followers: 8000, profileVersion: 2 },
+      posts: [],
+      stories: [],
+      drafts: [],
+      notes: [],
+      plot: {
+        title: 'Test Arc',
+        autoTrackProgress: true,
+        beats: [{ id: seedBeatId, act: 'Act 1', title: 'Beat 1', goal: 'Talk', status: 'active', progress: 20, notes: '' }],
+      },
+      whatsapp: { chats: [] },
+    },
+    'other.png': {
+      charId: 'other.png',
+      profile: { displayName: 'Other', handle: 'other', followers: 500, profileVersion: 2 },
+      posts: [],
+      stories: [],
+      drafts: [],
+      notes: [],
+      plot: { title: 'Other Arc', beats: [] },
+      whatsapp: { chats: [] },
+    },
+  });
+  const clobberCtx: any = {
+    mainApi: 'openai',
+    name1: 'Syaheem',
+    name2: 'Alin',
+    characterId: 0,
+    characters: [
+      { name: 'Alin', avatar: 'alin.png', data: {} },
+      { name: 'Other', avatar: 'other.png', data: {} },
+    ],
+    chat: [{ is_user: false, is_system: false, name: 'Alin', mes: 'Done talking!' }],
+    extensionSettings: {},
+    chatCompletionSettings: { prompts: [{ identifier: 'main', enabled: true, content: 'Preset' }], prompt_order: [{ character_id: 100001, order: [{ identifier: 'main', enabled: true }] }] },
+    generateQuietPrompt: async () => {
+      // Simulate CHAT_CHANGED firing mid-await!
+      clobberCtx.characterId = 1;
+      clobberCtx.name2 = 'Other';
+      return '{"progress":"85%","completed":false,"summary":"Almost done"}';
+    },
+  };
+  const clobberExt = loadPatchedExtensionFns(clobberCtx, { useActivePreset: true, autoStatusEnabled: false }, { indexedDB: mockIdb });
+  clobberExt.state.replyCounter = 1; // next turn = 2 -> triggers autoTrackProgress
+  await clobberExt.handleChatReplyHook();
+  assert.equal(mockIdb._igStore.get('other.png').profile.followers, 500, 'Must NOT clobber newly selected character');
+  assert.equal(mockIdb._igStore.get('alin.png').plot.beats[0].progress, 20, 'Must abort stale save after CHAT_CHANGED');
+});
+
+test('v3.17.0 BUG-CG-02, BUG-WA-01, BUG-CF-03: Anti-echo random reply author, WhatsApp stranger kinship guard, and queueAndWait cancel safety', async () => {
+  const mockCtx: any = {
+    mainApi: 'openai',
+    name1: 'Syaheem',
+    name2: 'Alin',
+    characterId: 0,
+    characters: [{ name: 'Alin', avatar: 'alin.png', data: { description: 'Pharmacist.' } }],
+    chat: [],
+    extensionSettings: {},
+    chatCompletionSettings: {
+      prompts: [{ identifier: 'main', enabled: true, content: 'Preset' }],
+      prompt_order: [{ character_id: 100001, order: [{ identifier: 'main', enabled: true }] }],
+    },
+    generateQuietPrompt: async () =>
+      JSON.stringify({ author: 'alin', who: 'troll', text: 'eh calm down la' }),
+  };
+
+  let fetchCalls = 0;
+  const ext = loadPatchedExtensionFns(
+    mockCtx,
+    { useActivePreset: true },
+    {
+      fetch: async () => {
+        fetchCalls++;
+        throw new Error('fetch should not run when already cancelled');
+      },
+    },
+  );
+
+  // 1) BUG-CG-02: generateRandomReplyToCharComment rejects character handle echo
+  const post = {
+    id: 'p_echo',
+    caption: 'Shift done',
+    comments: [
+      { id: 'c1', author: 'troll_99', text: 'overnya', isChar: false, isUser: false },
+      { id: 'c2', author: 'alin', text: '@troll_99 diam la', isChar: true, isUser: false, replyToId: 'c1' },
+    ],
+  };
+  const randReply = await ext.generateRandomReplyToCharComment(post, post.comments[1], { handle: 'alin', displayName: 'Alin' });
+  assert.equal(randReply.author, 'troll_99', 'Must reject echoed character handle and keep opponentHandle');
+  assert.equal(randReply.isChar, false);
+
+  const orphanCharComment = { id: 'c_orphan', author: 'alin', text: 'Penat harini', isChar: true, isUser: false };
+  const orphanReply = await ext.generateRandomReplyToCharComment({ id: 'p2', caption: 'Hi', comments: [orphanCharComment] }, orphanCharComment, { handle: 'alin', displayName: 'Alin' });
+  assert.equal(orphanReply.author, 'netizen_comment', 'Must fall back to netizen_comment when LLM echoes charHandle with no parent');
+
+  // 2) BUG-WA-01: sanitizeStrangerKinship in non-family groups & non-user DMs vs preserved in user DM & family groups
+  let wa = ext.defaultWaData();
+  const workGroup = ext.createWaGroup(wa, {
+    name: 'Clinic Shift',
+    groupType: 'Work / Colleagues',
+    members: [{ name: 'Farah', role: 'Nurse' }],
+  }, { name: 'Alin' }, { name: 'Syaheem' }).chat;
+  ext.appendWaMessages(workGroup, [
+    {
+      sender: 'Farah',
+      text: 'Maklang datang lambat ke hari ni?',
+      voiceNote: { durationSec: 5, transcript: 'Eh Maklang tolong check stok' },
+    },
+  ], { charName: 'Alin', userName: 'Syaheem' });
+  assert.doesNotMatch(workGroup.messages[0].text, /mak\s*lang/i);
+  assert.doesNotMatch(workGroup.messages[0].voiceNote.transcript, /mak\s*lang/i);
+
+  ext.prependWaHistoryMessages(workGroup, [
+    { sender: 'Farah', text: 'Semalam Maklang lupa kunci pintu' },
+  ], { charName: 'Alin', userName: 'Syaheem' });
+  assert.doesNotMatch(workGroup.messages[0].text, /mak\s*lang/i);
+
+  const userDm = ext.createWaDm(wa, { name: 'Syaheem', isUserDm: true }, { name: 'Alin' }, { name: 'Syaheem' }).chat;
+  ext.appendWaMessages(userDm, [
+    { sender: 'Alin', isChar: true, text: 'Maklang baru sampai rumah ni Syaheem.' },
+  ], { charName: 'Alin', userName: 'Syaheem' });
+  assert.match(userDm.messages[0].text, /Maklang/);
+
+  const famGroup = ext.createWaGroup(wa, {
+    name: 'Family Kampung Group',
+    groupType: 'Family',
+    members: [{ name: 'Adik', role: 'Brother' }],
+  }, { name: 'Alin' }, { name: 'Syaheem' }).chat;
+  ext.appendWaMessages(famGroup, [
+    { sender: 'Adik', text: 'Maklang balik kampung minggu ni ke?' },
+  ], { charName: 'Alin', userName: 'Syaheem' });
+  assert.match(famGroup.messages[0].text, /Maklang/);
+
+  // 3) BUG-CF-03: queueAndWait preserves early activePollAbort=true and aborts before fetch
+  ext.state.activePollAbort = true;
+  await assert.rejects(
+    () => ext.queueAndWait('http://127.0.0.1:8188', {}, () => {}),
+    /Cancelled\./,
+  );
+  assert.equal(ext.state.activePollAbort, true, 'queueAndWait must NEVER reset activePollAbort');
+  assert.equal(fetchCalls, 0);
+});
+
+test('v3.17.0 R3 Reference Fidelity: multi-ref inspection (MAX_REFS=3), fingerprint invalidation on edit, compatibility constraints, and strict face freeze', async () => {
+  const visionCalls: any[] = [];
+  const promptCalls: any[] = [];
+  const mockCtx: any = {
+    mainApi: 'openai',
+    name1: 'Syaheem',
+    name2: 'Alin',
+    chat: [],
+    extensionSettings: {},
+    chatCompletionSettings: {
+      prompts: [{ identifier: 'main', enabled: true, content: 'Preset' }],
+      prompt_order: [{ character_id: 100001, order: [{ identifier: 'main', enabled: true }] }],
+    },
+    generateQuietPrompt: async (opts: any) => {
+      const q = String(opts.quietPrompt || '');
+      if (opts.quietImage) {
+        visionCalls.push(opts.quietImage);
+        return JSON.stringify({
+          shotScale: visionCalls.length === 1 ? 'waist_up' : 'close_up_selfie',
+          headOrientation: 'front-facing eye-level',
+          gazeDirection: 'direct eye contact into lens',
+          frozenExpression: 'calm closed-mouth gentle look',
+          compatibleAngles: 'eye-level chest-up or waist-up facing camera',
+          forbiddenAngles: 'rear view, 90-degree profile',
+        });
+      }
+      promptCalls.push(q);
+      if (q.includes('Return ONLY valid JSON')) {
+        return JSON.stringify({
+          idea: 'Holding iced latte at cafe table facing camera, soft smile',
+          caption: 'Kopi break lepas kerja kat Bangsar.',
+          location: 'Bangsar, KL',
+          format: 'post',
+          expression: 'identical',
+        });
+      }
+      return 'Change the background, lighting, pose, and outfit completely: place the woman from the reference images seated at a cafe holding an iced latte, soft smile, looking away. Keep her exact face, glasses, hair, and identity identical to the reference images.';
+    },
+  };
+
+  const ext = loadPatchedExtensionFns(mockCtx, { useActivePreset: true, useVisionCaptioning: true, strictFaceFreeze: true });
+  const ref1 = { id: 'r1', name: 'r1.png', dataUrl: 'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO7+8X0AAAAASUVORK5CYII=' };
+  const ref2 = { id: 'r2', name: 'r2.png', dataUrl: 'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==' };
+  const ref3 = { id: 'r3', name: 'r3.png', dataUrl: 'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAIAAAACCAYAAABytg0kAAAAEklEQVR42mNk+M9QzwAEjAwAAQcAAQ2f2gAAAAAASUVORK5CYII=' };
+  const ref4 = { id: 'r4', name: 'r4.png', dataUrl: 'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAIAAAACCAYAAABytg0kAAAAD0lEQVR42mNkgABGJAAAAB4AA4e6T3UAAAAASUVORK5CYII=' };
+  ext.state.library = [ref1, ref2, ref3, ref4];
+
+  // 1) Inspects up to MAX_REFS=3 BEFORE generatePostBundleWithGemma & generateImagePrompt
+  const bundle = await ext.generatePostBundleWithGemma('Afternoon iced latte', { refIds: ['r1', 'r2', 'r3', 'r4'] });
+  assert.equal(visionCalls.length, 3, 'Must inspect up to MAX_REFS=3 references before idea generation');
+  assert.ok(promptCalls[0].includes('REFERENCE COMPATIBILITY CONSTRAINTS (3 REFS'), 'Bundle idea prompt must receive 3-ref compatibility block');
+  assert.ok(promptCalls[0].includes('Shot Scale: close_up_selfie'), 'Must intersect tightest shot scale across refs');
+  assert.doesNotMatch(bundle.idea, /soft smile/i, 'strictFaceFreeze must strip expression mutation from idea');
+
+  // Second call with unchanged refs reuses cached refAnalysis without new Vision calls
+  const genPrompt = await ext.generateImagePrompt({ ideaText: bundle.idea, refCount: 3, refIds: ['r1', 'r2', 'r3'], sourceMode: 'ig' });
+  assert.equal(visionCalls.length, 3, 'Cached fingerprint must prevent duplicate Vision calls');
+  assert.ok(promptCalls[1].includes('calm closed-mouth gentle look'));
+  assert.doesNotMatch(genPrompt, /soft smile|looking away/i, 'Final prompt must strip subtle expression/gaze mutations');
+  assert.match(genPrompt, /Keep her exact face, glasses, hair, and identity identical to the reference images\./);
+  assert.match(genPrompt, /Keep her exact original facial expression, eyes, mouth, and head features 100% unchanged/);
+
+  // 2) Editing ref1 in state.editedDataUrls invalidates fingerprint cache and triggers fresh inspection
+  ext.state.editedDataUrls.r1 = 'data:image/png;base64,EDITED_PIXELS_AABBCCDD';
+  await ext.inspectReferenceImage(ref1);
+  assert.equal(visionCalls.length, 4, 'Edited image fingerprint change must invalidate cache');
+
+  // 3) Geometric fallback when Vision is disabled
+  const geoExt = loadPatchedExtensionFns(mockCtx, { useVisionCaptioning: false });
+  geoExt.state.library = [{ id: 'g1', name: 'g1.png', dataUrl: 'data:image/png;base64,AA==' }];
+  const geoRes = await geoExt.inspectAllSelectedReferences(['g1']);
+  assert.equal(geoRes.analyses.length, 1);
+  assert.match(geoRes.framings[0], /Geometric/i);
+
+  // 4) index.js buildWorkflow wires strictFaceFreeze negative boost
+  const wf = ext.buildWorkflow(['r1.png'], genPrompt, ext.getSettings(), { width: 896, height: 1120 }, { strictFaceFreeze: true });
+  assert.ok(wf['5'].inputs.negative_prompt.includes(ext.STRICT_FACE_FREEZE_NEGATIVE_BOOST));
+});
+
+test('v3.17.0 R4 Per-Subsystem Connection Profiles: lists profiles + modelTargets, builds payloads without mutation, unwraps errors, and captures cached_tokens', async () => {
+  const ccsCalls: any[] = [];
+  const sendReqCalls: any[] = [];
+  const quietCalls: any[] = [];
+
+  const mockCtx: any = {
+    mainApi: 'openai',
+    CONNECT_API_MAP: {
+      openrouter: { source: 'openrouter', selected: 'openrouter' },
+      kobold_tc: { source: 'koboldcpp', selected: 'textgenerationwebui', type: 'tc' },
+      chutes_custom: { source: 'custom', selected: 'custom' },
+    },
+    getPresetManager: () => ({
+      getSelectedPresetName: () => 'Active RP Preset',
+      getCompletionPresetByName: (name: string) =>
+        name === 'Light Side Preset' ? { temperature: 0.4, top_p: 0.85, openai_max_tokens: 900 } : null,
+    }),
+    chatCompletionSettings: {
+      preset_settings_openai: 'Active RP Preset',
+      custom_model: 'rp-main-model',
+      temperature: 0.9,
+      prompts: [{ identifier: 'main', enabled: true, content: 'RP Preset' }],
+      prompt_order: [{ character_id: 100001, order: [{ identifier: 'main', enabled: true }] }],
+    },
+    extensionSettings: {
+      connectionManager: {
+        selectedProfile: 'prof_rp',
+        profiles: [
+          {
+            id: 'prof_rp',
+            name: 'RP Main',
+            mode: 'cc',
+            api: 'openrouter',
+            model: 'google/gemma-4-31b',
+            'secret-id': 'sec_rp',
+          },
+          {
+            id: 'prof_wa',
+            name: 'WA Fast',
+            mode: 'cc',
+            api: 'chutes_custom',
+            model: 'gemma-4-27b',
+            'api-url': 'https://llm.chutes.ai/v1',
+            'custom-api-format': 'openai',
+            'secret-id': 'sec_wa',
+            preset: 'Light Side Preset',
+            zai_endpoint: 'https://api.z.ai/v1',
+          },
+          {
+            id: 'prof_tc',
+            name: 'Local Kobold TC',
+            mode: 'tc',
+            api: 'kobold_tc',
+            model: 'local-gguf',
+            'api-url': 'http://127.0.0.1:5001',
+          },
+        ],
+        modelTargets: [
+          {
+            kind: 'tauritavern.modelTarget',
+            id: 'mt_plot',
+            displayName: 'Plot Target',
+            chatCompletionSource: 'openrouter',
+            selectedItem: 'deepseek/deepseek-chat',
+            secretRef: { key: 'openrouter', id: 'sec_mt_plot' },
+          },
+        ],
+      },
+    },
+    generateQuietPrompt: async (opts: any) => {
+      quietCalls.push(opts);
+      return 'Active RP reply';
+    },
+    ConnectionManagerRequestService: {
+      sendRequest: async (profileId: string, promptOrMsgs: any, maxTokens: number, customOpts: any) => {
+        sendReqCalls.push({ profileId, promptOrMsgs, maxTokens, customOpts });
+        if (profileId === 'mt_plot') {
+          throw new Error('API request failed', { cause: new Error('Cause: upstream 429 rate limited') });
+        }
+        return {
+          choices: [{ message: { content: 'WhatsApp profile reply' } }],
+          usage: {
+            prompt_tokens: 1000,
+            completion_tokens: 40,
+            prompt_tokens_details: { cached_tokens: 768 },
+          },
+        };
+      },
+    },
+    ChatCompletionService: {
+      processRequest: async (payload: any, _opts: any, extractData: boolean) => {
+        ccsCalls.push({ payload, extractData });
+        return {
+          choices: [{ message: { content: '{"title":"Plot via CCS","beats":[]}' } }],
+          usage: {
+            prompt_tokens: 800,
+            completion_tokens: 60,
+            prompt_tokens_details: { cached_tokens: 512 },
+          },
+        };
+      },
+    },
+  };
+
+  // 1) Pure helpers in presetEngine.ts
+  const list = listAvailableConnectionProfiles(mockCtx);
+  assert.equal(list.length, 4);
+  assert.equal(list.find((p) => p.id === 'mt_plot')?.kind, 'modelTarget');
+  assert.equal(list.find((p) => p.id === 'mt_plot')?.secretId, 'sec_mt_plot');
+
+  const resActive = resolveSubsystemProfile(mockCtx, { connectionProfiles: { charGram: 'prof_rp' } }, 'charGram');
+  assert.equal(resActive.mode, 'active', 'Selecting the active profile must resolve to active mode');
+
+  const resWa = resolveSubsystemProfile(mockCtx, { connectionProfiles: { whatsapp: 'prof_wa' } }, 'whatsapp');
+  assert.equal(resWa.mode, 'dedicated');
+  const scopedWa = buildProfileScopedPayload(mockCtx, resWa.profile, [{ role: 'user', content: 'hi' }]);
+  assert.equal(scopedWa.mode, 'cc');
+  assert.equal(scopedWa.source, 'custom');
+  assert.equal(scopedWa.payload.custom_model, 'gemma-4-27b');
+  assert.equal(scopedWa.payload.secret_id, 'sec_wa');
+  assert.equal(scopedWa.payload.custom_url, 'https://llm.chutes.ai/v1');
+  assert.equal(scopedWa.payload.zai_endpoint, 'https://api.z.ai/v1');
+  assert.equal(scopedWa.payload.temperature, 0.4, 'Must read profile preset temp without mutating active settings');
+  assert.equal(mockCtx.chatCompletionSettings.temperature, 0.9);
+  assert.equal(mockCtx.extensionSettings.connectionManager.selectedProfile, 'prof_rp');
+
+  const resTc = resolveSubsystemProfile(mockCtx, { connectionProfiles: { vision: 'prof_tc' } }, 'vision');
+  const scopedTc = buildProfileScopedPayload(mockCtx, resTc.profile, [{ role: 'user', content: 'describe' }]);
+  assert.equal(scopedTc.isTextCompletion, true);
+  assert.equal(scopedTc.mode, 'tc');
+  assert.equal(scopedTc.payload.api_type, 'koboldcpp');
+
+  const usage = extractChatCompletionUsage({
+    usage: { prompt_tokens: 500, completion_tokens: 50, prompt_tokens_details: { cached_tokens: 320 } },
+  });
+  assert.equal(usage.cachedTokens, 320);
+
+  // 2) index.js callLLM routes whatsapp through ConnectionManagerRequestService and captures cached_tokens
+  const ext = loadPatchedExtensionFns(mockCtx, {
+    useActivePreset: true,
+    connectionProfiles: {
+      plotDirector: 'mt_plot',
+      whatsapp: 'prof_wa',
+      charGram: '',
+      imagePrompt: '',
+      vision: '',
+    },
+  });
+
+  const waOut = await ext.callLLM('System', 'Reply WA', 300, { subsystem: 'whatsapp', includeRecentChat: false });
+  assert.equal(waOut, 'WhatsApp profile reply');
+  assert.equal(sendReqCalls[0].profileId, 'prof_wa');
+  assert.equal(quietCalls.length, 0, 'Dedicated profile must NEVER hit generateQuietPrompt or bust RP cache');
+  assert.equal(ext.state.lastSubsystemRuns.whatsapp.cachedTokens, 768);
+
+  // 3) When ConnectionManagerRequestService throws wrapped Error('API request failed', { cause }), falls back to ChatCompletionService(extractData=false)
+  const plotOut = await ext.callLLM('System', 'Build plot', 400, { subsystem: 'plotDirector', strictJson: true, includeRecentChat: false });
+  assert.ok(plotOut.includes('Plot via CCS'));
+  assert.equal(ccsCalls[0].extractData, false, 'Must pass extractData=false to preserve usage.cached_tokens');
+  assert.equal(ext.state.lastSubsystemRuns.plotDirector.cachedTokens, 512);
+  assert.match(ext.state.lastSubsystemRuns.plotDirector.errorNote, /upstream 429 rate limited/);
+  assert.equal(mockCtx.extensionSettings.connectionManager.selectedProfile, 'prof_rp', 'Active selectedProfile must never change');
+
+  // When both services fail, unwrapped cause.message is surfaced
+  mockCtx.ChatCompletionService.processRequest = async () => {
+    throw new Error('CCS down');
+  };
+  mockCtx.ConnectionManagerRequestService.sendRequest = async () => {
+    throw new Error('API request failed', { cause: new Error('Real root cause: invalid secret_id') });
+  };
+  const extFail = loadPatchedExtensionFns(mockCtx, {
+    connectionProfiles: { plotDirector: 'mt_plot' },
+  });
+  await assert.rejects(
+    () => extFail.callLLM('Sys', 'User', 200, { subsystem: 'plotDirector', includeRecentChat: false }),
+    /Real root cause: invalid secret_id|CCS down/,
+  );
+});
+
+test('v3.17.0 R2 Malaysian Prose Migration, Phone Awareness KV-Guard, Private Notes, Voice Notes, UI Invariants & Bundle Sync', async () => {
+  const extPrompts: Record<string, { value: string; depth: number }> = {};
+  const awareCalls: string[] = [];
+
+  const mockCtx: any = {
+    mainApi: 'openai',
+    name1: 'Syaheem',
+    name2: 'Alin',
+    characterId: 0,
+    characters: [{ name: 'Alin', avatar: 'alin.png', data: { description: 'Pharmacist in KL.' } }],
+    chat: [{ is_user: false, is_system: false, name: 'Alin', mes: 'Penat betul harini.' }],
+    extensionSettings: {},
+    extension_prompt_types: { IN_CHAT: 1 },
+    extension_prompt_roles: { SYSTEM: 0 },
+    saveSettingsDebounced: () => {},
+    setExtensionPrompt: (key: string, value: string, _pos: number, depth: number) => {
+      extPrompts[key] = { value, depth };
+      if (key === 'crp_phone_awareness') awareCalls.push(value);
+    },
+    chatCompletionSettings: {
+      prompts: [{ identifier: 'main', enabled: true, content: 'Preset' }],
+      prompt_order: [{ character_id: 100001, order: [{ identifier: 'main', enabled: true }] }],
+    },
+    generateQuietPrompt: async (opts: any) => {
+      const q = String(opts.quietPrompt || '');
+      if (q.includes('private, unfiltered note')) {
+        return JSON.stringify({ title: 'Shift Tadi', mood: 'penat', body: 'Geram je dengan patient tadi, nasib baik Syaheem ada.' });
+      }
+      return JSON.stringify({
+        messages: [
+          {
+            sender: 'Alin',
+            isChar: true,
+            text: 'Jap eh baru habis shift ni',
+            voiceNote: { durationSec: 7, transcript: 'Penat gila weh hari ni' },
+          },
+        ],
+      });
+    },
+  };
+
+  const ext = loadPatchedExtensionFns(mockCtx, { useActivePreset: true });
+
+  // 1) v3.16.0 -> v3.17.0 auto-migration while keeping custom prompts intact
+  mockCtx.extensionSettings.comfy_ref_picker.prosePrompt = ext.LEGACY_NATURAL_PROSE_PROMPT_V316;
+  mockCtx.extensionSettings.comfy_ref_picker.igCommentStylePrompt = ext.LEGACY_IG_COMMENT_STYLE_PROMPT_V316;
+  const mig = ext.getSettings();
+  assert.equal(mig.prosePrompt, ext.DEFAULT_NATURAL_PROSE_PROMPT);
+  assert.equal(mig.igCommentStylePrompt, ext.DEFAULT_IG_COMMENT_STYLE_PROMPT);
+  assert.match(mig.prosePrompt, /Malaysian Malay \/ English \/ Manglish naturalness/i);
+  assert.match(mig.igCommentStylePrompt, /NATURAL MALAYSIAN MOBILE TYPING/i);
+
+  mockCtx.extensionSettings.comfy_ref_picker.prosePrompt = 'User custom Malaysian prose';
+  assert.equal(ext.getSettings().prosePrompt, 'User custom Malaysian prose');
+
+  // 2) Her Private Notes & buildPhoneAwarenessPrompt KV-cache determinism (<= 700 chars, no timestamps/counts)
+  const note = await ext.generatePrivateNoteWithLLM({ notes: [], posts: [], whatsapp: { chats: [] } }, 'after shift');
+  assert.equal(note.title, 'Shift Tadi');
+  assert.equal(note.source, 'ai');
+
+  const n1 = ext.normalizeNoteEntry({ id: 'n1', title: 'Secret', body: 'Long body '.repeat(60), pinned: true, updatedAt: 1000 });
+  const n2 = ext.normalizeNoteEntry({ id: 'n2', title: 'Other', body: 'Unpinned', pinned: false, updatedAt: 999999 });
+  const sorted = ext.sortNotesList([n2, n1]);
+  assert.equal(sorted[0].id, 'n1', 'Pinned notes must sort first');
+
+  const igObj: any = {
+    profile: { statusNote: 'Penat lepas shift', followers: 8123 },
+    posts: [{ caption: 'Kopi petang kat Bangsar', createdAt: Date.now() - 120000 }],
+    notes: sorted,
+    whatsapp: { chats: [{ name: 'Geng Klinik', messages: [{ senderName: 'Farah', text: 'Jom mamak', createdAt: Date.now() - 5000 }] }] },
+    plot: ext.defaultPlotData(),
+  };
+  const awareA = ext.buildPhoneAwarenessPrompt(igObj, { name: 'Alin' });
+  igObj.profile.followers = 8999; // follower count must NOT change awareness prompt
+  const awareB = ext.buildPhoneAwarenessPrompt(igObj, { name: 'Alin' });
+  assert.equal(awareA, awareB);
+  assert.ok(awareA.length > 0 && awareA.length <= 700, `Phone awareness must stay <= 700 chars (got ${awareA.length})`);
+  assert.doesNotMatch(awareA, /\b(ago|8123|8999)\b/i);
+
+  const sync1 = ext.syncExtensionPromptsToChat(igObj);
+  const sync2 = ext.syncExtensionPromptsToChat(igObj);
+  assert.equal(sync1.awarenessInjected, true);
+  assert.equal(sync2.awarenessInjected, true);
+  assert.equal(awareCalls.length, 1, 'Identical phone awareness must NOT re-write crp_phone_awareness (KV cache friendly)');
+  assert.equal(extPrompts.crp_phone_awareness.depth, 2);
+
+  // 3) CharWA voiceNote normalization, waveform determinism, and DM auto-reply
+  const vnShort = ext.normalizeWaVoiceNote({ durationSec: 0, transcript: 'one two three four five six seven eight' });
+  assert.ok(vnShort && vnShort.durationSec >= 3 && vnShort.durationSec <= 120);
+  const vnClamped = ext.normalizeWaVoiceNote({ durationSec: 999, transcript: 'long' });
+  assert.equal(vnClamped.durationSec, 120);
+  assert.deepEqual(ext.getVoiceWaveformHeights('msg_1', 22), ext.getVoiceWaveformHeights('msg_1', 22));
+  assert.equal(ext.getVoiceWaveformHeights('msg_1', 22).length, 22);
+
+  const dmChat = ext.createWaDm(ext.defaultWaData(), { name: 'Syaheem', isUserDm: true }, { name: 'Alin' }, { name: 'Syaheem' }).chat;
+  const dmReplies = await ext.triggerWaDmAutoReply(igObj, dmChat, { text: 'Maklang dah balik?' }, { name: 'Alin' }, { name: 'Syaheem' });
+  assert.equal(dmReplies.length, 1);
+  assert.equal(dmReplies[0].isChar, true);
+  assert.equal(dmReplies[0].voiceNote.durationSec, 7);
+
+  // 4) Pill layout, manifest version & zero-drift bundle sync check
+  const css = fs.readFileSync(path.resolve(process.cwd(), 'style.css'), 'utf8');
+  const idxSrc = fs.readFileSync(path.resolve(process.cwd(), 'index.js'), 'utf8');
+  const manifest = JSON.parse(fs.readFileSync(path.resolve(process.cwd(), 'manifest.json'), 'utf8'));
+  assert.equal(manifest.version, '3.17.0');
+  const pillCssMatch = css.match(/#crp-phone-pill\s*\{[\s\S]*?\}/);
+  assert.ok(pillCssMatch && /top\s*:/i.test(pillCssMatch[0]) && /right\s*:/i.test(pillCssMatch[0]), 'Pill must be docked top-right clear of bottom #form_sheld composer');
+  assert.ok(!/bottom\s*:/i.test(pillCssMatch[0]), 'Pill must not be docked at bottom over #form_sheld');
+  assert.ok(idxSrc.includes('overlayOpen') && idxSrc.includes("getElementById('crp-phone-pill')"), 'Pill must auto-hide when overlay opens');
+
+  const checkOut = execFileSync('node', ['scripts/sync-extension-bundle.mjs', '--check'], {
+    cwd: process.cwd(),
+    encoding: 'utf8',
+  });
+  assert.match(checkOut, /\[check-bundle\] OK/);
+});
+
+function createMiniDomElement(tagName = 'div') {
+  const el: any = {
+    tagName: tagName.toUpperCase(),
+    className: '',
+    style: {},
+    value: '',
+    checked: false,
+    disabled: false,
+    textContent: '',
+    _html: '',
+    _children: [] as any[],
+    _virtualById: new Map<string, any>(),
+    addEventListener: () => {},
+    appendChild(child: any) {
+      el._children.push(child);
+      return child;
+    },
+    querySelector(selector: string): any {
+      for (const child of el._children) {
+        const hit = child.querySelector(selector);
+        if (hit) return hit;
+      }
+      if (selector.startsWith('#')) {
+        const id = selector.slice(1);
+        if (el._virtualById.has(id)) return el._virtualById.get(id);
+        if (el._html.includes(`id="${id}"`) || el._html.includes(`id='${id}'`)) {
+          const stub = createMiniDomElement('div');
+          el._virtualById.set(id, stub);
+          return stub;
+        }
+      }
+      return null;
+    },
+  };
+  Object.defineProperty(el, 'innerHTML', {
+    get() {
+      return el._html;
+    },
+    set(v: string) {
+      el._html = String(v ?? '');
+      if (el._html === '') {
+        el._children = [];
+        el._virtualById.clear();
+      }
+    },
+  });
+  return el;
+}
+
+test('v3.17.0 Gate 2 regressions: subsys error/fallback/missingNotice DOM telemetry, strictJson string-sandwich prefill guard, inner-quote JSON repair, and multi-ref conflict filter', async () => {
+  // 1) renderSubsysProfiles & callDedicatedProfileLLM failure telemetry, recovery errorNote, and missingNotice
+  let sendShouldFail = false;
+  let ccsShouldFail = false;
+
+  const mockCtx: any = {
+    mainApi: 'openai',
+    CONNECT_API_MAP: { custom: { source: 'custom', selected: 'custom' } },
+    getPresetManager: () => ({ getSelectedPresetName: () => 'Active RP Preset' }),
+    chatCompletionSettings: {
+      preset_settings_openai: 'Active RP Preset',
+      prompts: [{ identifier: 'main', enabled: true, content: 'Preset' }],
+      prompt_order: [{ character_id: 100001, order: [{ identifier: 'main', enabled: true }] }],
+    },
+    extensionSettings: {
+      connectionManager: {
+        selectedProfile: 'prof_rp',
+        profiles: [
+          { id: 'prof_rp', name: 'RP Main', mode: 'cc', api: 'custom', model: 'gemma-4-31b' },
+          { id: 'prof_wa', name: 'WA Fast', mode: 'cc', api: 'custom', model: 'gemma-4-27b', 'secret-id': 'sec_wa' },
+        ],
+      },
+    },
+    ConnectionManagerRequestService: {
+      sendRequest: async () => {
+        if (sendShouldFail) throw new Error('API request failed', { cause: new Error('SendRequest 502 bad gateway') });
+        return { choices: [{ message: { content: 'WA OK' } }], usage: { prompt_tokens: 100, completion_tokens: 10, prompt_tokens_details: { cached_tokens: 64 } } };
+      },
+    },
+    ChatCompletionService: {
+      processRequest: async () => {
+        if (ccsShouldFail) throw new Error('CCS fallback unavailable');
+        return { choices: [{ message: { content: 'WA CCS Recovered' } }], usage: { prompt_tokens: 90, completion_tokens: 12, prompt_tokens_details: { cached_tokens: 32 } } };
+      },
+    },
+  };
+
+  const mainEl = createMiniDomElement('div');
+  const ext = loadPatchedExtensionFns(
+    mockCtx,
+    {
+      useActivePreset: true,
+      connectionProfiles: {
+        plotDirector: 'nonexistent_profile_id',
+        whatsapp: 'prof_wa',
+        charGram: '',
+        imagePrompt: '',
+        vision: '',
+      },
+    },
+    {
+      document: {
+        readyState: 'loading',
+        addEventListener: () => {},
+        getElementById: () => null,
+        querySelector: () => null,
+        createElement: (tag: string) => createMiniDomElement(tag),
+      },
+    },
+  );
+
+  // Verify resolveSubsystemProfile returns active for missing bound profile while renderSettingsTab renders missingNotice
+  const missingRes = ext.resolveSubsystemProfile(mockCtx, ext.getSettings(), 'plotDirector');
+  assert.equal(missingRes.mode, 'active');
+  assert.equal(missingRes.profile, null);
+  assert.equal(missingRes.configuredId, 'nonexistent_profile_id');
+
+  // Step 1a: OK run
+  await ext.callLLM('Sys', 'Ping', 120, { subsystem: 'whatsapp', includeRecentChat: false });
+  assert.equal(ext.state.lastSubsystemRuns.whatsapp.error, '');
+  assert.equal(ext.state.lastSubsystemRuns.whatsapp.path, 'connection_profile');
+
+  // Step 1b: Subsequent failure overwrites prior OK telemetry with .error
+  sendShouldFail = true;
+  ccsShouldFail = true;
+  await assert.rejects(
+    () => ext.callLLM('Sys', 'Ping fail', 120, { subsystem: 'whatsapp', includeRecentChat: false }),
+    /CCS fallback unavailable/,
+  );
+  assert.match(ext.state.lastSubsystemRuns.whatsapp.error, /CCS fallback unavailable/);
+  assert.equal(ext.state.lastSubsystemRuns.whatsapp.path, 'error');
+
+  const igStub = { profile: { displayName: 'Alin', handle: 'alin' }, plot: ext.defaultPlotData() };
+  mainEl.innerHTML = '';
+  ext.renderSettingsTab(mainEl, igStub, ext.getSettings());
+  const listElFail = mainEl.querySelector('#crp-ig-subsys-list');
+  const failRowsHtml = listElFail._children.map((c: any) => c._html).join('\n');
+  assert.ok(failRowsHtml.includes('<span class="crp-subsys-badge err"'), 'Failed subsystem run must render error badge');
+  assert.ok(failRowsHtml.includes('⚠ Bound profile') && failRowsHtml.includes('nonexistent_profile_id'), 'Unresolvable bound profile must render missingNotice');
+
+  // Step 1c: Subsequent success via fallback clears .error and renders Fallback note (errorNote)
+  sendShouldFail = true;
+  ccsShouldFail = false;
+  await ext.callLLM('Sys', 'Ping recover', 120, { subsystem: 'whatsapp', includeRecentChat: false });
+  assert.equal(ext.state.lastSubsystemRuns.whatsapp.error, '');
+  assert.match(ext.state.lastSubsystemRuns.whatsapp.errorNote, /SendRequest 502 bad gateway/);
+
+  mainEl.innerHTML = '';
+  ext.renderSettingsTab(mainEl, igStub, ext.getSettings());
+  const listElOk = mainEl.querySelector('#crp-ig-subsys-list');
+  const okRowsHtml = listElOk._children.map((c: any) => c._html).join('\n');
+  assert.ok(okRowsHtml.includes('<span class="crp-subsys-badge ok"'), 'Recovered run must clear error badge to ok');
+  assert.ok(okRowsHtml.includes('Fallback note: SendRequest 502 bad gateway'), 'Fallback note must render cleanly on recovery');
+
+  // 2) runStringSandwichMainApi strictJson prefill guard (RP prose blocked, reasoning opener allowed, forceContinuation allowed)
+  const strCalls: any[] = [];
+  const buildStringSandwichCtx = (assistantPrefill: string): Record<string, any> => ({
+    mainApi: 'openai',
+    extensionSettings: {},
+    getPresetManager: () => ({ getSelectedPresetName: () => 'Sandwich Preset' }),
+    substituteParams: (s: string) => s,
+    chatCompletionSettings: {
+      preset_settings_openai: 'Sandwich Preset',
+      assistant_prefill: assistantPrefill,
+      prompts: [
+        { identifier: 'main', name: 'Main', role: 'system', enabled: true, content: 'Main rules.' },
+        { identifier: 'chatHistory', marker: true, content: '' },
+      ],
+      prompt_order: [{ character_id: 100001, order: [{ identifier: 'main', enabled: true }, { identifier: 'chatHistory', enabled: true }] }],
+    },
+    chat: [],
+    generateRaw: async (opts: any) => {
+      if (Array.isArray(opts.prompt)) throw new Error('prompt.trim is not a function');
+      strCalls.push(opts);
+      if (opts.prefill && opts.prefill.startsWith('{"ok":')) {
+        return 'true}';
+      }
+      if (opts.prefill && opts.prefill.startsWith('<think>')) {
+        return 'done</think>{"ok":true}';
+      }
+      return '{"ok":true}';
+    },
+  });
+
+  // Case A: RP prose prefill must NOT be sent on strictJson: true, structuralOoc: false
+  const extRpPref = loadPatchedExtensionFns(buildStringSandwichCtx('*She narrows her eyes*'), { useActivePreset: true, presetRoutingMode: 'raw_first' });
+  const resRp = await extRpPref.callLLM('Return JSON', 'Give ok', 200, { preferPresetSandwich: true, strictJson: true, structuralOoc: false, includeRecentChat: false });
+  assert.equal(resRp, '{"ok":true}');
+  assert.equal(strCalls[0].prefill, undefined, 'RP prose assistant_prefill must NOT be sent to runStringSandwichMainApi on strictJson: true');
+
+  // Case B: Reasoning opener prefill IS preserved when strictJson: true, structuralOoc: false
+  strCalls.length = 0;
+  const extThinkPref = loadPatchedExtensionFns(buildStringSandwichCtx('<think>Plan silently.'), { useActivePreset: true, presetRoutingMode: 'raw_first' });
+  const resThink = await extThinkPref.callLLM('Return JSON', 'Give ok', 200, { preferPresetSandwich: true, strictJson: true, structuralOoc: false, includeRecentChat: false });
+  assert.equal(resThink, '{"ok":true}');
+  assert.equal(strCalls[0].prefill, '<think>Plan silently.', 'Reasoning opener prefill should still be passed when structuralOoc is false');
+
+  // Case C: Explicit forceContinuation prefill retry continues working on refusal
+  strCalls.length = 0;
+  const refusalCtx = buildStringSandwichCtx('*She narrows her eyes*');
+  let attemptIdx = 0;
+  refusalCtx.generateRaw = async (opts: any) => {
+    if (Array.isArray(opts.prompt)) throw new Error('prompt.trim is not a function');
+    strCalls.push(opts);
+    attemptIdx++;
+    if (attemptIdx === 1) return "I'm sorry, I cannot fulfill this request.";
+    return 'true}';
+  };
+  const extForceCont = loadPatchedExtensionFns(refusalCtx, { useActivePreset: true, presetRoutingMode: 'raw_first', uncensoredMode: true });
+  const resCont = await extForceCont.callLLM('Return JSON', 'Give ok', 200, {
+    preferPresetSandwich: true,
+    strictJson: true,
+    structuralOoc: false,
+    includeRecentChat: false,
+    continuationPrefill: '{"ok": ',
+  });
+  assert.equal(JSON.parse(resCont).ok, true);
+  assert.equal(strCalls.some((c) => c.prefill === '{"ok": '), true, 'forceContinuation retry must keep explicit JSON starter prefill');
+
+  // 3) cleanJsonBlock inner-quote repair in BOTH presetEngine.ts and index.js
+  const innerQuoteSamples = [
+    {
+      raw: '{"reply": "wehh dia cakap "jangan bagitau" kt aku"}',
+      check: (obj: any) => obj.reply === 'wehh dia cakap "jangan bagitau" kt aku',
+    },
+    {
+      raw: '```json\n{"title": "Malam "Rahsia" KL", "beats": [{"act": "Act 1", "goal": "Dia kata "tolong diam" je"}]}\n```',
+      check: (obj: any) => obj.title === 'Malam "Rahsia" KL' && obj.beats[0].goal === 'Dia kata "tolong diam" je',
+    },
+  ];
+  for (const sample of innerQuoteSamples) {
+    assert.ok(sample.check(cleanJsonBlock(sample.raw)), `presetEngine cleanJsonBlock must repair inner double quotes: ${sample.raw}`);
+    assert.ok(sample.check(ext.cleanJsonBlock(sample.raw)), `index.js cleanJsonBlock must repair inner double quotes: ${sample.raw}`);
+  }
+
+  // 4) index.js buildMultiRefCompatibilityBlock multi-ref conflict filtering
+  const compat = ext.buildMultiRefCompatibilityBlock([
+    {
+      shotScale: 'chest_up',
+      headOrientation: 'front-facing eye-level',
+      gazeDirection: 'directly into camera',
+      frozenExpression: 'calm closed-mouth look',
+      compatibleAngles: 'eye-level front portrait',
+      forbiddenAngles: 'rear view',
+    },
+    {
+      shotScale: 'waist_up',
+      headOrientation: 'slight 3/4',
+      gazeDirection: 'camera',
+      frozenExpression: 'neutral',
+      compatibleAngles: 'waist-up',
+      forbiddenAngles: 'direct front-facing gaze, extreme high angle',
+    },
+  ]);
+  assert.doesNotMatch(compat.forbiddenAngles, /direct front-facing gaze/i);
+  assert.match(compat.forbiddenAngles, /extreme high angle/i);
 });
 
 

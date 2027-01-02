@@ -6,6 +6,15 @@ export type GenMode = 'edit' | 'new_scene';
 export type QualityMode = 'turbo' | 'detail';
 export type CaptionStyle = 'story' | 'prose';
 export type AutoPostBehavior = 'draft' | 'publish_story' | 'publish_post';
+export type SubsystemId = 'plotDirector' | 'imagePrompt' | 'charGram' | 'whatsapp' | 'vision';
+
+export interface ConnectionProfilesConfig {
+  plotDirector: string;
+  imagePrompt: string;
+  charGram: string;
+  whatsapp: string;
+  vision: string;
+}
 
 export interface FormatPreset {
   key: FormatPresetKey;
@@ -42,6 +51,8 @@ export const EXPRESSION_CHIPS: ExpressionChip[] = [
 export const NEGATIVE_TURBO_PROMPT = 'teeth, showing teeth, visible teeth, open mouth showing teeth';
 export const NEGATIVE_DETAIL_PROMPT =
   'teeth, showing teeth, visible teeth, open mouth showing teeth, blurry, low quality, distorted face, deformed eyes, changed glasses shape, missing glasses, extra fingers, deformed hands, bad anatomy, watermark, text overlay, logo';
+export const STRICT_FACE_FREEZE_NEGATIVE_BOOST =
+  'altered gaze, changed head angle, side profile, rear view, turned away face, closed eyes, parted lips, asymmetrical eyes, distorted glasses, any facial change, expression change, smiling differently, mouth open, widened eyes, narrowed eyes, raised eyebrows, tilted head change, morphed face, face drift, age change, lip shape change, eye shape change';
 
 export interface ExtensionSettings {
   schemaVersion: number;
@@ -62,6 +73,8 @@ export interface ExtensionSettings {
   autoStatusEnabled: boolean;
   autoReplyComments: boolean;
   useActivePreset: boolean;
+  strictFaceFreeze?: boolean;
+  connectionProfiles?: ConnectionProfilesConfig;
   commentDirection: string;
   unetName: string;
   clipName: string;
@@ -88,6 +101,14 @@ export const DEFAULT_SETTINGS: ExtensionSettings = {
   autoStatusEnabled: true,
   autoReplyComments: true,
   useActivePreset: true,
+  strictFaceFreeze: true,
+  connectionProfiles: {
+    plotDirector: '',
+    imagePrompt: '',
+    charGram: '',
+    whatsapp: '',
+    vision: '',
+  },
   commentDirection: '',
   unetName: 'qwen-image-2.1-step90000-Q4_K_M.gguf',
   clipName: 'Qwen3VL-8B-Instruct-Q4_K_M.gguf',
@@ -207,12 +228,328 @@ export function stripAgeMentions(text: string): string {
     .trim();
 }
 
-export function ensureIdentityLock(rawPrompt: string, refCount = 1): string {
+export interface ReferenceAnalysis {
+  hash?: string;
+  shotScale: 'close_up_selfie' | 'chest_up' | 'waist_up' | 'three_quarter' | 'full_body' | string;
+  headOrientation: string;
+  gazeDirection: string;
+  frozenExpression: string;
+  compatibleAngles: string;
+  forbiddenAngles: string;
+  summary?: string;
+  aspectRatio?: number;
+}
+
+export interface MultiRefCompatibilityBlock {
+  refCount: number;
+  shotScale: string;
+  headOrientation: string;
+  gazeDirection: string;
+  frozenExpression: string;
+  compatibleAngles: string;
+  forbiddenAngles: string;
+  promptText: string;
+}
+
+export function stripExpressionMutations(text: string): string {
+  const raw = String(text || '');
+  if (!raw.trim()) return '';
+
+  // Protect any existing lock footer clauses before stripping expression/gaze/head mutations
+  const protectedClauses: string[] = [];
+  let s = raw.replace(
+    /(?:Keep her exact (?:face|original facial expression)[^.]*\.|Closed-mouth natural expression,\s*no visible teeth\.)/gi,
+    (match) => {
+      const token = `__CRP_LOCK_${protectedClauses.length}__`;
+      protectedClauses.push(match);
+      return token;
+    },
+  );
+
+  s = s
+    .replace(
+      /\b(wide\s+joyful\s+open[-\s]?mouth\s+laugh|open[-\s]?mouth\s+laugh|open\s+mouth|mouth\s+wide\s+open|mouth\s+agape|parted\s+lips|softly\s+parted\s+lips|pursed\s+lips|biting\s+(?:her|his|their)\s+lip|lip\s+bite)\b/gi,
+      '',
+    )
+    .replace(
+      /\b(warm\s+genuine\s+smile|soft\s+shy\s+half[-\s]?smile|confident\s+composed\s+gentle\s+smile|bright\s+excited\s+beaming\s+grin|beaming\s+grin|wide\s+grin|cheeky\s+smirk|playful\s+winking\s+expression|cute\s+slight\s+pout|curious\s+surprised\s+expression|surprised\s+expression|shocked\s+expression|angry\s+expression|sad\s+expression)\b/gi,
+      '',
+    )
+    .replace(
+      /\b(soft\s+smile|gentle\s+smile|slight\s+smile|warm\s+smile|shy\s+smile|faint\s+smile|half[-\s]?smile|angry\s+glare|cold\s+glare|icy\s+glare|fierce\s+glare|glaring)\b/gi,
+      '',
+    )
+    .replace(
+      /\b(smiling\s+widely|smiling\s+warmly|smiling\s+softly|smiling\s+gently|big\s+smile|wide\s+smile|bright\s+smile|laughing\s+out\s+loud|laughing|giggling|grinning|smirking|pouting|winking|frowning|scowling|grimacing|crying|sobbing|screaming|snarling|squinting)\b/gi,
+      '',
+    )
+    .replace(
+      /\b(closed\s+eyes|eyes\s+closed|shut\s+eyes|eyes\s+shut|eyes\s+happily\s+squinted|slightly\s+crinkled\s+smiling\s+eyes|crinkled\s+eyes|wide\s+sparkling\s+eyes|widened\s+eyes|narrowed\s+eyes|raised\s+eyebrows|raised\s+brows|furrowed\s+brows|relaxed\s+brows)\b/gi,
+      '',
+    )
+    .replace(
+      /\b(head\s+tilted\s+back|head\s+tilted\s+down|head\s+tilted\s+sharply|tilted\s+head|turned\s+away\s+head|head\s+turned\s+away|looking\s+away|gazing\s+off[-\s]?camera(?:\s+toward\s+[^,.]*)?|glancing\s+sideways(?:\s+at\s+[^,.]*)?|averted\s+gaze|averted\s+eyes|sideways\s+glance)\b/gi,
+      '',
+    )
+    .replace(/\b(?:with|and)\s*(?=[,.]|$)/gi, '')
+    .replace(/\s*,\s*,+/g, ', ')
+    .replace(/,\s*\./g, '.')
+    .replace(/\s{2,}/g, ' ')
+    .replace(/^[\s,;]+/g, '')
+    .trim();
+
+  protectedClauses.forEach((clause, idx) => {
+    s = s.replace(`__CRP_LOCK_${idx}__`, clause);
+  });
+
+  return s.replace(/\s{2,}/g, ' ').trim();
+}
+
+export function computeDataUrlFingerprint(dataUrl: string): string {
+  const s = String(dataUrl || '');
+  if (!s) return '';
+  const len = s.length;
+  let h1 = 0x811c9dc5;
+  let h2 = 0x9e3779b9;
+
+  const mix = (code: number) => {
+    h1 ^= code;
+    h1 = Math.imul(h1, 0x01000193) >>> 0;
+    h2 = Math.imul(h2 ^ (code + 0x517cc1b7), 0x85ebca6b) >>> 0;
+  };
+
+  if (len <= 4096) {
+    for (let i = 0; i < len; i++) mix(s.charCodeAt(i));
+  } else {
+    const headEnd = 128;
+    const tailStart = len - 128;
+    for (let i = 0; i < headEnd; i++) mix(s.charCodeAt(i));
+    const stride = Math.max(1, Math.floor((tailStart - headEnd) / 128));
+    for (let i = headEnd; i < tailStart; i += stride) {
+      mix(s.charCodeAt(i));
+    }
+    for (let i = tailStart; i < len; i++) mix(s.charCodeAt(i));
+  }
+
+  return `${len}:${h1.toString(36)}_${h2.toString(36)}`;
+}
+
+const SHOT_SCALE_RANK: Record<string, number> = {
+  close_up_selfie: 0,
+  chest_up: 1,
+  waist_up: 2,
+  three_quarter: 3,
+  full_body: 4,
+};
+
+function normalizeAnalysisEntry(entry: ReferenceAnalysis | string): ReferenceAnalysis {
+  if (typeof entry !== 'string') {
+    return {
+      shotScale: entry.shotScale || 'chest_up',
+      headOrientation: entry.headOrientation || 'front-facing eye-level',
+      gazeDirection: entry.gazeDirection || 'direct eye contact into lens',
+      frozenExpression: entry.frozenExpression || 'calm original closed-mouth expression',
+      compatibleAngles:
+        entry.compatibleAngles ||
+        'front-facing or gentle 3/4 eye-level close-up / chest-up / waist-up framing keeping her face clearly visible',
+      forbiddenAngles:
+        entry.forbiddenAngles ||
+        'rear views, 90-degree side profiles, turned-away head, head tilted sharply back, extreme overhead/underneath angles, open-mouth laughing',
+      summary: entry.summary,
+      hash: entry.hash,
+      aspectRatio: entry.aspectRatio,
+    };
+  }
+
+  const text = entry.trim();
+  const lower = text.toLowerCase();
+  let shotScale = 'chest_up';
+  if (/close[-\s]?up|selfie|headshot|head and/i.test(lower)) shotScale = 'close_up_selfie';
+  else if (/chest[-\s]?up|shoulders/i.test(lower)) shotScale = 'chest_up';
+  else if (/waist[-\s]?up|medium/i.test(lower)) shotScale = 'waist_up';
+  else if (/3\/4|three[-\s]?quarter/i.test(lower)) shotScale = 'three_quarter';
+  else if (/full[-\s]?body|full length/i.test(lower)) shotScale = 'full_body';
+
+  const headOrientation = /3\/4|three[-\s]?quarter/i.test(lower)
+    ? 'slight 3/4 front-facing eye-level'
+    : 'front-facing eye-level';
+  const gazeDirection = /looking away|off[-\s]?camera|sideways/i.test(lower)
+    ? 'soft off-camera gaze matching reference'
+    : 'direct eye contact into lens';
+
+  const compatibleByScale: Record<string, string> = {
+    close_up_selfie:
+      'close-up selfie, chest-up, or upper-torso framing at eye-level or gentle 15-degree angle with face centered',
+    chest_up:
+      'chest-up, waist-up, or seated upper-body 3/4 framing at natural eye-level with face clearly visible',
+    waist_up:
+      'chest-up, waist-up, or seated 3/4 framing with torso turned gently while head stays naturally angled toward camera',
+    three_quarter:
+      'waist-up or three-quarter framing keeping her face clearly visible and aligned with the reference head angle',
+    full_body:
+      'medium, three-quarter, or full-body framing while keeping her face clearly visible and naturally oriented',
+  };
+
+  return {
+    shotScale,
+    headOrientation,
+    gazeDirection,
+    frozenExpression: 'calm original closed-mouth expression matching reference',
+    compatibleAngles: compatibleByScale[shotScale] || compatibleByScale.chest_up,
+    forbiddenAngles:
+      'rear views, 90-degree side profiles, turned-away head, head tilted sharply back, extreme bird-eye or worm-eye angles, open-mouth laughing',
+    summary: text,
+  };
+}
+
+function contradictsPrimaryAnchor(forbiddenItem: string, primary: ReferenceAnalysis): boolean {
+  const f = forbiddenItem.toLowerCase();
+  const gaze = String(primary.gazeDirection || '').toLowerCase();
+  const head = String(primary.headOrientation || '').toLowerCase();
+
+  const primaryDirectCameraGaze =
+    /(direct|into\s+(?:the\s+)?(?:camera|lens)|eye\s+contact|looking\s+at\s+(?:the\s+)?camera|camera[- ]facing)/i.test(
+      `${head} ${gaze}`,
+    );
+  if (
+    primaryDirectCameraGaze &&
+    /(direct\b.*\bgaze|front[- ]?facing\s+gaze|front\s+gaze|eye\s+contact|gazing\s+at\s+(?:the\s+)?camera|looking\s+(?:directly\s+)?at\s+(?:the\s+)?(?:camera|lens)|direct\s+(?:camera\s+)?look)/i.test(
+      f,
+    )
+  ) {
+    return true;
+  }
+
+  const primaryFrontFacing = /\bfront[- ]?facing\b|\bstraight[- ]on\b/i.test(head);
+  if (
+    primaryFrontFacing &&
+    (/\bfront[- ]?facing\b|\bfront\s+(?:angle|view|pose|shot|orientation)\b|\bstraight[- ]on\b/i.test(f) ||
+      /\bfront\s+gaze\b/i.test(f))
+  ) {
+    return true;
+  }
+
+  if (/\beye[- ]?level\b/i.test(head) && /\beye[- ]?level\b/i.test(f)) {
+    return true;
+  }
+
+  if (/(?:3\/4|three[- ]?quarter)/i.test(head) && /(?:3\/4|three[- ]?quarter)/i.test(f)) {
+    return true;
+  }
+
+  const primaryOffCamera = /(?:off[- ]?camera|looking\s+away|sideways)/i.test(gaze);
+  if (primaryOffCamera && /(?:off[- ]?camera|looking\s+away|sideways|averted\s+gaze)/i.test(f)) {
+    return true;
+  }
+
+  return false;
+}
+
+export function buildMultiRefCompatibilityBlock(
+  analyses: Array<ReferenceAnalysis | string | null | undefined>,
+): MultiRefCompatibilityBlock {
+  const normalized = (Array.isArray(analyses) ? analyses : [])
+    .filter((item): item is ReferenceAnalysis | string => {
+      if (!item) return false;
+      if (typeof item === 'string') return item.trim().length > 0;
+      return true;
+    })
+    .slice(0, MAX_REFS)
+    .map(normalizeAnalysisEntry);
+
+  if (normalized.length === 0) {
+    const fallback = normalizeAnalysisEntry('chest-up front-facing eye-level portrait');
+    const promptText = [
+      'REFERENCE COMPATIBILITY CONSTRAINTS (MANDATORY):',
+      `- Shot Scale: ${fallback.shotScale}`,
+      `- Head Orientation: ${fallback.headOrientation}`,
+      `- Gaze Direction: ${fallback.gazeDirection}`,
+      `- Frozen Expression: ${fallback.frozenExpression}`,
+      `- Compatible Poses & Camera Angles: ${fallback.compatibleAngles}`,
+      `- Forbidden Angles & Expression Shifts: ${fallback.forbiddenAngles}`,
+    ].join('\n');
+    return {
+      refCount: 0,
+      shotScale: fallback.shotScale,
+      headOrientation: fallback.headOrientation,
+      gazeDirection: fallback.gazeDirection,
+      frozenExpression: fallback.frozenExpression,
+      compatibleAngles: fallback.compatibleAngles,
+      forbiddenAngles: fallback.forbiddenAngles,
+      promptText,
+    };
+  }
+
+  const primary = normalized[0];
+  let tightestScale = primary.shotScale;
+  for (const item of normalized) {
+    const curRank = SHOT_SCALE_RANK[tightestScale] ?? 1;
+    const nextRank = SHOT_SCALE_RANK[item.shotScale] ?? 1;
+    if (nextRank < curRank) tightestScale = item.shotScale;
+  }
+
+  const compatParts = Array.from(
+    new Set(normalized.map((a) => a.compatibleAngles.trim()).filter(Boolean)),
+  );
+  const forbidSet = new Set<string>();
+  const baseForbidden = [
+    'rear views',
+    '90-degree side profiles',
+    'turned-away head',
+    'altered gaze',
+    'open-mouth laughing',
+    'changed facial expression',
+  ];
+  for (const f of baseForbidden) forbidSet.add(f);
+  normalized.forEach((item, idx) => {
+    for (const part of item.forbiddenAngles.split(',')) {
+      const cleaned = part.trim();
+      if (!cleaned) continue;
+      if (idx > 0 && contradictsPrimaryAnchor(cleaned, primary)) continue;
+      forbidSet.add(cleaned);
+    }
+  });
+
+  const compatibleAngles = compatParts.join(' | ');
+  const forbiddenAngles = Array.from(forbidSet).join(', ');
+  const promptText = [
+    `REFERENCE COMPATIBILITY CONSTRAINTS (${normalized.length} REF${normalized.length > 1 ? 'S' : ''} — ANCHORED TO REF #1):`,
+    `- Shot Scale: ${tightestScale}`,
+    `- Head Orientation: ${primary.headOrientation}`,
+    `- Gaze Direction: ${primary.gazeDirection}`,
+    `- Frozen Expression: ${primary.frozenExpression}`,
+    `- Compatible Poses & Camera Angles: ${compatibleAngles}`,
+    `- Forbidden Angles & Expression Shifts: ${forbiddenAngles}`,
+  ].join('\n');
+
+  return {
+    refCount: normalized.length,
+    shotScale: tightestScale,
+    headOrientation: primary.headOrientation,
+    gazeDirection: primary.gazeDirection,
+    frozenExpression: primary.frozenExpression,
+    compatibleAngles,
+    forbiddenAngles,
+    promptText,
+  };
+}
+
+export function ensureIdentityLock(rawPrompt: string, refCount = 1, strictFaceFreeze = false): string {
   const refsTag = refCount > 1 ? 'the reference images' : 'the reference image';
-  const lockLine = `Keep her exact face, glasses, hair, and identity identical to ${refsTag}. Closed-mouth natural expression, no visible teeth.`;
-  const cleaned = stripAgeMentions(String(rawPrompt || '').replace(/^["'`]+|["'`]+$/g, '').trim());
+  const freezeLine = strictFaceFreeze
+    ? `Keep her exact original facial expression, eyes, mouth, and head features 100% unchanged from ${refsTag}; do NOT alter her expression, smile, or mouth. Closed-mouth natural expression, no visible teeth.`
+    : 'Closed-mouth natural expression, no visible teeth.';
+  const lockLine = `Keep her exact face, glasses, hair, and identity identical to ${refsTag}. ${freezeLine}`;
+  let cleaned = stripAgeMentions(String(rawPrompt || '').replace(/^["'`]+|["'`]+$/g, '').trim());
+  if (strictFaceFreeze) cleaned = stripExpressionMutations(cleaned);
   if (!cleaned) return '';
-  return /keep her exact face/i.test(cleaned) ? cleaned : `${cleaned} ${lockLine}`;
+  if (/keep her exact face/i.test(cleaned)) {
+    if (strictFaceFreeze && !/original facial expression/i.test(cleaned)) {
+      return `${cleaned} ${freezeLine}`;
+    }
+    return /no visible teeth/i.test(cleaned) ? cleaned : `${cleaned} Closed-mouth natural expression, no visible teeth.`;
+  }
+  return `${cleaned} ${lockLine}`;
 }
 
 export function cleanJsonBlock<T = Record<string, unknown>>(raw: string): T {
@@ -253,20 +590,24 @@ export function buildWorkflow(
   promptText: string,
   settings: ExtensionSettings,
   dims?: { width: number; height: number },
-  overrides: { qualityMode?: QualityMode; seed?: number } = {},
+  overrides: { qualityMode?: QualityMode; seed?: number; strictFaceFreeze?: boolean; steps?: number } = {},
 ): ComfyWorkflowGraph {
   const seed = overrides.seed ?? Math.floor(Math.random() * 2147483647);
   const res = Number(settings.resolution) || 1024;
   const qualityMode = overrides.qualityMode || settings.qualityMode || 'turbo';
   const isDetail = qualityMode === 'detail';
+  const strictFaceFreeze = overrides.strictFaceFreeze === true;
 
   const outW = dims?.width || res;
   const outH = dims?.height || res;
-  const steps = isDetail
-    ? Math.max(16, Number(settings.steps) > 12 ? Number(settings.steps) : 20)
-    : Number(settings.steps) || 8;
+  const steps = overrides.steps
+    ? Math.max(1, Math.min(50, Math.round(overrides.steps)))
+    : isDetail
+      ? Math.max(16, Number(settings.steps) > 12 ? Number(settings.steps) : 20)
+      : Number(settings.steps) || 8;
   const cfg = isDetail ? 3.5 : Number(settings.cfg) || 1.0;
-  const negPrompt = isDetail ? NEGATIVE_DETAIL_PROMPT : NEGATIVE_TURBO_PROMPT;
+  const baseNeg = isDetail ? NEGATIVE_DETAIL_PROMPT : NEGATIVE_TURBO_PROMPT;
+  const negPrompt = strictFaceFreeze ? `${baseNeg}, ${STRICT_FACE_FREEZE_NEGATIVE_BOOST}` : baseNeg;
 
   const teInputs: Record<string, unknown> = {
     clip: ['3', 0],
@@ -320,8 +661,8 @@ export function buildWorkflow(
       class_type: 'ModelSamplingFlux',
       inputs: {
         model: ['12', 0],
-        max_shift: 0.6935483870967742,
-        base_shift: 0.5,
+        max_shift: strictFaceFreeze ? 0.65 : 0.6935483870967742,
+        base_shift: strictFaceFreeze ? 0.45 : 0.5,
         width: outW,
         height: outH,
       },

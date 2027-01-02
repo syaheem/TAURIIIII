@@ -1,6 +1,30 @@
 # ComfyUI Ref Picker, CharGram & WhatsApp (Extension for TauriTavern / SillyTavern)
 
-Turn your character's smartphone into a living **Instagram (`CharGram`) + WhatsApp (`CharWA`) + Plot Director** suite powered by **Gemma 4** (or any active TauriTavern LLM) + **ComfyUI Qwen-Image-2.1**, with a persistent reference photo library and Lasso/Crop/Resize editor.
+Turn your character's smartphone into a living **Instagram (`CharGram`) + WhatsApp (`CharWA`) + Private Notes + Plot Director** suite powered by **Gemma 4** (or any active TauriTavern LLM / per-subsystem Connection Profile) + **ComfyUI Qwen-Image-2.1**, with a persistent reference photo library and Lasso/Crop/Resize editor.
+
+## What's New in v3.17.0
+- **Live Smartphone Pulse Pill, Lock-Screen Notifications & Cross-App RP Awareness:**
+  - **Floating Phone Pulse Pill (`#crp-phone-pill`):** Unobtrusive top-right floating pill (clear of `#form_sheld` and `#send_form`, auto-hidden whenever the Phone Overlay is open) showing live WhatsApp unread count, activity pulse dot, and Plot % completion.
+  - **Lock-Screen Notification Banners:** Brief slide-in banners when new autonomous Posts/Stories, Plot Beat completions, Private Notes, or DM replies arrive — with a 1-tap **Open** button jumping straight to that tab or chat.
+  - **KV-Cache Friendly Cross-App Awareness (`crp_phone_awareness`):** Injects a compact (`<= 700 chars`), deterministic summary of her top pinned Private Note, latest WhatsApp headline, and latest CharGram update into live RP chat at Depth 2 — omitting volatile timestamps/counters and only updating when facts actually change so prompt prefix caches stay warm.
+- **New App — `Her Private Notes` (Top-Bar Notes Icon, Drawer & Wand Menu):**
+  - Captures her raw, unfiltered inner thoughts, suspicions, confessions, and late-night venting (`✨ AI Write` or manual memos) grounded across RP chat, active Plot Beat, WhatsApp drama, and CharGram comments — with pin/unpin, inline editing, deletion, and **Share to RP**.
+- **CharWA Live DM Auto-Reply (`typing...`) & Voice-Note Waveform Bubbles:**
+  - Sending a message as **You** in a Personal DM triggers a live animated **`typing...`** bubble and 1–3 realistic split reply bubbles via the `whatsapp` subsystem profile.
+  - Voice-note messages (`🎤`) render with deterministic multi-bar waveforms, `0:00 / duration` simulated timer playback, optional `speechSynthesis` fallback, and collapsible transcripts.
+- **Per-Subsystem Connection Profiles (`R4` — Zero-Mutation Token Cache Preservation):**
+  - Bind dedicated TauriTavern **Connection Profiles** or **Model Targets** independently for **Plot Director**, **ComfyUI Image Prompt**, **CharGram Social**, **WhatsApp (CharWA)**, and **Vision Inspector** without ever switching your active RP profile or busting your main RP KV/prompt cache.
+  - Routes dedicated profiles via `ConnectionManagerRequestService` (supporting `CONNECT_API_MAP` Chat Completion, Text Completion, proxy profiles, and `secret_id`) or `ChatCompletionService.processRequest(..., false)` with live `cachedTokens` telemetry badges and per-subsystem **Test** buttons in **Settings**.
+- **Multi-Reference Fidelity & Permanent Face/Expression Lock (`R3`):**
+  - `inspectAllSelectedReferences` inspects up to all 3 selected reference photos (fingerprint-cached & invalidated on Lasso/Crop edits, with geometric aspect-ratio fallback) before BOTH post/story idea generation and ComfyUI prompt drafting, synthesizing pose/angle/gaze compatibility constraints anchored to Ref #1.
+  - Strengthened `stripExpressionMutations` (protecting the lock footer before stripping mouth/eye/gaze mutations), added `STRICT_FACE_FREEZE_NEGATIVE_BOOST`, and tightened `ModelSamplingFlux` (`max_shift: 0.65`, `base_shift: 0.45`).
+- **Malaysian Spoken Prose & Mobile Dialogue Naturalness + Auto-Migration (`R2`):**
+  - Upgraded `DEFAULT_NATURAL_PROSE_PROMPT`, `DEFAULT_IG_COMMENT_STYLE_PROMPT`, captions, and WhatsApp generators with natural clause-level Malay/English/Manglish code-switching, consistent social-register pronouns (`saya/awak`, `aku/kau`, `I/you`), authentic mobile shorthand (`kt`, `xde`, `mmg`, `mcm`, `je`, `ni`, `tu`, `weh`), and anti-caricature guards (preserving custom user prompts).
+- **Comprehensive Reliability & Bug Fixes (`R1`):**
+  - **Plot Director:** Preserves `native_first` active-preset priority while isolating `crp_*` extension prompts during structural JSON/OOC calls, prevents `TempResponseLength` from lowering preset max tokens, repairs truncated/malformed JSON (`cleanJsonBlock`) without double-prepending `{"title": "`, binds `input` + `change` listeners, persists `targetBeatCount`, fixes done->active slider demotion & active-beat deletion promotion, handles `ctx.groupId`, and prevents stale async `CHAT_CHANGED` overwrites.
+  - **CharGram:** Fixes Profile Post Detail Modal auto-reply card replacement, rejects character-handle echoes on Random Replies, skips destructive re-renders while typing inside phone inputs, downscales uploaded photos (`1440px` JPEG), and protects manual follower edits via `profileVersion`.
+  - **WhatsApp (`CharWA`):** Applies kinship sanitization to non-family groups/DMs, keeps search focus during typing, preserves composer drafts and backfill scroll position, restricts `You` in `Send as` to allowed chats, and prevents duplicate User DM creation.
+  - **ComfyUI Ref Picker:** Fixes early Cancel races & `AbortController` timeouts across upload/queue/poll, and cleans up editor `window` drag listeners via `AbortController`.
 
 ## What's New in v3.16.0
 - **WhatsApp (`CharWA`) — Generate One Curated Group at a Time + Prompt Group Type & Members First:**

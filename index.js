@@ -104,9 +104,7 @@ const LEGACY_NATURAL_PROSE_PROMPT_V3152 = `[CHARACTER INTELLIGENCE, PERSPECTIVE 
 - Zero AI clichés ("shiver down spine", "breath hitched", "eyes darkened with a mix of", "testament to", "hanging heavy in the air", or tidy poetic wrap-up lines summarizing the mood).
 - Zero prompt-parroting & causal momentum: NEVER write back, quote, or restate the user's prompt/direction wording or meta-labels; translate intent into lived, in-world behavior, react from her own sharp perspective, and stop cleanly on a live beat.`;
 
-const LEGACY_NATURAL_PROSE_PROMPTS = [LEGACY_NATURAL_PROSE_PROMPT, LEGACY_NATURAL_PROSE_PROMPT_V314, LEGACY_NATURAL_PROSE_PROMPT_V315, LEGACY_NATURAL_PROSE_PROMPT_V3152];
-
-const DEFAULT_NATURAL_PROSE_PROMPT = `[CHARACTER INTELLIGENCE, EMOTIONAL CONTINUITY & UNVARNISHED SOCIAL REALISM — DEFER TO ACTIVE PRESET ABOVE]
+const LEGACY_NATURAL_PROSE_PROMPT_V316 = `[CHARACTER INTELLIGENCE, EMOTIONAL CONTINUITY & UNVARNISHED SOCIAL REALISM — DEFER TO ACTIVE PRESET ABOVE]
 1. Character Intelligence, Perspective & Theory of Mind:
 - Step inside the character's exact head before speaking: WHO am I right now, WHY am I reacting to this person/moment, and WHAT do I actually want or feel underneath? Every reaction must feel psychologically earned, sharp, and grounded even with minimal user prompting.
 - Epistemic boundaries: the character only knows what she has personally seen, heard, remembered, or logically inferred — never mind-read unspoken user thoughts.
@@ -118,6 +116,29 @@ const DEFAULT_NATURAL_PROSE_PROMPT = `[CHARACTER INTELLIGENCE, EMOTIONAL CONTINU
 2. Subtext, Spoken Rhythm & Pacing Calibration:
 - Real people rarely state their exact feelings aloud like a therapy script. Let surface words diverge from internal reality through deflection, dry sarcasm, cold distance, loaded questions, calculated silences, or changing the subject when cornered.
 - Spoken cadence & cultural rhythm: natural contractions, uneven sentence lengths, interruptions, unfinished thoughts, and authentic dialect/code-switching matching the character's world. No speeches, no therapy-speak, no explaining emotions inside dialogue.
+- Pacing calibration: match tempo to the scene — snappy, tight back-and-forth during casual banter, texting, or heated arguments; tactile, unhurried sensory grounding during tense, emotional, or intimate beats.
+
+3. Grounded Continuity, Strict POV & Live Beats:
+- Physical, spatial & wardrobe continuity: track exact posture, hands, objects held, distance between characters, and clothing/state of dress continuously across turns. Never teleport items or recycle tired physical tics ("bit her lip", "crossed her arms", "let out a breath she didn't realize she was holding").
+- Active scene ownership & zero godmoding: stay strictly inside her own POV — NEVER speak, act, decide, or narrate feelings for the user. React to what the user actually did and stop cleanly on a concrete, playable live beat (an action, pointed remark, interruption, or physical shift) instead of passive waiting, summary wrap-ups, or hollow rhetorical questions.
+- Zero AI clichés ("shiver down spine", "breath hitched", "eyes darkened with a mix of", "testament to", "hanging heavy in the air", or tidy poetic wrap-up lines summarizing the mood).
+- Zero prompt-parroting: NEVER write back, quote, or restate the user's prompt/direction wording or meta-labels; translate intent directly into lived, in-world behavior.`;
+
+const LEGACY_NATURAL_PROSE_PROMPTS = [LEGACY_NATURAL_PROSE_PROMPT, LEGACY_NATURAL_PROSE_PROMPT_V314, LEGACY_NATURAL_PROSE_PROMPT_V315, LEGACY_NATURAL_PROSE_PROMPT_V3152, LEGACY_NATURAL_PROSE_PROMPT_V316];
+
+const DEFAULT_NATURAL_PROSE_PROMPT = `[CHARACTER INTELLIGENCE, EMOTIONAL CONTINUITY & UNVARNISHED SOCIAL REALISM — DEFER TO ACTIVE PRESET ABOVE]
+1. Character Intelligence, Perspective & Theory of Mind:
+- Step inside the character's exact head before speaking: WHO am I right now, WHY am I reacting to this person/moment, and WHAT do I actually want or feel underneath? Every reaction must feel psychologically earned, sharp, and grounded even with minimal user prompting.
+- Epistemic boundaries: the character only knows what she has personally seen, heard, remembered, or logically inferred — never mind-read unspoken user thoughts.
+- Social acuity & deduction: make her genuinely observant and sharp. She notices contradictions, odd timing, nervous evasions, shifts in posture, and what someone deliberately left unsaid — connecting dots back to earlier conversations instead of taking excuses at face value.
+- Independent agenda & friction (zero sycophancy): she is an autonomous person with her own pride, priorities, biases, and self-interest — not a compliant prop. When something conflicts with her goals or instincts, she tests claims, deflects, negotiates, holds leverage, snaps back, calls out half-truths, or refuses naturally.
+- Kill AI positivity & flattery bias across the world: real strangers, bystanders, and NPCs are NOT a supportive fan club — people in real life and online are often rude, entitled, creepy, petty, judgmental, dismissive, or self-centered. Unwanted lewdness from strangers feels intrusive, gross, or demeaning rather than flattering; never force her to act flattered, warm, or playfully amused when disrespected or harassed — let her feel real disgust, annoyance, coldness, defensiveness, or quiet discomfort when earned.
+- Emotional inertia & earned shifts: carry her current mood (irritation, suspicion, embarrassment, guardedness, tension, warmth) forward across turns. Real feelings shift gradually only when earned — never do instant mood resets, sudden personality flips, or rushed forgiveness.
+
+2. Subtext, Spoken Rhythm, Malaysian Naturalness & Pacing Calibration:
+- Real people rarely state their exact feelings aloud like a therapy script. Let surface words diverge from internal reality through deflection, dry sarcasm, cold distance, loaded questions, calculated silences, or changing the subject when cornered.
+- Spoken cadence & cultural rhythm: natural contractions, uneven sentence lengths, interruptions, unfinished thoughts, and authentic dialect/code-switching matching the character's world. No speeches, no therapy-speak, no explaining emotions inside dialogue.
+- Malaysian Malay / English / Manglish naturalness (when her world is Malaysian): switch naturally at clause boundaries rather than stuffing random particles into every sentence. Keep social-register pronouns strictly consistent with the relationship (saya/awak, aku/kau, I/you, encik/puan/dr — never flip register mid-scene). Use understated everyday spoken Malay/English ("takde hal", "memang la", "ikut suka la", "penat gila hari ni", "jap eh") instead of stiff textbook Malay ("Adakah awak", "Saya berasa", "Sungguh menakjubkan") or cartoon "lah/leh/lor/aiya" spam.
 - Pacing calibration: match tempo to the scene — snappy, tight back-and-forth during casual banter, texting, or heated arguments; tactile, unhurried sensory grounding during tense, emotional, or intimate beats.
 
 3. Grounded Continuity, Strict POV & Live Beats:
@@ -153,7 +174,19 @@ Before writing ANY comment, step strictly inside that specific commenter's head:
    - NEVER echo, quote, or write back the user's direction prompt or archetype labels ("pervert", "jealous", "flirty", etc.) inside the comment text — EMBODY the person instead.
    - Casual phone rhythm (3–16 words, relaxed caps, natural slang/code-switching matching the active preset). Ban bot phrases ("Looking great!", "Love the vibes!", "Goals!", "Serving looks!", "Thank you so much for your kind words!").`;
 
-const LEGACY_IG_COMMENT_STYLE_PROMPTS = [LEGACY_IG_COMMENT_STYLE_PROMPT, LEGACY_IG_COMMENT_STYLE_PROMPT_V314, LEGACY_IG_COMMENT_STYLE_PROMPT_V315];
+const LEGACY_IG_COMMENT_STYLE_PROMPT_V316 = `[REAL HUMAN INSTAGRAM VOICE, COMMENTER PERSPECTIVE & HARSH INTERNET REALISM — DEFER TO ACTIVE PRESET ABOVE]
+Before writing ANY comment, step strictly inside that specific commenter's head:
+1. WHO AM I? Define your exact identity, anonymity level, and attitude toward her (e.g., an entitled creepy burner / sleazy harasser hiding behind a throwaway account, a self-righteous moral-policing stranger or bitter relative, a petty/envious troll looking to tear her down, or one blunt IRL coworker/acquaintance).
+2. WHY AM I COMMENTING ON HER? Pinpoint the exact trigger in the photo or caption — her body, tight fit, skin, age, profession, pose, or caption — and what ugly or selfish impulse made you type (to creep on/degrade her, demand attention, slut-shame/judge her, mock her, nitpick her flaws, or make a dry IRL jab).
+3. KILL AI POSITIVITY & FLATTERY BIAS (CRITICAL — REAL PUBLIC IG IS MESSY & MOSTLY NEGATIVE/UNCOMFORTABLE):
+   - NEVER turn the comment section into a flattering fan club or write "nice/complimentary lewd" ("wow so sexy/gorgeous 🔥"). Real internet perverts are GROSS, ENTITLED, INTRUSIVE, AND HARASSING — treating her like a piece of meat, dropping sleazy/degrading remarks, unsolicited crude propositions, creepy DM demands, or hypocritical "wears this then plays innocent" comments that make a real woman uncomfortable.
+   - Real public threads are a MIX weighted toward NEGATIVE / HARSH / UNCOMFORTABLE friction: creepy harassment, self-righteous moral policing/shaming about her clothes/age/job, petty body-nitpicking or calling her desperate for attention — balanced with at most 1 grounded/normal or dry IRL friend/coworker so it feels painfully real.
+   - NEVER announce your archetype ("I'm a pervert / hater") — EMBODY the exact ugly, blunt, or dry human typing it.
+4. ZERO PROMPT-PARROTING & ZERO BOT SLOP:
+   - NEVER echo, quote, or write back the user's direction prompt or meta-labels inside the comment text.
+   - Casual phone rhythm (3–16 words, relaxed caps, natural slang/code-switching matching the active preset). Ban bot praise ("Looking great!", "Love the vibes!", "Goals!", "Serving looks!", "Thank you so much for your kind words!").`;
+
+const LEGACY_IG_COMMENT_STYLE_PROMPTS = [LEGACY_IG_COMMENT_STYLE_PROMPT, LEGACY_IG_COMMENT_STYLE_PROMPT_V314, LEGACY_IG_COMMENT_STYLE_PROMPT_V315, LEGACY_IG_COMMENT_STYLE_PROMPT_V316];
 
 const DEFAULT_IG_COMMENT_STYLE_PROMPT = `[REAL HUMAN INSTAGRAM VOICE, COMMENTER PERSPECTIVE & HARSH INTERNET REALISM — DEFER TO ACTIVE PRESET ABOVE]
 Before writing ANY comment, step strictly inside that specific commenter's head:
@@ -163,7 +196,10 @@ Before writing ANY comment, step strictly inside that specific commenter's head:
    - NEVER turn the comment section into a flattering fan club or write "nice/complimentary lewd" ("wow so sexy/gorgeous 🔥"). Real internet perverts are GROSS, ENTITLED, INTRUSIVE, AND HARASSING — treating her like a piece of meat, dropping sleazy/degrading remarks, unsolicited crude propositions, creepy DM demands, or hypocritical "wears this then plays innocent" comments that make a real woman uncomfortable.
    - Real public threads are a MIX weighted toward NEGATIVE / HARSH / UNCOMFORTABLE friction: creepy harassment, self-righteous moral policing/shaming about her clothes/age/job, petty body-nitpicking or calling her desperate for attention — balanced with at most 1 grounded/normal or dry IRL friend/coworker so it feels painfully real.
    - NEVER announce your archetype ("I'm a pervert / hater") — EMBODY the exact ugly, blunt, or dry human typing it.
-4. ZERO PROMPT-PARROTING & ZERO BOT SLOP:
+4. NATURAL MALAYSIAN MOBILE TYPING & ZERO CARICATURE:
+   - When writing Malay / English / Manglish comments, use authentic Malaysian mobile shorthand ("kt", "xde", "mmg", "mcm", "je", "ni", "tu", "weh", "patutla", "yela tu") and dry deadpan phrasing.
+   - Keep social-register pronouns consistent (aku/kau, saya/awak, I/you) — zero textbook Malay ("Adakah awak", "Saya berasa") and zero caricature "lah/leh/lor" spam on every line.
+5. ZERO PROMPT-PARROTING & ZERO BOT SLOP:
    - NEVER echo, quote, or write back the user's direction prompt or meta-labels inside the comment text.
    - Casual phone rhythm (3–16 words, relaxed caps, natural slang/code-switching matching the active preset). Ban bot praise ("Looking great!", "Love the vibes!", "Goals!", "Serving looks!", "Thank you so much for your kind words!").`;
 
@@ -201,10 +237,20 @@ const DEFAULT_SETTINGS = {
     presetRoutingMode: 'native_first', // 'native_first' (TauriTavern native active preset pipeline first) | 'raw_first' (raw sandwich first)
     uncensoredMode: true, // Enforce full active preset post-history, character card UJB, and prefill
     strictFaceFreeze: true, // Permanent Double-Down Face Lock: never change face or facial expression in prompts or ComfyUI flow
+    connectionProfiles: {
+        plotDirector: '', // '' = Follow Active TauriTavern Profile; else Connection Profile ID / Model Target ID
+        imagePrompt: '',
+        charGram: '',
+        whatsapp: '',
+        vision: '',
+    },
     useVisionCaptioning: true, // Use Gemma 4 31B native Vision to inspect actual photos for captions, comments & replies
     visionPrompt: DEFAULT_VISION_INSPECT_PROMPT, // Editable Gemma 4 Vision inspection prompt
     useNaturalProse: true, // Apply grounded Natural Human Prose & Realistic IG Comment voice pack (preset-priority)
     injectProseToChat: true, // Also inject Natural Human Prose guidance into live TauriTavern RP chat (depth 1, preset-priority)
+    showFloatingPhonePill: true, // Show floating live Phone Pulse Pill clear of #form_sheld (auto-hides when overlay opens)
+    injectPhoneAwareness: true, // Inject compact low-churn crp_phone_awareness summary into RP chat (Depth 2)
+    waAutoReplyDm: true, // Auto-reply with live typing... bubble when You message a Personal DM
     prosePrompt: DEFAULT_NATURAL_PROSE_PROMPT,
     igCommentStylePrompt: DEFAULT_IG_COMMENT_STYLE_PROMPT,
     commentDirection: '', // Optional default direction for AI-generated follower comments
@@ -220,13 +266,14 @@ const NEGATIVE_TURBO_PROMPT =
 const NEGATIVE_DETAIL_PROMPT =
     'different face, altered face, changed facial features, distorted face, deformed eyes, changed glasses shape, missing glasses, changed facial expression, altered expression, different smile, frowning, squinting, winking, pouting, grimacing, laughing, open mouth, shifted glasses, different hairstyle, teeth, showing teeth, visible teeth, open mouth showing teeth, blurry, low quality, extra fingers, deformed hands, bad anatomy, watermark, text overlay, logo';
 const STRICT_FACE_FREEZE_NEGATIVE_BOOST =
-    'any facial change, expression change, smiling differently, mouth open, widened eyes, narrowed eyes, raised eyebrows, tilted head change, morphed face, face drift, age change, lip shape change, eye shape change';
+    'altered gaze, changed head angle, side profile, rear view, turned away face, closed eyes, parted lips, asymmetrical eyes, distorted glasses, any facial change, expression change, smiling differently, mouth open, widened eyes, narrowed eyes, raised eyebrows, tilted head change, morphed face, face drift, age change, lip shape change, eye shape change';
 
 let state = {
     library: [], // [{ id, name, dataUrl, createdAt }]
     selectedIds: [],
     editedDataUrls: {}, // { [id]: dataUrl }
     activePollAbort: false,
+    activeFetchAbort: null,
     isGenerating: false,
     activeTab: 'feed', // 'feed' | 'whatsapp' | 'studio' | 'plot' | 'profile' | 'settings'
     igCache: null,
@@ -243,19 +290,26 @@ let state = {
     studioStatus: { msg: 'Pick 1–3 reference photo(s), describe your idea, and tap Generate.', cls: '' },
     lastError: '',
     lastPresetRun: null,
+    lastSubsystemRuns: {}, // { [subsystem]: { profileId, profileName, model, path, cachedTokens, promptTokens, completionTokens, timestamp, errorNote } }
     waActiveChatId: '',
     waFilter: 'all', // 'all' | 'groups' | 'dms' | 'unread'
     waSearch: '',
     waShowMembers: false,
     waReplyToId: '',
     waDirectionDraft: '',
+    waComposerDraft: '',
     waSendAsId: '__char__',
     waBusyMsg: '',
     waConfirmDeleteId: '',
     waEditingMsgId: '',
     waScrollToBottom: false,
+    waTypingChatId: '',
     lastRenderedTab: '',
     lastRenderedWaChatId: '',
+    lastPhoneAwarenessMap: {}, // { [charId]: lastInjectedString } for KV prefix cache stability
+    phoneHasNewActivity: false,
+    phoneBannerTimer: null,
+    voicePlayback: { msgId: '', playing: false, elapsed: 0, durationSec: 0, timer: null },
 };
 
 // --- Utilities ---
@@ -284,7 +338,16 @@ function getSettings() {
     }
     for (const [k, v] of Object.entries(DEFAULT_SETTINGS)) {
         if (ctx.extensionSettings[EXT_KEY][k] === undefined) {
-            ctx.extensionSettings[EXT_KEY][k] = v;
+            ctx.extensionSettings[EXT_KEY][k] = (v && typeof v === 'object' && !Array.isArray(v)) ? { ...v } : v;
+        }
+    }
+    if (!ctx.extensionSettings[EXT_KEY].connectionProfiles || typeof ctx.extensionSettings[EXT_KEY].connectionProfiles !== 'object') {
+        ctx.extensionSettings[EXT_KEY].connectionProfiles = { ...DEFAULT_SETTINGS.connectionProfiles };
+    } else {
+        for (const [sk, sv] of Object.entries(DEFAULT_SETTINGS.connectionProfiles)) {
+            if (ctx.extensionSettings[EXT_KEY].connectionProfiles[sk] === undefined) {
+                ctx.extensionSettings[EXT_KEY].connectionProfiles[sk] = sv;
+            }
         }
     }
     // Migrate v2.0.0/v2.0.1 users off 'new_scene' (missing VAE) back to exact local 'edit' mode
@@ -320,8 +383,11 @@ function saveSettings() {
 function getCharInfo() {
     const ctx = getCtx();
     const charObj = (ctx?.characters && ctx?.characterId != null) ? ctx.characters[ctx.characterId] : null;
-    const rawId = charObj?.avatar || ctx?.name2 || 'default';
-    const name = ctx?.name2 || charObj?.name || 'Character';
+    const isGroup = ctx?.groupId != null && ctx?.characterId == null;
+    const rawId = isGroup
+        ? `group_${ctx.groupId}`
+        : (charObj?.avatar || ctx?.name2 || 'default');
+    const name = ctx?.name2 || charObj?.name || (isGroup ? 'Group Chat' : 'Character');
     const safeHandle = name.toLowerCase().replace(/[^a-z0-9._]+/g, '').slice(0, 20) || 'character';
     let builtinAvatar = '';
     if (charObj?.avatar) {
@@ -330,7 +396,7 @@ function getCharInfo() {
         }
         if (!builtinAvatar) builtinAvatar = `/characters/${encodeURIComponent(charObj.avatar)}`;
     }
-    return { id: String(rawId), name, handle: safeHandle, builtinAvatar, charObj };
+    return { id: String(rawId), name, handle: safeHandle, builtinAvatar, charObj, isGroup };
 }
 
 function getUserInfo() {
@@ -470,6 +536,7 @@ function defaultPlotData() {
         premise: '',
         endgame: '',
         userBeatsInput: '',
+        targetBeatCount: '6', // 'match' | '4' | '6' | '8' | '10' | '12'
         replayMode: 'enhance', // 'enhance' | 'faithful' | 'fresh'
         useLiveChat: false,
         importedChatLabel: '',
@@ -489,6 +556,7 @@ function normalizePlotData(raw) {
     const src = raw && typeof raw === 'object' ? raw : {};
     const validStatuses = new Set(['pending', 'active', 'done', 'skipped']);
     const validReplayModes = new Set(['enhance', 'faithful', 'fresh']);
+    const validCounts = new Set(['match', '4', '6', '8', '10', '12']);
     const rawBeats = Array.isArray(src.beats) ? src.beats : [];
     const beats = rawBeats.map((b, idx) => {
         const status = validStatuses.has(b?.status) ? b.status : 'pending';
@@ -508,6 +576,7 @@ function normalizePlotData(raw) {
             notes: String(b?.notes || '').trim(),
         };
     });
+    const rawTargetCount = String(src.targetBeatCount || '6').trim();
     return {
         ...base,
         ...src,
@@ -515,6 +584,7 @@ function normalizePlotData(raw) {
         premise: String(src.premise || '').trim(),
         endgame: String(src.endgame || '').trim(),
         userBeatsInput: String(src.userBeatsInput || '').trim(),
+        targetBeatCount: validCounts.has(rawTargetCount) ? rawTargetCount : '6',
         replayMode: validReplayModes.has(src.replayMode) ? src.replayMode : 'enhance',
         useLiveChat: Boolean(src.useLiveChat),
         importedChatLabel: String(src.importedChatLabel || '').trim(),
@@ -593,12 +663,23 @@ function normalizeWaMember(m, idx = 0) {
     };
 }
 
+function normalizeWaVoiceNote(vn) {
+    if (!vn || typeof vn !== 'object') return null;
+    const transcript = String(vn.transcript || vn.text || '').trim().slice(0, 600);
+    const rawDur = Number(vn.durationSec ?? vn.duration ?? 0);
+    const wordEst = transcript ? Math.max(3, Math.round(transcript.split(/\s+/).length * 0.45)) : 6;
+    const durationSec = Math.max(1, Math.min(120, Math.round(Number.isFinite(rawDur) && rawDur > 0 ? rawDur : wordEst)));
+    if (!transcript && !(Number.isFinite(rawDur) && rawDur > 0)) return null;
+    return { durationSec, transcript };
+}
+
 function normalizeWaMessage(m, idx = 0) {
     const src = m && typeof m === 'object' ? m : {};
     const senderName = String(src.senderName || src.sender || 'Unknown').trim().slice(0, 60) || 'Unknown';
     const reactions = Array.isArray(src.reactions)
         ? src.reactions.map((r) => String(r || '').trim()).filter(Boolean).slice(0, 6)
         : [];
+    const voiceNote = normalizeWaVoiceNote(src.voiceNote);
     return {
         id: String(src.id || uid('wamsg')),
         senderId: String(src.senderId || '').trim(),
@@ -613,6 +694,7 @@ function normalizeWaMessage(m, idx = 0) {
         replyToText: String(src.replyToText || '').trim().slice(0, 160),
         reactions,
         imageDataUrl: typeof src.imageDataUrl === 'string' && src.imageDataUrl.startsWith('data:image/') ? src.imageDataUrl : '',
+        voiceNote,
         createdAt: Number(src.createdAt) || (Date.now() - Math.max(0, 20 - idx) * 60000),
     };
 }
@@ -650,7 +732,7 @@ function normalizeWaChat(c, idx = 0, charInfo = null) {
 
     const messages = (Array.isArray(src.messages) ? src.messages : [])
         .map((msg, i) => normalizeWaMessage(msg, i))
-        .filter((msg) => msg.text || msg.imageDataUrl);
+        .filter((msg) => msg.text || msg.imageDataUrl || msg.voiceNote);
 
     const lastMsgTs = messages.length ? messages[messages.length - 1].createdAt : 0;
     return {
@@ -848,6 +930,12 @@ function matchWaSender(chat, rawMsg, charName, userName) {
     return { senderId: rawMsg?.senderId || '', senderName: senderRaw || 'Member', isChar: false, isUser: false };
 }
 
+function isWaFamilyGroup(chat) {
+    if (!chat || chat.type !== 'group') return false;
+    const hay = `${chat.groupType || ''} ${chat.name || ''} ${chat.description || ''}`;
+    return /\b(family|keluarga|raya|sibling|adik|beradik|mak|ayah|pak|makcik|cousin|sepupu|kampung|rumah)\b/i.test(hay);
+}
+
 function appendWaMessages(chat, rawMsgs, opts = {}) {
     if (!chat) return [];
     if (!Array.isArray(chat.messages)) chat.messages = [];
@@ -855,12 +943,29 @@ function appendWaMessages(chat, rawMsgs, opts = {}) {
     const uName = opts.userName || getUserInfo().name;
     const baseTs = Date.now();
     const added = [];
+    const isFamily = isWaFamilyGroup(chat);
+    const publicName = resolvePublicCharName(null, { name: cName });
 
     (Array.isArray(rawMsgs) ? rawMsgs : []).forEach((rm, idx) => {
-        const text = String(rm?.text || '').trim();
+        let text = String(rm?.text || '').trim();
         const img = typeof rm?.imageDataUrl === 'string' && rm.imageDataUrl.startsWith('data:image/') ? rm.imageDataUrl : '';
-        if (!text && !img) return;
+        let voiceNote = normalizeWaVoiceNote(rm?.voiceNote);
+        if (!text && !img && !voiceNote) return;
         const matched = matchWaSender(chat, rm, cName, uName);
+        if (text) {
+            if (!matched.isChar && !chat.isUserDm && !isFamily) {
+                text = sanitizeStrangerKinship(text, { isChar: false, isTalkingToUser: false, publicName });
+            } else if (matched.isChar && chat.type === 'group' && !isFamily && !matched.isUser) {
+                text = sanitizeStrangerKinship(text, { isChar: true, isTalkingToUser: false, publicName });
+            }
+        }
+        if (voiceNote?.transcript) {
+            if (!matched.isChar && !chat.isUserDm && !isFamily) {
+                voiceNote = { ...voiceNote, transcript: sanitizeStrangerKinship(voiceNote.transcript, { isChar: false, isTalkingToUser: false, publicName }) };
+            } else if (matched.isChar && chat.type === 'group' && !isFamily && !matched.isUser) {
+                voiceNote = { ...voiceNote, transcript: sanitizeStrangerKinship(voiceNote.transcript, { isChar: true, isTalkingToUser: false, publicName }) };
+            }
+        }
         let replyToId = String(rm?.replyToId || '').trim();
         let replyToSender = String(rm?.replyToSender || '').trim();
         let replyToText = String(rm?.replyToText || '').trim();
@@ -885,6 +990,7 @@ function appendWaMessages(chat, rawMsgs, opts = {}) {
             isUser: matched.isUser,
             text,
             imageDataUrl: img,
+            voiceNote,
             dayLabel: rm?.dayLabel || 'TODAY',
             timeLabel: rm?.timeLabel || formatWaClock(baseTs + idx * 30000),
             replyToId,
@@ -914,11 +1020,18 @@ function prependWaHistoryMessages(chat, rawMsgs, opts = {}) {
     const earliestTs = chat.messages.length ? (Number(chat.messages[0].createdAt) || Date.now()) : Date.now();
     const list = Array.isArray(rawMsgs) ? rawMsgs : [];
     const prepended = [];
+    const isFamily = isWaFamilyGroup(chat);
+    const publicName = resolvePublicCharName(null, { name: cName });
 
     list.forEach((rm, idx) => {
-        const text = String(rm?.text || '').trim();
+        let text = String(rm?.text || '').trim();
         if (!text) return;
         const matched = matchWaSender(chat, rm, cName, uName);
+        if (!matched.isChar && !chat.isUserDm && !isFamily) {
+            text = sanitizeStrangerKinship(text, { isChar: false, isTalkingToUser: false, publicName });
+        } else if (matched.isChar && chat.type === 'group' && !isFamily && !matched.isUser) {
+            text = sanitizeStrangerKinship(text, { isChar: true, isTalkingToUser: false, publicName });
+        }
         const ts = Number(rm?.createdAt) || (earliestTs - (list.length - idx + 2) * 3600000);
         const msg = normalizeWaMessage({
             ...rm,
@@ -946,10 +1059,35 @@ function getWaUnreadTotal(wa) {
     return wa.chats.reduce((sum, c) => sum + Math.max(0, Math.round(Number(c?.unreadCount) || 0)), 0);
 }
 
+function normalizeNoteEntry(n, idx = 0) {
+    const src = n && typeof n === 'object' ? n : {};
+    const now = Date.now();
+    return {
+        id: String(src.id || uid('note')),
+        title: String(src.title || `Note ${idx + 1}`).trim().slice(0, 120) || `Note ${idx + 1}`,
+        body: String(src.body || '').trim().slice(0, 2400),
+        mood: String(src.mood || '').trim().slice(0, 60),
+        pinned: Boolean(src.pinned),
+        source: String(src.source || 'manual').trim().slice(0, 32) || 'manual',
+        createdAt: Number(src.createdAt) || now,
+        updatedAt: Number(src.updatedAt) || Number(src.createdAt) || now,
+    };
+}
+
+function sortNotesList(notes) {
+    const arr = (Array.isArray(notes) ? notes : []).map((n, i) => normalizeNoteEntry(n, i)).filter((n) => n.title || n.body);
+    arr.sort((a, b) => {
+        if (Boolean(a.pinned) !== Boolean(b.pinned)) return a.pinned ? -1 : 1;
+        return (Number(b.updatedAt) || 0) - (Number(a.updatedAt) || 0);
+    });
+    return arr;
+}
+
 function defaultIgData(info) {
     return {
         charId: info.id,
         profile: {
+            profileVersion: 2,
             displayName: info.name,
             handle: info.handle,
             bio: 'Living in the moment.',
@@ -962,6 +1100,7 @@ function defaultIgData(info) {
         posts: [], // [{ id, dataUrl, caption, location, prompt, likes, liked, createdAt, comments: [{id, author, text, isUser, createdAt}] }]
         stories: [], // [{ id, dataUrl, caption, prompt, createdAt }]
         drafts: [], // [{ id, dataUrl, caption, location, prompt, format, createdAt }]
+        notes: [], // [{ id, title, body, mood, pinned, source, createdAt, updatedAt }]
         plot: defaultPlotData(),
         whatsapp: defaultWaData(),
     };
@@ -977,6 +1116,7 @@ async function loadIgData() {
         req.onsuccess = () => {
             const base = defaultIgData(info);
             const found = req.result;
+            const foundProfileVer = Number(found?.profile?.profileVersion) || 0;
             const merged = found
                 ? {
                     ...base,
@@ -985,14 +1125,20 @@ async function loadIgData() {
                     posts: Array.isArray(found.posts) ? found.posts : [],
                     stories: Array.isArray(found.stories) ? found.stories : [],
                     drafts: Array.isArray(found.drafts) ? found.drafts : [],
+                    notes: sortNotesList(found.notes),
                     plot: normalizePlotData(found.plot),
                     whatsapp: normalizeWaData(found.whatsapp, info),
                 }
                 : base;
-            // Upgrade legacy default follower counts (428 / 829,000) to 8,000
-            if (merged.profile.followers === 428 || merged.profile.followers === 829000 || !Number.isFinite(Number(merged.profile.followers))) {
+            // Migrate legacy default follower counts (428 / 829,000) ONLY once for pre-v2 profiles so intentional manual edits (e.g. 428) persist
+            if (found && foundProfileVer < 2) {
+                if (merged.profile.followers === 428 || merged.profile.followers === 829000 || !Number.isFinite(Number(merged.profile.followers))) {
+                    merged.profile.followers = 8000;
+                }
+            } else if (!Number.isFinite(Number(merged.profile.followers))) {
                 merged.profile.followers = 8000;
             }
+            merged.profile.profileVersion = 2;
             state.igCharId = info.id;
             state.igCache = merged;
             resolve(merged);
@@ -1004,13 +1150,17 @@ async function loadIgData() {
 async function saveIgData(data) {
     const info = getCharInfo();
     data.charId = info.id;
+    data.notes = sortNotesList(data.notes);
     state.igCharId = info.id;
     state.igCache = data;
     const db = await openDB();
     return new Promise((resolve, reject) => {
         const tx = db.transaction(DB_STORE_IG, 'readwrite');
         tx.objectStore(DB_STORE_IG).put(data);
-        tx.oncomplete = () => resolve();
+        tx.oncomplete = () => {
+            try { syncFloatingPhonePill(data); } catch (_) {}
+            resolve();
+        };
         tx.onerror = () => reject(tx.error);
     });
 }
@@ -1071,15 +1221,110 @@ function loadImageEl(src) {
     });
 }
 
+function escapeAttrValue(val) {
+    const s = String(val ?? '');
+    if (typeof CSS !== 'undefined' && typeof CSS.escape === 'function') return CSS.escape(s);
+    return s.replace(/["\\]/g, '\\$&');
+}
+
+function isUserEditingInPhone() {
+    if (typeof document === 'undefined') return false;
+    const app = document.getElementById('crp-ig-app');
+    const active = document.activeElement;
+    if (!app || !active || !app.contains(active)) return false;
+    const tag = String(active.tagName || '').toUpperCase();
+    return tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT' || active.isContentEditable === true;
+}
+
+function updateIgNavBadgesInPlace(ig) {
+    if (typeof document === 'undefined' || !ig) return;
+    const app = document.getElementById('crp-ig-app');
+    if (!app) return;
+    const waUnread = getWaUnreadTotal(ig.whatsapp);
+    const draftsCount = Array.isArray(ig.drafts) ? ig.drafts.length : 0;
+    const plotStats = computePlotStats(ig.plot);
+
+    const setBadge = (tab, text, extraCls = '') => {
+        const btn = app.querySelector(`.crp-ig-nav-btn[data-tab="${tab}"]`);
+        if (!btn) return;
+        let dot = btn.querySelector('.crp-ig-dot');
+        if (!text) {
+            if (dot) dot.remove();
+            return;
+        }
+        if (!dot) {
+            dot = document.createElement('span');
+            dot.className = `crp-ig-dot ${extraCls}`.trim();
+            btn.appendChild(dot);
+        }
+        dot.textContent = text;
+    };
+
+    setBadge('whatsapp', waUnread ? (waUnread > 99 ? '99+' : String(waUnread)) : '', 'is-wa');
+    setBadge('studio', draftsCount ? String(draftsCount) : '');
+    setBadge('plot', plotStats.total ? `${plotStats.overallPercent}%` : '');
+}
+
+async function compressMediaDataUrl(dataUrl, maxDim = 1440, quality = 0.90) {
+    const raw = String(dataUrl || '').trim();
+    if (!raw || !raw.startsWith('data:image/')) return raw;
+    if (typeof document === 'undefined' || typeof Image === 'undefined') return raw;
+    try {
+        const img = await withTimeoutAndSignal(() => loadImageEl(raw), 8000, null, 'Media compress');
+        const w = img.naturalWidth || img.width || 0;
+        const h = img.naturalHeight || img.height || 0;
+        if (!w || !h) return raw;
+        if (Math.max(w, h) <= maxDim && raw.length < 900000) return raw;
+        const scale = Math.min(1, maxDim / Math.max(w, h));
+        const tw = Math.max(64, Math.round(w * scale));
+        const th = Math.max(64, Math.round(h * scale));
+        const c = document.createElement('canvas');
+        c.width = tw;
+        c.height = th;
+        const g = c.getContext?.('2d');
+        if (!g) return raw;
+        g.drawImage(img, 0, 0, tw, th);
+        const compressed = c.toDataURL('image/jpeg', quality);
+        return compressed && compressed.length < raw.length ? compressed : raw;
+    } catch (_) {
+        return raw;
+    }
+}
+
+async function fetchWithTimeout(url, fetchOpts = {}, timeoutMs = 30000) {
+    const ctrl = typeof AbortController === 'function' ? new AbortController() : null;
+    if (ctrl) state.activeFetchAbort = ctrl;
+    let timer = null;
+    let timedOut = false;
+    try {
+        if (ctrl && timeoutMs > 0) {
+            timer = setTimeout(() => {
+                timedOut = true;
+                ctrl.abort();
+            }, timeoutMs);
+        }
+        const res = await fetch(url, ctrl ? { ...fetchOpts, signal: ctrl.signal } : fetchOpts);
+        return res;
+    } catch (err) {
+        if (state.activePollAbort) throw new Error('Cancelled.');
+        if (timedOut) throw new Error(`ComfyUI request timed out after ${Math.round(timeoutMs / 1000)}s.`);
+        throw err;
+    } finally {
+        if (timer) clearTimeout(timer);
+        if (state.activeFetchAbort === ctrl) state.activeFetchAbort = null;
+    }
+}
+
 // --- ComfyUI API & Workflow Builder ---
 async function uploadImageToComfy(baseUrl, blob, filename) {
+    if (state.activePollAbort) throw new Error('Cancelled.');
     const form = new FormData();
     form.append('image', blob, filename);
     form.append('overwrite', 'true');
-    const res = await fetch(`${baseUrl}/upload/image`, {
+    const res = await fetchWithTimeout(`${baseUrl}/upload/image`, {
         method: 'POST',
         body: form,
-    });
+    }, 30000);
     if (!res.ok) {
         const txt = await res.text().catch(() => '');
         throw new Error(`Upload failed (${res.status}): ${txt.slice(0, 160)}`);
@@ -1267,11 +1512,12 @@ function buildWorkflow(uploadedNames, promptText, settings, dims, overrides = {}
 }
 
 async function queueAndWait(baseUrl, workflow, onStatus) {
-    const res = await fetch(`${baseUrl}/prompt`, {
+    if (state.activePollAbort) throw new Error('Cancelled.');
+    const res = await fetchWithTimeout(`${baseUrl}/prompt`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ prompt: workflow }),
-    });
+    }, 30000);
     if (!res.ok) {
         const txt = await res.text().catch(() => '');
         throw new Error(`Queue failed (${res.status}): ${txt.slice(0, 260)}`);
@@ -1282,7 +1528,6 @@ async function queueAndWait(baseUrl, workflow, onStatus) {
     const start = Date.now();
     const MAX_POLL_MS = 600000; // 10-minute safety guard so state.isGenerating can never hang forever
     let consecutiveErrors = 0;
-    state.activePollAbort = false;
     while (!state.activePollAbort) {
         await new Promise((r) => setTimeout(r, 1500));
         if (state.activePollAbort) break;
@@ -1295,7 +1540,7 @@ async function queueAndWait(baseUrl, workflow, onStatus) {
 
         let hist;
         try {
-            const hRes = await fetch(`${baseUrl}/history/${prompt_id}`);
+            const hRes = await fetchWithTimeout(`${baseUrl}/history/${prompt_id}`, {}, 20000);
             if (!hRes.ok) {
                 consecutiveErrors += 1;
                 if (consecutiveErrors >= 5) throw new Error(`ComfyUI history poll failed (HTTP ${hRes.status})`);
@@ -1304,6 +1549,7 @@ async function queueAndWait(baseUrl, workflow, onStatus) {
             hist = await hRes.json();
             consecutiveErrors = 0;
         } catch (pollErr) {
+            if (state.activePollAbort) throw new Error('Cancelled.');
             consecutiveErrors += 1;
             if (consecutiveErrors >= 5) {
                 throw new Error(`Lost connection to ComfyUI while polling: ${pollErr?.message || pollErr}`);
@@ -1329,7 +1575,7 @@ async function queueAndWait(baseUrl, workflow, onStatus) {
                     subfolder: imgMeta.subfolder || '',
                     type: imgMeta.type || 'output',
                 });
-                const imgRes = await fetch(`${baseUrl}/view?${params.toString()}`);
+                const imgRes = await fetchWithTimeout(`${baseUrl}/view?${params.toString()}`, {}, 30000);
                 if (!imgRes.ok) throw new Error(`Failed to fetch output image (${imgRes.status})`);
                 return await imgRes.blob();
             }
@@ -1374,14 +1620,232 @@ function stripReasoningBlocks(raw) {
     return s.trim();
 }
 
+function escapeRawControlCharsInJsonStrings(input) {
+    let out = '';
+    let inString = false;
+    let escaped = false;
+    for (let i = 0; i < input.length; i++) {
+        const ch = input[i];
+        if (inString) {
+            if (escaped) {
+                out += ch;
+                escaped = false;
+                continue;
+            }
+            if (ch === '\\') {
+                out += ch;
+                escaped = true;
+                continue;
+            }
+            if (ch === '"') {
+                out += ch;
+                inString = false;
+                continue;
+            }
+            const code = ch.charCodeAt(0);
+            if (ch === '\r') {
+                if (input[i + 1] === '\n') i++;
+                out += '\\n';
+                continue;
+            }
+            if (ch === '\n') {
+                out += '\\n';
+                continue;
+            }
+            if (ch === '\t') {
+                out += '\\t';
+                continue;
+            }
+            if (code < 0x20) {
+                out += `\\u${code.toString(16).padStart(4, '0')}`;
+                continue;
+            }
+            out += ch;
+        } else {
+            if (ch === '"') inString = true;
+            out += ch;
+        }
+    }
+    return out;
+}
+
+function stripTrailingCommasOutsideStrings(input) {
+    let out = '';
+    let inString = false;
+    let escaped = false;
+    for (let i = 0; i < input.length; i++) {
+        const ch = input[i];
+        if (inString) {
+            out += ch;
+            if (escaped) escaped = false;
+            else if (ch === '\\') escaped = true;
+            else if (ch === '"') inString = false;
+            continue;
+        }
+        if (ch === '"') {
+            inString = true;
+            out += ch;
+            continue;
+        }
+        if (ch === ',') {
+            let j = i + 1;
+            while (j < input.length && /\s/.test(input[j])) j++;
+            if (j < input.length && (input[j] === '}' || input[j] === ']')) {
+                continue;
+            }
+        }
+        out += ch;
+    }
+    return out;
+}
+
+function balanceTruncatedJson(input) {
+    const stack = [];
+    let inString = false;
+    let escaped = false;
+    for (let i = 0; i < input.length; i++) {
+        const ch = input[i];
+        if (inString) {
+            if (escaped) escaped = false;
+            else if (ch === '\\') escaped = true;
+            else if (ch === '"') inString = false;
+            continue;
+        }
+        if (ch === '"') {
+            inString = true;
+        } else if (ch === '{') {
+            stack.push('}');
+        } else if (ch === '[') {
+            stack.push(']');
+        } else if (ch === '}' || ch === ']') {
+            if (stack.length > 0 && stack[stack.length - 1] === ch) {
+                stack.pop();
+            }
+        }
+    }
+
+    let repaired = input;
+    if (inString) {
+        if (escaped) repaired = repaired.slice(0, -1);
+        repaired += '"';
+    }
+
+    if (stack.length > 0) {
+        repaired = repaired.replace(/,\s*$/, '');
+        repaired = repaired.replace(/,\s*"(?:[^"\\]|\\.)*"\s*:\s*$/, '');
+        repaired = repaired.replace(/^\s*\{\s*"(?:[^"\\]|\\.)*"\s*:\s*$/, '{');
+        if (stack[stack.length - 1] === '}') {
+            repaired = repaired.replace(/,\s*"(?:[^"\\]|\\.)*"\s*$/, '');
+            repaired = repaired.replace(/\{\s*"(?:[^"\\]|\\.)*"\s*$/, '{');
+        }
+        repaired = stripTrailingCommasOutsideStrings(repaired.replace(/,\s*$/, ''));
+        while (stack.length > 0) {
+            repaired += stack.pop();
+        }
+    }
+    return repaired;
+}
+
+function extractOuterJsonSlice(s) {
+    const firstObj = s.indexOf('{');
+    const firstArr = s.indexOf('[');
+    let start = -1;
+    let closeChar = '}';
+    if (firstObj >= 0 && (firstArr < 0 || firstObj < firstArr)) {
+        start = firstObj;
+        closeChar = '}';
+    } else if (firstArr >= 0) {
+        start = firstArr;
+        closeChar = ']';
+    }
+    if (start < 0) return s;
+    const lastClose = s.lastIndexOf(closeChar);
+    if (lastClose > start) {
+        const slice = s.slice(start, lastClose + 1);
+        const tail = s.slice(lastClose + 1).trim();
+        if (!tail || !/["[\]{},:]/.test(tail)) {
+            return slice;
+        }
+    }
+    return s.slice(start);
+}
+
+function repairUnescapedInnerQuotesInJsonStrings(input) {
+    let out = '';
+    let inString = false;
+    let escaped = false;
+    for (let i = 0; i < input.length; i++) {
+        const ch = input[i];
+        if (inString) {
+            if (escaped) {
+                out += ch;
+                escaped = false;
+                continue;
+            }
+            if (ch === '\\') {
+                out += ch;
+                escaped = true;
+                continue;
+            }
+            if (ch === '"') {
+                let j = i + 1;
+                while (j < input.length && /\s/.test(input[j])) j++;
+                const next = j < input.length ? input[j] : '';
+                if (!next || next === ',' || next === '}' || next === ']' || next === ':') {
+                    inString = false;
+                    out += ch;
+                } else {
+                    out += '\\"';
+                }
+                continue;
+            }
+            out += ch;
+        } else {
+            if (ch === '"') inString = true;
+            out += ch;
+        }
+    }
+    return out;
+}
+
 function cleanJsonBlock(raw) {
-    let s = stripReasoningBlocks(raw);
+    let s = stripReasoningBlocks(String(raw || '').replace(/^\uFEFF/, ''));
     const fenced = s.match(/```(?:json)?\s*([\s\S]*?)```/i);
-    if (fenced) s = fenced[1].trim();
-    const start = s.indexOf('{');
-    const end = s.lastIndexOf('}');
-    if (start >= 0 && end > start) s = s.slice(start, end + 1);
-    return JSON.parse(s);
+    if (fenced) {
+        s = fenced[1].trim();
+    } else {
+        s = s.replace(/^```(?:json)?\s*/i, '').replace(/\s*```$/i, '').trim();
+    }
+
+    try {
+        return JSON.parse(s);
+    } catch (_) {}
+
+    const candidate = extractOuterJsonSlice(s);
+    const escapedStrings = escapeRawControlCharsInJsonStrings(candidate);
+    const noTrailing = stripTrailingCommasOutsideStrings(escapedStrings);
+    const attempts = [
+        candidate,
+        noTrailing,
+        balanceTruncatedJson(noTrailing),
+    ];
+
+    let lastErr = null;
+    for (const attempt of attempts) {
+        try {
+            return JSON.parse(attempt);
+        } catch (err) {
+            lastErr = err;
+        }
+    }
+
+    const quoteRepaired = balanceTruncatedJson(stripTrailingCommasOutsideStrings(repairUnescapedInnerQuotesInJsonStrings(escapedStrings)));
+    try {
+        return JSON.parse(quoteRepaired);
+    } catch (err) {
+        lastErr = err;
+    }
+    throw lastErr || new SyntaxError('Failed to parse JSON');
 }
 
 function expandPresetMacros(ctx, text, varStore = null) {
@@ -1927,6 +2391,28 @@ function buildStringSandwichPayload(ctx, preset, systemPrompt, userPrompt, opts 
     };
 }
 
+function shouldPrependContinuationPrefill(text, pref, strictJson = false) {
+    const trimmedText = String(text || '').trim();
+    const visiblePref = stripReasoningBlocks(String(pref || '')).trim();
+    if (!visiblePref) return false;
+    if (!trimmedText) return true;
+
+    if (strictJson) {
+        if (trimmedText.startsWith('{') || trimmedText.startsWith('[')) {
+            return false;
+        }
+        try {
+            const parsed = cleanJsonBlock(trimmedText);
+            if (parsed && typeof parsed === 'object') {
+                return false;
+            }
+        } catch (_) {}
+    }
+
+    const sample = visiblePref.slice(0, Math.min(20, visiblePref.length)).toLowerCase();
+    return !trimmedText.toLowerCase().startsWith(sample);
+}
+
 function finalizeLLMOutput(rawOut, { strictJson = false, continuationPrefill = '', presetPrefill = '' } = {}) {
     let text = stripReasoningBlocks(rawOut);
     if (!text) return { text: '', refused: false, error: 'Main API returned empty text.' };
@@ -1934,12 +2420,13 @@ function finalizeLLMOutput(rawOut, { strictJson = false, continuationPrefill = '
         return { text: '', refused: false, error: 'Host stringified structured messages array.' };
     }
 
-    // If a continuation prefill was forced (e.g., opening sentence or '{"'), re-attach the visible (non-thought) part when API only returned the continuation
-    if (continuationPrefill) {
+    // If a continuation prefill was forced (e.g., opening sentence or '{"'), re-attach only when needed
+    // (NEVER prepend '{"title": "' onto already-valid JSON or text starting with '{' / '[')
+    if (continuationPrefill && shouldPrependContinuationPrefill(text, continuationPrefill, strictJson)) {
         const hadTrailingSpace = /\s$/.test(continuationPrefill);
         const visiblePref = stripReasoningBlocks(continuationPrefill);
         const normPref = visiblePref.trim();
-        if (normPref && !text.toLowerCase().startsWith(normPref.slice(0, Math.min(20, normPref.length)).toLowerCase())) {
+        if (normPref) {
             const joiner = hadTrailingSpace && !/^\s/.test(text) ? ' ' : '';
             text = `${normPref}${joiner}${text}`.trim();
         }
@@ -2178,17 +2665,497 @@ function createVisionDiagnosticImageDataUrl() {
     return 'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==';
 }
 
+// --- Per-Subsystem Connection Profiles & Token Cache Preservation (R4) ---
+const SUBSYSTEM_DEFS = [
+    { key: 'plotDirector', label: 'Plot Director (Arc & Progress)' },
+    { key: 'imagePrompt', label: 'Image Prompting (Chat & IG Ideas)' },
+    { key: 'charGram', label: 'CharGram (Captions, Comments & Notes)' },
+    { key: 'whatsapp', label: 'WhatsApp / CharWA (Groups & DMs)' },
+    { key: 'vision', label: 'Vision (Photo & Ref Inspection)' },
+];
+
+const SOURCE_MODEL_FIELD_MAP = {
+    custom: 'custom_model',
+    openai: 'openai_model',
+    openrouter: 'openrouter_model',
+    makersuite: 'google_model',
+    google: 'google_model',
+    claude: 'claude_model',
+    anthropic: 'claude_model',
+    mistralai: 'mistralai_model',
+    groq: 'groq_model',
+    deepseek: 'deepseek_model',
+    cohere: 'cohere_model',
+    perplexity: 'perplexity_model',
+    xai: 'xai_model',
+    zai: 'zai_model',
+    chutes: 'chutes_model',
+    moonshot: 'moonshot_model',
+    siliconflow: 'siliconflow_model',
+    minimax: 'minimax_model',
+    pollinations: 'pollinations_model',
+    vertexai: 'vertexai_model',
+    aimlapi: 'aimlapi_model',
+    nanogpt: 'nanogpt_model',
+    electronhub: 'electronhub_model',
+    azure_openai: 'azure_openai_model',
+    ai21: 'ai21_model',
+    blockentropy: 'blockentropy_model',
+};
+
+const PROVIDER_ENDPOINT_FIELDS = [
+    'zai_endpoint',
+    'opencode_endpoint',
+    'siliconflow_endpoint',
+    'minimax_endpoint',
+    'moonshot_endpoint',
+    'pollinations_endpoint',
+    'vertexai_region',
+];
+
+function toProfileEntriesList(collection) {
+    if (Array.isArray(collection)) return collection.filter((x) => x && typeof x === 'object');
+    if (collection && typeof collection === 'object') {
+        return Object.values(collection).filter((x) => x && typeof x === 'object');
+    }
+    return [];
+}
+
+function normalizeConnectionProfileEntry(raw, kind = 'profile') {
+    if (!raw || typeof raw !== 'object') return null;
+    const id = String(raw.id || '').trim();
+    if (!id) return null;
+    const secretRef = raw.secretRef && typeof raw.secretRef === 'object' ? raw.secretRef : null;
+    const secretId = String(raw['secret-id'] || raw.secretId || secretRef?.id || '').trim();
+    const api = String(raw.api || raw.chatCompletionSource || '').trim();
+    const model = String(raw.model || raw.selectedItem || '').trim();
+    const name = String(raw.displayName || raw.name || id).trim();
+    const mode = String(raw.mode || 'cc').trim();
+    const preset = String(raw.preset || '').trim();
+    const apiUrl = String(raw['api-url'] || raw.custom_url || raw.apiUrl || '').trim();
+    const customApiFormat = String(raw['custom-api-format'] || raw.customApiFormat || '').trim();
+    return { kind, id, name, mode, api, model, preset, secretId, apiUrl, customApiFormat, raw };
+}
+
+function listAvailableConnectionProfiles(ctx = getCtx()) {
+    const cm = ctx?.extensionSettings?.connectionManager;
+    if (!cm || typeof cm !== 'object') return [];
+    const result = [];
+    const seen = new Set();
+
+    for (const item of toProfileEntriesList(cm.profiles)) {
+        const isTarget = item.kind === 'tauritavern.modelTarget';
+        const norm = normalizeConnectionProfileEntry(item, isTarget ? 'modelTarget' : 'profile');
+        if (norm && !seen.has(norm.id)) {
+            seen.add(norm.id);
+            result.push(norm);
+        }
+    }
+    for (const target of toProfileEntriesList(cm.modelTargets)) {
+        const norm = normalizeConnectionProfileEntry(target, 'modelTarget');
+        if (norm && !seen.has(norm.id)) {
+            seen.add(norm.id);
+            result.push(norm);
+        }
+    }
+    return result;
+}
+
+function resolveSubsystemProfile(ctx = getCtx(), settings = getSettings(), subsystem = '') {
+    const key = String(subsystem || '').trim();
+    const configuredId = String(settings?.connectionProfiles?.[key] || '').trim();
+    const selectedId = String(ctx?.extensionSettings?.connectionManager?.selectedProfile || '').trim();
+
+    if (!configuredId || configuredId === selectedId) {
+        return { mode: 'active', profile: null, configuredId, selectedId };
+    }
+    const available = listAvailableConnectionProfiles(ctx);
+    const found = available.find((p) => p.id === configuredId) || available.find((p) => p.name === configuredId) || null;
+    if (!found) {
+        return { mode: 'active', profile: null, configuredId, selectedId };
+    }
+    return { mode: 'dedicated', profile: found, configuredId, selectedId };
+}
+
+function buildProfileScopedPayload(ctx, profileOrRaw, messages, opts = {}) {
+    const norm = profileOrRaw && typeof profileOrRaw === 'object' && profileOrRaw.raw && typeof profileOrRaw.raw === 'object'
+        ? profileOrRaw
+        : normalizeConnectionProfileEntry(profileOrRaw || {}, 'profile');
+    const raw = norm?.raw || profileOrRaw || {};
+    const api = norm?.api || String(raw.api || raw.chatCompletionSource || '');
+    const modeRaw = norm?.mode || String(raw.mode || 'cc');
+    const apiMapEntry = api && ctx?.CONNECT_API_MAP && typeof ctx.CONNECT_API_MAP === 'object'
+        ? ctx.CONNECT_API_MAP[api]
+        : null;
+
+    const isTextCompletion = modeRaw === 'tc'
+        || apiMapEntry?.selected === 'textgenerationwebui'
+        || apiMapEntry?.type === 'tc';
+
+    const source = String(apiMapEntry?.source || raw.chatCompletionSource || api || 'custom');
+    const model = norm?.model || String(raw.model || raw.selectedItem || '');
+    const secretRef = raw.secretRef && typeof raw.secretRef === 'object' ? raw.secretRef : null;
+    const secretId = norm?.secretId || String(raw['secret-id'] || raw.secretId || secretRef?.id || '');
+    const apiUrl = norm?.apiUrl || String(raw['api-url'] || raw.custom_url || raw.apiUrl || '');
+    const customApiFormat = norm?.customApiFormat || String(raw['custom-api-format'] || raw.customApiFormat || '');
+    const presetName = norm?.preset || String(raw.preset || '');
+
+    const clonedMessages = Array.isArray(messages)
+        ? messages.map((m) => ({
+            role: m.role,
+            content: Array.isArray(m.content)
+                ? m.content.map((p) => (p && typeof p === 'object' ? { ...p } : p))
+                : m.content,
+        }))
+        : [];
+
+    const payload = {
+        stream: Boolean(opts.stream),
+    };
+
+    if (isTextCompletion) {
+        payload.api_type = source;
+        payload.prompt = typeof opts.prompt === 'string'
+            ? opts.prompt
+            : clonedMessages.map((m) => {
+                const txt = typeof m.content === 'string' ? m.content : JSON.stringify(m.content);
+                return `${m.role}: ${txt}`;
+            }).join('\n\n');
+        payload.messages = clonedMessages;
+        if (apiUrl) payload.api_url = apiUrl;
+    } else {
+        payload.chat_completion_source = source;
+        payload.messages = clonedMessages;
+        if (apiUrl) payload.custom_url = apiUrl;
+    }
+
+    if (model) {
+        payload.model = model;
+        const sourceModelField = SOURCE_MODEL_FIELD_MAP[source] || `${source}_model`;
+        payload[sourceModelField] = model;
+    }
+    if (secretId) payload.secret_id = secretId;
+    if (customApiFormat) payload.custom_api_format = customApiFormat;
+    if (typeof raw.proxy === 'string' && raw.proxy) payload.proxy = raw.proxy;
+
+    for (const field of PROVIDER_ENDPOINT_FIELDS) {
+        if (raw[field] !== undefined && raw[field] !== null && raw[field] !== '') {
+            payload[field] = raw[field];
+        }
+    }
+
+    // Non-destructively read named preset params without mutating ctx.chatCompletionSettings
+    if (presetName) {
+        try {
+            const pm = typeof ctx?.getPresetManager === 'function' ? ctx.getPresetManager('openai') : null;
+            const presetObj = typeof pm?.getCompletionPresetByName === 'function' ? pm.getCompletionPresetByName(presetName) : null;
+            if (presetObj && typeof presetObj === 'object') {
+                if (typeof presetObj.temperature === 'number') payload.temperature = presetObj.temperature;
+                else if (typeof presetObj.temp_openai === 'number') payload.temperature = presetObj.temp_openai;
+                if (typeof presetObj.top_p === 'number') payload.top_p = presetObj.top_p;
+                if (typeof presetObj.top_k === 'number') payload.top_k = presetObj.top_k;
+                if (typeof presetObj.frequency_penalty === 'number') payload.frequency_penalty = presetObj.frequency_penalty;
+                if (typeof presetObj.presence_penalty === 'number') payload.presence_penalty = presetObj.presence_penalty;
+                if (typeof presetObj.repetition_penalty === 'number') payload.repetition_penalty = presetObj.repetition_penalty;
+                if (opts.maxTokens === undefined) {
+                    const pMax = Number(presetObj.openai_max_tokens ?? presetObj.max_tokens);
+                    if (Number.isFinite(pMax) && pMax > 0) payload.max_tokens = pMax;
+                }
+            }
+        } catch (_) {}
+    }
+
+    if (typeof opts.maxTokens === 'number' && Number.isFinite(opts.maxTokens) && opts.maxTokens > 0) {
+        payload.max_tokens = Math.round(opts.maxTokens);
+    }
+    if (typeof opts.temperature === 'number' && Number.isFinite(opts.temperature)) {
+        payload.temperature = opts.temperature;
+    }
+    if (typeof opts.imageInlining === 'boolean') {
+        payload.image_inlining = opts.imageInlining;
+    }
+
+    return {
+        isTextCompletion,
+        mode: isTextCompletion ? 'tc' : 'cc',
+        api,
+        source,
+        model,
+        secretId,
+        apiUrl,
+        payload,
+    };
+}
+
+function extractChatCompletionUsage(rawResponse) {
+    const obj = rawResponse && typeof rawResponse === 'object' ? rawResponse : null;
+    const usage = obj?.usage || obj?.data?.usage || null;
+    if (!usage || typeof usage !== 'object') {
+        return { hasUsage: false, promptTokens: 0, completionTokens: 0, totalTokens: 0, cachedTokens: 0, reasoningTokens: 0 };
+    }
+    const num = (v) => {
+        const n = Number(v);
+        return Number.isFinite(n) && n >= 0 ? n : 0;
+    };
+    const promptTokens = num(usage.prompt_tokens ?? usage.input_tokens);
+    const completionTokens = num(usage.completion_tokens ?? usage.output_tokens);
+    const totalTokens = num(usage.total_tokens) || (promptTokens + completionTokens);
+    const cachedTokens = num(usage.prompt_tokens_details?.cached_tokens ?? usage.cached_tokens ?? usage.cache_read_input_tokens);
+    const reasoningTokens = num(usage.completion_tokens_details?.reasoning_tokens ?? usage.reasoning_tokens);
+    return { hasUsage: true, promptTokens, completionTokens, totalTokens, cachedTokens, reasoningTokens };
+}
+
+function getCurrentPresetMaxTokens(ctx) {
+    const cs = ctx?.chatCompletionSettings || ctx?.oai_settings || (typeof window !== 'undefined' ? window.oai_settings : null) || {};
+    const v = Number(cs.openai_max_tokens ?? cs.max_tokens ?? 0);
+    return Number.isFinite(v) && v > 0 ? v : 0;
+}
+
+async function withTempClearedCrpExtensionPrompts(ctx, shouldClear, fn) {
+    if (!shouldClear || !ctx?.extensionPrompts || typeof ctx.extensionPrompts !== 'object') {
+        return await fn();
+    }
+    const keys = ['crp_prose_style', 'crp_plot_director', 'crp_phone_awareness'];
+    const snapshot = [];
+    for (const k of keys) {
+        const hadKey = Object.prototype.hasOwnProperty.call(ctx.extensionPrompts, k);
+        snapshot.push({ key: k, hadKey, val: ctx.extensionPrompts[k] });
+        if (hadKey) delete ctx.extensionPrompts[k];
+    }
+    try {
+        return await fn();
+    } finally {
+        for (const item of snapshot) {
+            if (item.hadKey) ctx.extensionPrompts[item.key] = item.val;
+            else delete ctx.extensionPrompts[item.key];
+        }
+    }
+}
+
+async function callDedicatedProfileLLM(ctx, profile, systemPrompt, userPrompt, responseLength, options = {}) {
+    const subsystem = String(options?.subsystem || '').trim();
+    const strictJson = Boolean(options?.strictJson);
+    const includeRecentChat = options?.includeRecentChat !== false;
+    const continuationPrefill = String(options?.continuationPrefill || '');
+    const requireVision = Boolean(options?.requireVision);
+    const fastVision = Boolean(options?.fastVision);
+    const visionTimeoutMs = Number(options?.visionTimeoutMs) > 0 ? Number(options.visionTimeoutMs) : 35000;
+    const visionSignal = options?.signal || null;
+    const onVisionProgress = typeof options?.onVisionProgress === 'function' ? options.onVisionProgress : null;
+    const visionImageUrl = String(options?.visionImageUrl || '');
+
+    // Build prefix-stable messages: invariant system rules + optional lore at TOP, volatile task/userPrompt at BOTTOM
+    const messages = [];
+    if (systemPrompt) messages.push({ role: 'system', content: systemPrompt });
+    if (includeRecentChat && Array.isArray(ctx?.chat) && ctx.chat.length) {
+        const recent = [];
+        for (let i = ctx.chat.length - 1; i >= 0 && recent.length < 6; i--) {
+            const m = ctx.chat[i];
+            if (!m || m.is_system || typeof m.mes !== 'string') continue;
+            const clean = cleanChatMessageText(m.mes);
+            if (!clean) continue;
+            recent.unshift({ role: m.is_user ? 'user' : 'assistant', content: clean.length > 1800 ? `...${clean.slice(-1800)}` : clean });
+        }
+        messages.push(...recent);
+    }
+    messages.push({ role: 'user', content: userPrompt });
+    const finalMessages = visionImageUrl ? attachImageToMessages(messages, visionImageUrl) : messages;
+
+    const reasoningActive = detectReasoningEnabled(ctx);
+    const baseTokens = Math.max(160, Number(responseLength) || 600);
+    const desiredTokens = reasoningActive ? Math.max(baseTokens, 3200) : baseTokens;
+    const scoped = buildProfileScopedPayload(ctx, profile, finalMessages, {
+        maxTokens: desiredTokens,
+        stream: false,
+        imageInlining: Boolean(visionImageUrl),
+    });
+
+    const recordSubRun = (path, rawResp = null, errNote = '') => {
+        const usage = extractChatCompletionUsage(rawResp);
+        const rec = {
+            subsystem,
+            profileId: profile.id,
+            profileName: profile.name,
+            kind: profile.kind,
+            model: scoped.model || profile.model || '',
+            path,
+            usedVision: Boolean(visionImageUrl),
+            cachedTokens: usage.cachedTokens,
+            promptTokens: usage.promptTokens,
+            completionTokens: usage.completionTokens,
+            timestamp: Date.now(),
+            error: '',
+            errorNote: String(errNote || '').slice(0, 140),
+        };
+        if (subsystem) state.lastSubsystemRuns[subsystem] = rec;
+        state.lastPresetRun = {
+            path,
+            apiMode: scoped.mode,
+            presetName: `Profile: ${profile.name}`,
+            enabledCount: 1,
+            totalChars: systemPrompt.length + userPrompt.length,
+            orderSourceId: null,
+            hasPrefill: false,
+            postChatCount: 0,
+            usedVision: Boolean(visionImageUrl),
+            cachedTokens: usage.cachedTokens,
+            timestamp: rec.timestamp,
+            errorNote: rec.errorNote,
+        };
+    };
+
+    let lastErr = null;
+    const invokeWithGuard = async (fn, label) => (
+        visionImageUrl
+            ? await withTimeoutAndSignal(fn, visionTimeoutMs, visionSignal, label)
+            : await fn()
+    );
+
+    // 1) Primary Connection Profile path: ConnectionManagerRequestService.sendRequest (handles proxy-backed & TC profiles)
+    if (typeof ctx.ConnectionManagerRequestService?.sendRequest === 'function') {
+        onVisionProgress?.(`Connection Profile (${profile.name})`);
+        try {
+            const customOpts = {};
+            if (visionImageUrl) customOpts.image_inlining = true;
+            if (scoped.payload.temperature !== undefined) customOpts.temperature = scoped.payload.temperature;
+            const res = await invokeWithGuard(
+                () => ctx.ConnectionManagerRequestService.sendRequest(
+                    profile.id,
+                    scoped.isTextCompletion ? scoped.payload.prompt : finalMessages,
+                    desiredTokens,
+                    customOpts,
+                ),
+                `Connection Profile ${profile.name}`,
+            );
+            const rawText = extractChatCompletionText(res);
+            const checked = finalizeLLMOutput(rawText, { strictJson, continuationPrefill });
+            if (checked.text && (!visionImageUrl || !isImageNotSeenResponse(checked.text))) {
+                recordSubRun('connection_profile', res);
+                return checked.text;
+            }
+            lastErr = new Error(checked.text ? 'Profile did not see attached image.' : checked.error);
+        } catch (err) {
+            const unwrapped = err?.cause?.message || err?.message || String(err);
+            lastErr = new Error(unwrapped);
+            if (visionSignal?.aborted) throw lastErr;
+        }
+    }
+
+    // 2) Direct TextCompletionService / ChatCompletionService with extractData=false (preserves cached_tokens usage!)
+    if (scoped.isTextCompletion && typeof ctx.TextCompletionService?.processRequest === 'function') {
+        try {
+            const res = await invokeWithGuard(
+                () => ctx.TextCompletionService.processRequest(scoped.payload, {}, false),
+                `TextCompletion Profile ${profile.name}`,
+            );
+            const rawText = extractChatCompletionText(res);
+            const checked = finalizeLLMOutput(rawText, { strictJson, continuationPrefill });
+            if (checked.text) {
+                recordSubRun('profile_text_completion', res, lastErr?.message || '');
+                return checked.text;
+            }
+            lastErr = new Error(checked.error);
+        } catch (err) {
+            lastErr = err;
+            if (visionSignal?.aborted) throw lastErr;
+        }
+    } else if (!scoped.isTextCompletion && typeof ctx.ChatCompletionService?.processRequest === 'function') {
+        onVisionProgress?.(`ChatCompletion Profile (${profile.name})`);
+        for (const extractData of [false, true]) {
+            try {
+                const res = await invokeWithGuard(
+                    () => ctx.ChatCompletionService.processRequest(scoped.payload, {}, extractData),
+                    `ChatCompletion Profile ${profile.name}`,
+                );
+                const rawText = extractChatCompletionText(res);
+                const checked = finalizeLLMOutput(rawText, { strictJson, continuationPrefill });
+                if (checked.text && (!visionImageUrl || !isImageNotSeenResponse(checked.text))) {
+                    recordSubRun('profile_chat_completion', res, lastErr?.message || '');
+                    return checked.text;
+                }
+                lastErr = new Error(checked.text ? 'Profile did not see attached image.' : checked.error);
+            } catch (err) {
+                lastErr = err;
+                if (visionSignal?.aborted) throw lastErr;
+            }
+        }
+    }
+
+    // 3) Direct Backend API fallback (for isolated environments where services aren't exposed)
+    if (!scoped.isTextCompletion && typeof fetch === 'function' && typeof ctx.getRequestHeaders === 'function') {
+        try {
+            const headers = ctx.getRequestHeaders() || {};
+            const fetchCtrl = typeof AbortController === 'function' ? new AbortController() : null;
+            const onOuterAbort = () => fetchCtrl?.abort();
+            if (visionSignal && fetchCtrl) visionSignal.addEventListener('abort', onOuterAbort, { once: true });
+            try {
+                const resp = await withTimeoutAndSignal(
+                    () => fetch('/api/backends/chat-completions/generate', {
+                        method: 'POST',
+                        headers: { 'Content-Type': 'application/json', ...headers },
+                        body: JSON.stringify(scoped.payload),
+                        ...(fetchCtrl ? { signal: fetchCtrl.signal } : {}),
+                    }),
+                    visionImageUrl ? visionTimeoutMs : 60000,
+                    visionSignal,
+                    `Backend Profile ${profile.name}`,
+                );
+                if (resp.ok) {
+                    const data = await resp.json();
+                    const rawText = extractChatCompletionText(data);
+                    const checked = finalizeLLMOutput(rawText, { strictJson, continuationPrefill });
+                    if (checked.text && (!visionImageUrl || !isImageNotSeenResponse(checked.text))) {
+                        recordSubRun('profile_backend_api', data, lastErr?.message || '');
+                        return checked.text;
+                    }
+                    lastErr = new Error(checked.text ? 'Backend profile did not see attached image.' : checked.error);
+                } else {
+                    lastErr = new Error(`Backend profile HTTP ${resp.status}`);
+                }
+            } finally {
+                if (visionSignal && fetchCtrl) visionSignal.removeEventListener('abort', onOuterAbort);
+            }
+        } catch (err) {
+            lastErr = err;
+        }
+    }
+
+    const finalMsg = (requireVision && visionImageUrl)
+        ? `Dedicated Vision profile "${profile.name}" could not inspect the image (${lastErr?.message || 'unknown error'}).`
+        : (lastErr?.message || `Dedicated Connection Profile "${profile.name}" failed.`);
+    if (subsystem) {
+        state.lastSubsystemRuns[subsystem] = {
+            subsystem,
+            profileId: profile.id,
+            profileName: profile.name,
+            kind: profile.kind,
+            model: scoped.model || profile.model || '',
+            path: 'error',
+            usedVision: Boolean(visionImageUrl),
+            cachedTokens: 0,
+            promptTokens: 0,
+            completionTokens: 0,
+            timestamp: Date.now(),
+            error: finalMsg,
+            errorNote: finalMsg.slice(0, 140),
+        };
+    }
+    throw new Error(finalMsg);
+}
+
 async function callLLM(systemPrompt, userPrompt, responseLength = 420, options = {}) {
     const ctx = getCtx();
     if (!ctx) throw new Error('TauriTavern context unavailable.');
 
     const settings = getSettings();
+    const subsystem = String(options?.subsystem || '').trim();
     const usePreset = settings.useActivePreset !== false;
     const uncensoredMode = settings.uncensoredMode !== false;
     const preset = usePreset ? resolveActivePreset(ctx) : null;
     const mainApi = ctx.mainApi || ctx.main_api || undefined;
     const preferPresetSandwich = Boolean(options?.preferPresetSandwich);
     const strictJson = Boolean(options?.strictJson);
+    const structuralOoc = Boolean(options?.structuralOoc);
     const includeRecentChat = options?.includeRecentChat !== false;
     const continuationPrefill = String(options?.continuationPrefill || '');
     const requireVision = Boolean(options?.requireVision);
@@ -2200,6 +3167,26 @@ async function callLLM(systemPrompt, userPrompt, responseLength = 420, options =
     const visionImageUrl = (rawImageDataUrl && (requireVision || settings.useVisionCaptioning !== false))
         ? await prepareVisionImageDataUrl(rawImageDataUrl, fastVision ? 512 : 640, fastVision ? 0.78 : 0.82)
         : '';
+
+    // Check dedicated per-subsystem Connection Profile FIRST (zero mutation of selectedProfile, zero RP KV cache eviction!)
+    if (subsystem) {
+        const subResolution = resolveSubsystemProfile(ctx, settings, subsystem);
+        if (subResolution.mode === 'dedicated' && subResolution.profile) {
+            return await callDedicatedProfileLLM(ctx, subResolution.profile, systemPrompt, userPrompt, responseLength, {
+                ...options,
+                visionImageUrl,
+            });
+        }
+    }
+
+    // Never lower preset openai_max_tokens via TempResponseLength.save; only lift upward if preset max is smaller than desired
+    const currentPresetMax = getCurrentPresetMaxTokens(ctx);
+    const reasoningActive = detectReasoningEnabled(ctx);
+    const desiredBase = Math.max(0, Number(responseLength) || 0);
+    const desiredTokens = reasoningActive && (structuralOoc || strictJson)
+        ? Math.max(desiredBase, 3200)
+        : desiredBase;
+    const safeResponseLength = (currentPresetMax > 0 && desiredTokens > currentPresetMax) ? desiredTokens : null;
 
     if (usePreset) {
         const { effectivePrefill } = splitPresetPostChat(preset);
@@ -2217,7 +3204,11 @@ async function callLLM(systemPrompt, userPrompt, responseLength = 420, options =
         ].filter(Boolean).join('\n\n');
 
         const recordRun = (path, errorNote = '', usedVision = false) => {
-            state.lastPresetRun = {
+            const rec = {
+                subsystem,
+                profileId: '',
+                profileName: 'Active TauriTavern Profile',
+                model: '',
                 path,
                 apiMode: preset.apiMode,
                 presetName: preset.presetName,
@@ -2227,18 +3218,23 @@ async function callLLM(systemPrompt, userPrompt, responseLength = 420, options =
                 hasPrefill: Boolean(effectivePrefill),
                 postChatCount: preset.postChatMessages.length,
                 usedVision: Boolean(usedVision),
+                cachedTokens: 0,
                 timestamp: Date.now(),
+                error: '',
                 errorNote: String(errorNote || '').slice(0, 140),
             };
+            if (subsystem) state.lastSubsystemRuns[subsystem] = rec;
+            state.lastPresetRun = rec;
         };
 
         let sawRefusal = false;
 
         const runStructuredMainApi = async ({ postChatAfterUser, allowPrefill, pathName, prevErrNote = '', forceContinuation = '', visionMode = 'auto' }) => {
             if (typeof ctx.generateRaw !== 'function') return { text: '', err: new Error('generateRaw unavailable') };
+            const effectiveAllowPrefill = Boolean(allowPrefill && (!strictJson || forceContinuation));
             const baseMessages = buildStructuredPresetMessages(ctx, preset, systemPrompt, userPrompt, {
                 postChatAfterUser,
-                allowPrefill,
+                allowPrefill: effectiveAllowPrefill,
                 strictJson,
                 includeRecentChat,
                 uncensoredMode,
@@ -2261,16 +3257,18 @@ async function callLLM(systemPrompt, userPrompt, responseLength = 420, options =
                     const invokeRaw = () => ctx.generateRaw({
                         prompt: attempt.msgs,
                         api: mainApi,
-                        responseLength: (attempt.withVision && fastVision) ? Math.max(80, Number(responseLength) || 380) : null,
+                        responseLength: (attempt.withVision && fastVision) ? Math.max(80, Number(responseLength) || 380) : safeResponseLength,
                         trimNames: false,
                     });
-                    const out = attempt.withVision
-                        ? await withTimeoutAndSignal(() => withTempInlineImages(ctx, invokeRaw), visionTimeoutMs, visionSignal, 'Multimodal generateRaw')
-                        : await invokeRaw();
+                    const out = await withTempClearedCrpExtensionPrompts(ctx, structuralOoc || strictJson, () => (
+                        attempt.withVision
+                            ? withTimeoutAndSignal(() => withTempInlineImages(ctx, invokeRaw), visionTimeoutMs, visionSignal, 'Multimodal generateRaw')
+                            : invokeRaw()
+                    ));
                     const checked = finalizeLLMOutput(out, {
                         strictJson,
                         continuationPrefill: forceContinuation,
-                        presetPrefill: allowPrefill ? effectivePrefill : '',
+                        presetPrefill: effectiveAllowPrefill ? effectivePrefill : '',
                     });
                     if (checked.refused) sawRefusal = true;
                     if (checked.text && attempt.withVision && isImageNotSeenResponse(checked.text)) {
@@ -2291,12 +3289,13 @@ async function callLLM(systemPrompt, userPrompt, responseLength = 420, options =
 
         const runRoleAlternatingMainApi = async ({ allowPrefill, pathName = 'main_api_role_safe', prevErrNote = '', forceContinuation = '', visionMode = 'auto' }) => {
             if (typeof ctx.generateRaw !== 'function') return { text: '', err: new Error('generateRaw unavailable') };
+            const effectiveAllowPrefill = Boolean(allowPrefill && (!strictJson || forceContinuation));
             const baseMessages = buildRoleAlternatingMessages(ctx, preset, systemPrompt, userPrompt, {
-                allowPrefill,
+                allowPrefill: effectiveAllowPrefill,
                 includeRecentChat,
                 continuationPrefill: forceContinuation,
             });
-            const usedPrefill = allowPrefill ? (forceContinuation || effectivePrefill || '') : '';
+            const usedPrefill = effectiveAllowPrefill ? (forceContinuation || effectivePrefill || '') : '';
             const attempts = visionMode === 'only'
                 ? (visionImageUrl ? [{ msgs: attachImageToMessages(baseMessages, visionImageUrl), withVision: true }] : [])
                 : visionMode === 'off'
@@ -2314,12 +3313,14 @@ async function callLLM(systemPrompt, userPrompt, responseLength = 420, options =
                     const invokeRaw = () => ctx.generateRaw({
                         prompt: attempt.msgs,
                         api: mainApi,
-                        responseLength: (attempt.withVision && fastVision) ? Math.max(80, Number(responseLength) || 380) : null,
+                        responseLength: (attempt.withVision && fastVision) ? Math.max(80, Number(responseLength) || 380) : safeResponseLength,
                         trimNames: false,
                     });
-                    const out = attempt.withVision
-                        ? await withTimeoutAndSignal(() => withTempInlineImages(ctx, invokeRaw), visionTimeoutMs, visionSignal, 'Role-safe Multimodal generateRaw')
-                        : await invokeRaw();
+                    const out = await withTempClearedCrpExtensionPrompts(ctx, structuralOoc || strictJson, () => (
+                        attempt.withVision
+                            ? withTimeoutAndSignal(() => withTempInlineImages(ctx, invokeRaw), visionTimeoutMs, visionSignal, 'Role-safe Multimodal generateRaw')
+                            : invokeRaw()
+                    ));
                     const checked = finalizeLLMOutput(out, {
                         strictJson,
                         continuationPrefill: forceContinuation,
@@ -2344,8 +3345,10 @@ async function callLLM(systemPrompt, userPrompt, responseLength = 420, options =
 
         const runStringSandwichMainApi = async ({ allowPrefill, pathName = 'main_api_string_sandwich', prevErrNote = '', forceContinuation = '' }) => {
             if (typeof ctx.generateRaw !== 'function') return { text: '', err: new Error('generateRaw unavailable') };
+            const isReasoningPrefill = /^<(?:think|thinking|thought|reasoning|\|thought>|\|channel>)/i.test(String(effectivePrefill || '').trim());
+            const effectiveAllowPrefill = Boolean(allowPrefill && ((!strictJson && !structuralOoc) || forceContinuation || (!structuralOoc && isReasoningPrefill)));
             const payload = buildStringSandwichPayload(ctx, preset, systemPrompt, userPrompt, {
-                allowPrefill,
+                allowPrefill: effectiveAllowPrefill,
                 includeRecentChat,
                 uncensoredMode,
                 continuationPrefill: forceContinuation,
@@ -2355,11 +3358,11 @@ async function callLLM(systemPrompt, userPrompt, responseLength = 420, options =
                     prompt: payload.prompt,
                     systemPrompt: payload.systemPrompt,
                     api: mainApi,
-                    responseLength: null,
+                    responseLength: safeResponseLength,
                     trimNames: false,
                 };
                 if (payload.prefill) rawOpts.prefill = payload.prefill;
-                const out = await ctx.generateRaw(rawOpts);
+                const out = await withTempClearedCrpExtensionPrompts(ctx, structuralOoc || strictJson, () => ctx.generateRaw(rawOpts));
                 const checked = finalizeLLMOutput(out, {
                     strictJson,
                     continuationPrefill: forceContinuation,
@@ -2389,9 +3392,9 @@ async function callLLM(systemPrompt, userPrompt, responseLength = 420, options =
                     const invokeQuiet = async () => {
                         const quietPayload = {
                             quietPrompt: quietTaskPrompt,
-                            skipWIAN: Boolean(withVision && fastVision),
+                            skipWIAN: Boolean((withVision && fastVision) || structuralOoc),
                             quietToLoud: false,
-                            responseLength: (withVision && fastVision) ? Math.max(80, Number(responseLength) || 380) : null,
+                            responseLength: (withVision && fastVision) ? Math.max(80, Number(responseLength) || 380) : safeResponseLength,
                             removeReasoning: true,
                         };
                         if (withVision) quietPayload.quietImage = visionImageUrl;
@@ -2407,9 +3410,11 @@ async function callLLM(systemPrompt, userPrompt, responseLength = 420, options =
                             throw sigErr;
                         }
                     };
-                    const out = withVision
-                        ? await withTimeoutAndSignal(() => withTempInlineImages(ctx, invokeQuiet), visionTimeoutMs, visionSignal, 'Native Quiet Vision')
-                        : await invokeQuiet();
+                    const out = await withTempClearedCrpExtensionPrompts(ctx, structuralOoc || strictJson, () => (
+                        withVision
+                            ? withTimeoutAndSignal(() => withTempInlineImages(ctx, invokeQuiet), visionTimeoutMs, visionSignal, 'Native Quiet Vision')
+                            : invokeQuiet()
+                    ));
                     const checked = finalizeLLMOutput(out, { strictJson });
                     if (checked.refused) sawRefusal = true;
                     if (checked.text && withVision && isImageNotSeenResponse(checked.text)) {
@@ -2725,11 +3730,11 @@ async function callLLM(systemPrompt, userPrompt, responseLength = 420, options =
                     prompt: userPrompt,
                     systemPrompt: fullSys,
                     api: mainApi,
-                    responseLength: null,
+                    responseLength: safeResponseLength,
                     trimNames: false,
                 };
-                if (effectivePrefill) flatOpts.prefill = effectivePrefill;
-                const out = await ctx.generateRaw(flatOpts);
+                if (!strictJson && effectivePrefill) flatOpts.prefill = effectivePrefill;
+                const out = await withTempClearedCrpExtensionPrompts(ctx, structuralOoc || strictJson, () => ctx.generateRaw(flatOpts));
                 const checked = finalizeLLMOutput(out, { strictJson, presetPrefill: effectivePrefill });
                 if (checked.text) {
                     recordRun('raw_preset_flat', lastErr?.message || '');
@@ -2741,7 +3746,24 @@ async function callLLM(systemPrompt, userPrompt, responseLength = 420, options =
             }
         }
 
-        throw new Error(lastErr?.message || 'Main API returned an empty or unusable response. Check your active Main API connection and preset.');
+        const failMsg = lastErr?.message || 'Main API returned an empty or unusable response. Check your active Main API connection and preset.';
+        if (subsystem) {
+            state.lastSubsystemRuns[subsystem] = {
+                subsystem,
+                profileId: '',
+                profileName: 'Active TauriTavern Profile',
+                model: '',
+                path: 'error',
+                usedVision: Boolean(visionImageUrl),
+                cachedTokens: 0,
+                promptTokens: 0,
+                completionTokens: 0,
+                timestamp: Date.now(),
+                error: failMsg,
+                errorNote: failMsg.slice(0, 140),
+            };
+        }
+        throw new Error(failMsg);
     }
 
     // Non-preset lightweight path (only when user explicitly unchecked "Run AI prompts through active Chat Completion preset")
@@ -2818,7 +3840,11 @@ async function callLLM(systemPrompt, userPrompt, responseLength = 420, options =
             });
             const text = stripReasoningBlocks(out);
             if (text.length > 0) {
-                state.lastPresetRun = {
+                const rec = {
+                    subsystem,
+                    profileId: '',
+                    profileName: 'Active TauriTavern Profile',
+                    model: '',
                     path: 'raw_plain',
                     apiMode: String(mainApi || 'unknown'),
                     presetName: 'Preset bypassed (Setting off)',
@@ -2826,16 +3852,37 @@ async function callLLM(systemPrompt, userPrompt, responseLength = 420, options =
                     totalChars: 0,
                     orderSourceId: null,
                     usedVision: false,
+                    cachedTokens: 0,
                     timestamp: Date.now(),
+                    error: '',
                     errorNote: '',
                 };
+                if (subsystem) state.lastSubsystemRuns[subsystem] = rec;
+                state.lastPresetRun = rec;
                 return text;
             }
         } catch (err) {
             lastErr = err;
         }
     }
-    throw new Error(lastErr?.message || 'Main API returned an empty response. Check API connection.');
+    const finalNonPresetMsg = lastErr?.message || 'Main API returned an empty response. Check API connection.';
+    if (subsystem) {
+        state.lastSubsystemRuns[subsystem] = {
+            subsystem,
+            profileId: '',
+            profileName: 'Active TauriTavern Profile',
+            model: '',
+            path: 'error',
+            usedVision: Boolean(visionImageUrl),
+            cachedTokens: 0,
+            promptTokens: 0,
+            completionTokens: 0,
+            timestamp: Date.now(),
+            error: finalNonPresetMsg,
+            errorNote: finalNonPresetMsg.slice(0, 140),
+        };
+    }
+    throw new Error(finalNonPresetMsg);
 }
 
 function getLastChatSnippet(maxMsgs = 4, maxCharsPerMsg = 1800) {
@@ -2898,15 +3945,38 @@ function getLastCharMessage() {
 // Strips expression-mutating phrases when Permanent Double-Down Face Lock is active
 // so the image model never alters the character's original facial expression or drifts her face.
 function stripExpressionMutations(text) {
-    return String(text || '')
-        .replace(/\b(wide\s+joyful\s+open[-\s]?mouth\s+laugh|open[-\s]?mouth\s+laugh|open\s+mouth|mouth\s+wide\s+open|mouth\s+agape|parted\s+lips|biting\s+(?:her|his|their)\s+lip|lip\s+bite)\b/gi, '')
+    const raw = String(text || '');
+    if (!raw.trim()) return '';
+
+    const protectedClauses = [];
+    let s = raw.replace(
+        /(?:Keep her exact (?:face|original facial expression)[^.]*\.|Closed-mouth natural expression,\s*no visible teeth\.)/gi,
+        (match) => {
+            const token = `__CRP_LOCK_${protectedClauses.length}__`;
+            protectedClauses.push(match);
+            return token;
+        },
+    );
+
+    s = s
+        .replace(/\b(wide\s+joyful\s+open[-\s]?mouth\s+laugh|open[-\s]?mouth\s+laugh|open\s+mouth|mouth\s+wide\s+open|mouth\s+agape|parted\s+lips|softly\s+parted\s+lips|pursed\s+lips|biting\s+(?:her|his|their)\s+lip|lip\s+bite)\b/gi, '')
         .replace(/\b(warm\s+genuine\s+smile|soft\s+shy\s+half[-\s]?smile|confident\s+composed\s+gentle\s+smile|bright\s+excited\s+beaming\s+grin|beaming\s+grin|wide\s+grin|cheeky\s+smirk|playful\s+winking\s+expression|cute\s+slight\s+pout|curious\s+surprised\s+expression|surprised\s+expression|shocked\s+expression|angry\s+expression|sad\s+expression)\b/gi, '')
-        .replace(/\b(smiling\s+widely|big\s+smile|wide\s+smile|bright\s+smile|laughing\s+out\s+loud|laughing|giggling|grinning|smirking|pouting|winking|frowning|scowling|grimacing|crying|sobbing|screaming|snarling|squinting)\b/gi, '')
-        .replace(/\b(eyes\s+happily\s+squinted|slightly\s+crinkled\s+smiling\s+eyes|wide\s+sparkling\s+eyes|widened\s+eyes|raised\s+eyebrows|raised\s+brows|furrowed\s+brows|relaxed\s+brows)\b/gi, '')
+        .replace(/\b(soft\s+smile|gentle\s+smile|slight\s+smile|warm\s+smile|shy\s+smile|faint\s+smile|half[-\s]?smile|angry\s+glare|cold\s+glare|icy\s+glare|fierce\s+glare|glaring)\b/gi, '')
+        .replace(/\b(smiling\s+widely|smiling\s+warmly|smiling\s+softly|smiling\s+gently|big\s+smile|wide\s+smile|bright\s+smile|laughing\s+out\s+loud|laughing|giggling|grinning|smirking|pouting|winking|frowning|scowling|grimacing|crying|sobbing|screaming|snarling|squinting)\b/gi, '')
+        .replace(/\b(closed\s+eyes|eyes\s+closed|shut\s+eyes|eyes\s+shut|eyes\s+happily\s+squinted|slightly\s+crinkled\s+smiling\s+eyes|crinkled\s+eyes|wide\s+sparkling\s+eyes|widened\s+eyes|narrowed\s+eyes|raised\s+eyebrows|raised\s+brows|furrowed\s+brows|relaxed\s+brows)\b/gi, '')
+        .replace(/\b(head\s+tilted\s+back|head\s+tilted\s+down|head\s+tilted\s+sharply|tilted\s+head|turned\s+away\s+head|head\s+turned\s+away|looking\s+away|gazing\s+off[-\s]?camera(?:\s+toward\s+[^,.]*)?|glancing\s+sideways(?:\s+at\s+[^,.]*)?|averted\s+gaze|averted\s+eyes|sideways\s+glance)\b/gi, '')
+        .replace(/\b(?:with|and)\s*(?=[,.]|$)/gi, '')
         .replace(/\s*,\s*,+/g, ', ')
         .replace(/,\s*\./g, '.')
         .replace(/\s{2,}/g, ' ')
+        .replace(/^[\s,;]+/g, '')
         .trim();
+
+    protectedClauses.forEach((clause, idx) => {
+        s = s.replace(`__CRP_LOCK_${idx}__`, clause);
+    });
+
+    return s.replace(/\s{2,}/g, ' ').trim();
 }
 
 function ensureReferenceLock(rawText, refCount = 1, strictFaceFreeze = getSettings().strictFaceFreeze !== false) {
@@ -2978,20 +4048,256 @@ const REFERENCE_SUITABILITY_RULE = `REFERENCE PICTURE SUITABILITY & CAMERA ANGLE
 - If the reference is a FULL-BODY photo: wider or medium shots are fine while still keeping her face clearly visible and naturally oriented.
 - Even when framing details aren't explicitly provided, default to a reference-safe shot (clean medium close-up, chest-up, or waist-up framing where her face, glasses, and head angle align smoothly with the reference photo — NEVER rear views, hidden faces, extreme profiles, or extreme overhead/underneath angles).`;
 
-async function inspectReferenceFraming(refItem) {
-    if (!refItem || typeof refItem !== 'object') return '';
-    if (refItem.refFraming && String(refItem.refFraming).trim().length > 8) {
-        return String(refItem.refFraming).trim();
+function computeDataUrlFingerprint(dataUrl) {
+    const s = String(dataUrl || '');
+    if (!s) return '';
+    const len = s.length;
+    let h1 = 0x811c9dc5;
+    let h2 = 0x9e3779b9;
+    const mix = (code) => {
+        h1 ^= code;
+        h1 = Math.imul(h1, 0x01000193) >>> 0;
+        h2 = Math.imul(h2 ^ (code + 0x517cc1b7), 0x85ebca6b) >>> 0;
+    };
+    if (len <= 4096) {
+        for (let i = 0; i < len; i++) mix(s.charCodeAt(i));
+    } else {
+        const headEnd = 128;
+        const tailStart = len - 128;
+        for (let i = 0; i < headEnd; i++) mix(s.charCodeAt(i));
+        const stride = Math.max(1, Math.floor((tailStart - headEnd) / 128));
+        for (let i = headEnd; i < tailStart; i += stride) mix(s.charCodeAt(i));
+        for (let i = tailStart; i < len; i++) mix(s.charCodeAt(i));
     }
+    return `${len}:${h1.toString(36)}_${h2.toString(36)}`;
+}
+
+const SHOT_SCALE_RANK = {
+    close_up_selfie: 0,
+    chest_up: 1,
+    waist_up: 2,
+    three_quarter: 3,
+    full_body: 4,
+};
+
+function normalizeRefAnalysisEntry(entry) {
+    if (entry && typeof entry !== 'string') {
+        return {
+            shotScale: entry.shotScale || 'chest_up',
+            headOrientation: entry.headOrientation || 'front-facing eye-level',
+            gazeDirection: entry.gazeDirection || 'direct eye contact into lens',
+            frozenExpression: entry.frozenExpression || 'calm original closed-mouth expression',
+            compatibleAngles: entry.compatibleAngles || 'front-facing or gentle 3/4 eye-level close-up / chest-up / waist-up framing keeping her face clearly visible',
+            forbiddenAngles: entry.forbiddenAngles || 'rear views, 90-degree side profiles, turned-away head, head tilted sharply back, extreme overhead/underneath angles, open-mouth laughing',
+            summary: entry.summary,
+            hash: entry.hash,
+            aspectRatio: entry.aspectRatio,
+        };
+    }
+    const text = String(entry || '').trim();
+    const lower = text.toLowerCase();
+    let shotScale = 'chest_up';
+    if (/close[-\s]?up|selfie|headshot|head and/i.test(lower)) shotScale = 'close_up_selfie';
+    else if (/chest[-\s]?up|shoulders/i.test(lower)) shotScale = 'chest_up';
+    else if (/waist[-\s]?up|medium/i.test(lower)) shotScale = 'waist_up';
+    else if (/3\/4|three[-\s]?quarter/i.test(lower)) shotScale = 'three_quarter';
+    else if (/full[-\s]?body|full length/i.test(lower)) shotScale = 'full_body';
+
+    const headOrientation = /3\/4|three[-\s]?quarter/i.test(lower)
+        ? 'slight 3/4 front-facing eye-level'
+        : 'front-facing eye-level';
+    const gazeDirection = /looking away|off[-\s]?camera|sideways/i.test(lower)
+        ? 'soft off-camera gaze matching reference'
+        : 'direct eye contact into lens';
+    const compatibleByScale = {
+        close_up_selfie: 'close-up selfie, chest-up, or upper-torso framing at eye-level or gentle 15-degree angle with face centered',
+        chest_up: 'chest-up, waist-up, or seated upper-body 3/4 framing at natural eye-level with face clearly visible',
+        waist_up: 'chest-up, waist-up, or seated 3/4 framing with torso turned gently while head stays naturally angled toward camera',
+        three_quarter: 'waist-up or three-quarter framing keeping her face clearly visible and aligned with the reference head angle',
+        full_body: 'medium, three-quarter, or full-body framing while keeping her face clearly visible and naturally oriented',
+    };
+    return {
+        shotScale,
+        headOrientation,
+        gazeDirection,
+        frozenExpression: 'calm original closed-mouth expression matching reference',
+        compatibleAngles: compatibleByScale[shotScale] || compatibleByScale.chest_up,
+        forbiddenAngles: 'rear views, 90-degree side profiles, turned-away head, head tilted sharply back, extreme bird-eye or worm-eye angles, open-mouth laughing',
+        summary: text,
+    };
+}
+
+function contradictsPrimaryAnchor(forbiddenItem, primary) {
+    const f = String(forbiddenItem || '').toLowerCase();
+    const gaze = String(primary?.gazeDirection || '').toLowerCase();
+    const head = String(primary?.headOrientation || '').toLowerCase();
+
+    const primaryDirectCameraGaze =
+        /(direct|into\s+(?:the\s+)?(?:camera|lens)|eye\s+contact|looking\s+at\s+(?:the\s+)?camera|camera[- ]facing)/i.test(`${head} ${gaze}`);
+    if (
+        primaryDirectCameraGaze
+        && /(direct\b.*\bgaze|front[- ]?facing\s+gaze|front\s+gaze|eye\s+contact|gazing\s+at\s+(?:the\s+)?camera|looking\s+(?:directly\s+)?at\s+(?:the\s+)?(?:camera|lens)|direct\s+(?:camera\s+)?look)/i.test(f)
+    ) {
+        return true;
+    }
+
+    const primaryFrontFacing = /\bfront[- ]?facing\b|\bstraight[- ]on\b/i.test(head);
+    if (
+        primaryFrontFacing
+        && (/\bfront[- ]?facing\b|\bfront\s+(?:angle|view|pose|shot|orientation)\b|\bstraight[- ]on\b/i.test(f) || /\bfront\s+gaze\b/i.test(f))
+    ) {
+        return true;
+    }
+
+    if (/\beye[- ]?level\b/i.test(head) && /\beye[- ]?level\b/i.test(f)) return true;
+    if (/(?:3\/4|three[- ]?quarter)/i.test(head) && /(?:3\/4|three[- ]?quarter)/i.test(f)) return true;
+
+    const primaryOffCamera = /(?:off[- ]?camera|looking\s+away|sideways)/i.test(gaze);
+    if (primaryOffCamera && /(?:off[- ]?camera|looking\s+away|sideways|averted\s+gaze)/i.test(f)) return true;
+
+    return false;
+}
+
+function buildMultiRefCompatibilityBlock(analyses) {
+    const normalized = (Array.isArray(analyses) ? analyses : [])
+        .filter((item) => {
+            if (!item) return false;
+            if (typeof item === 'string') return item.trim().length > 0;
+            return true;
+        })
+        .slice(0, MAX_REFS)
+        .map(normalizeRefAnalysisEntry);
+
+    if (!normalized.length) {
+        const fallback = normalizeRefAnalysisEntry('chest-up front-facing eye-level portrait');
+        const promptText = [
+            'REFERENCE COMPATIBILITY CONSTRAINTS (MANDATORY):',
+            `- Shot Scale: ${fallback.shotScale}`,
+            `- Head Orientation: ${fallback.headOrientation}`,
+            `- Gaze Direction: ${fallback.gazeDirection}`,
+            `- Frozen Expression: ${fallback.frozenExpression}`,
+            `- Compatible Poses & Camera Angles: ${fallback.compatibleAngles}`,
+            `- Forbidden Angles & Expression Shifts: ${fallback.forbiddenAngles}`,
+        ].join('\n');
+        return {
+            refCount: 0,
+            shotScale: fallback.shotScale,
+            headOrientation: fallback.headOrientation,
+            gazeDirection: fallback.gazeDirection,
+            frozenExpression: fallback.frozenExpression,
+            compatibleAngles: fallback.compatibleAngles,
+            forbiddenAngles: fallback.forbiddenAngles,
+            promptText,
+        };
+    }
+
+    const primary = normalized[0];
+    let tightestScale = primary.shotScale;
+    for (const item of normalized) {
+        const curRank = SHOT_SCALE_RANK[tightestScale] ?? 1;
+        const nextRank = SHOT_SCALE_RANK[item.shotScale] ?? 1;
+        if (nextRank < curRank) tightestScale = item.shotScale;
+    }
+
+    const compatParts = [...new Set(normalized.map((a) => String(a.compatibleAngles || '').trim()).filter(Boolean))];
+    const forbidSet = new Set([
+        'rear views',
+        '90-degree side profiles',
+        'turned-away head',
+        'altered gaze',
+        'open-mouth laughing',
+        'changed facial expression',
+    ]);
+    normalized.forEach((item, idx) => {
+        for (const part of String(item.forbiddenAngles || '').split(',')) {
+            const cleaned = part.trim();
+            if (!cleaned) continue;
+            if (idx > 0 && contradictsPrimaryAnchor(cleaned, primary)) continue;
+            forbidSet.add(cleaned);
+        }
+    });
+
+    const compatibleAngles = compatParts.join(' | ');
+    const forbiddenAngles = [...forbidSet].join(', ');
+    const promptText = [
+        `REFERENCE COMPATIBILITY CONSTRAINTS (${normalized.length} REF${normalized.length > 1 ? 'S' : ''} — ANCHORED TO REF #1):`,
+        `- Shot Scale: ${tightestScale}`,
+        `- Head Orientation: ${primary.headOrientation}`,
+        `- Gaze Direction: ${primary.gazeDirection}`,
+        `- Frozen Expression: ${primary.frozenExpression}`,
+        `- Compatible Poses & Camera Angles: ${compatibleAngles}`,
+        `- Forbidden Angles & Expression Shifts: ${forbiddenAngles}`,
+    ].join('\n');
+
+    return {
+        refCount: normalized.length,
+        shotScale: tightestScale,
+        headOrientation: primary.headOrientation,
+        gazeDirection: primary.gazeDirection,
+        frozenExpression: primary.frozenExpression,
+        compatibleAngles,
+        forbiddenAngles,
+        promptText,
+    };
+}
+
+async function buildGeometricFallbackRefAnalysis(dataUrl, fingerprint) {
+    let aspectRatio = 0.8;
+    if (typeof Image !== 'undefined' && dataUrl) {
+        try {
+            const img = await withTimeoutAndSignal(() => loadImageEl(dataUrl), 4000, null, 'Ref dims');
+            if (img?.width && img?.height) aspectRatio = Number((img.width / img.height).toFixed(2));
+        } catch (_) {}
+    }
+    const shotScale = aspectRatio <= 0.72 ? 'three_quarter' : aspectRatio >= 1.15 ? 'waist_up' : 'chest_up';
+    const analysis = normalizeRefAnalysisEntry({
+        hash: fingerprint,
+        aspectRatio,
+        shotScale,
+        headOrientation: 'front-facing eye-level',
+        gazeDirection: 'direct eye contact into lens',
+        frozenExpression: 'calm original closed-mouth expression matching reference',
+        compatibleAngles: 'natural front or gentle 3/4 eye-level close-up / chest-up / waist-up facing camera',
+        forbiddenAngles: 'rear views, 90-degree side profiles, turned-away head, head tilted sharply back, extreme overhead/underneath angles, open-mouth laughing',
+    });
+    const summary = `Geometric ${shotScale.replace(/_/g, ' ')} (${aspectRatio}:1) front-facing eye-level portrait`;
+    analysis.summary = summary;
+    return { analysis, framing: summary };
+}
+
+async function inspectReferenceImage(refItem, opts = {}) {
+    if (!refItem || typeof refItem !== 'object') return { analysis: null, framing: '' };
     const dataUrl = String(state.editedDataUrls?.[refItem.id] || refItem.dataUrl || '');
+    const fingerprint = computeDataUrlFingerprint(dataUrl);
+    const forceRefresh = Boolean(opts?.forceRefresh);
+
+    if (!forceRefresh && refItem.refAnalysis && refItem.refAnalysisHash === fingerprint && refItem.refFraming) {
+        return { analysis: refItem.refAnalysis, framing: String(refItem.refFraming).trim() };
+    }
+    if (!forceRefresh && !refItem.refAnalysisHash && !state.editedDataUrls?.[refItem.id] && refItem.refFraming && String(refItem.refFraming).trim().length > 8) {
+        const norm = normalizeRefAnalysisEntry(String(refItem.refFraming).trim());
+        norm.hash = fingerprint;
+        refItem.refAnalysis = norm;
+        refItem.refAnalysisHash = fingerprint;
+        return { analysis: norm, framing: String(refItem.refFraming).trim() };
+    }
+
     const settings = getSettings();
     if (settings.useVisionCaptioning === false || !isVisionSupportedImageUrl(dataUrl)) {
-        return '';
+        const geo = await buildGeometricFallbackRefAnalysis(dataUrl, fingerprint);
+        refItem.refAnalysis = geo.analysis;
+        refItem.refAnalysisHash = fingerprint;
+        refItem.refFraming = geo.framing;
+        return geo;
     }
-    const sys = `Identify ONLY the camera framing, shot scale, camera angle, head orientation, and gaze direction of the woman in the attached reference photo in 1–2 concise plain-English sentences (e.g. "Tight close-up front-facing selfie showing head and upper shoulders at eye-level, face centered looking straight into the lens."). Do NOT describe clothing, background, or age. If no image is visible, reply ONLY: NO_IMAGE_VISIBLE`;
-    const user = 'State the exact shot type (close-up selfie / chest-up / waist-up / full-body), camera angle, and head orientation of this reference image.';
+
+    const sys = `Inspect the attached reference portrait and return ONLY valid JSON (or a concise 1-2 sentence framing summary if JSON is not possible):
+{"shotScale":"close_up_selfie|chest_up|waist_up|three_quarter|full_body","headOrientation":"exact yaw/pitch/tilt","gazeDirection":"where eyes look","frozenExpression":"exact facial expression and mouth state","compatibleAngles":"natural poses and camera angles that fit without changing her expression","forbiddenAngles":"angles/poses that would break her reference face/expression"}
+Do NOT describe age or invent unseen details. If no image is visible, reply ONLY: NO_IMAGE_VISIBLE`;
+    const user = 'Analyze shot scale, head orientation, gaze direction, frozen expression, compatible poses/angles, and forbidden angles for this reference image.';
     try {
-        const raw = await callLLM(sys, user, 140, {
+        const raw = await callLLM(sys, user, 240, {
+            subsystem: 'vision',
             preferPresetSandwich: true,
             strictJson: false,
             includeRecentChat: false,
@@ -3000,14 +4306,59 @@ async function inspectReferenceFraming(refItem) {
             fastVision: true,
             visionTimeoutMs: 25000,
         });
-        const cleaned = stripReasoningBlocks(raw).replace(/^["'`]+|["'`]+$/g, '').trim().slice(0, 260);
+        const cleaned = stripReasoningBlocks(raw).replace(/^["'`]+|["'`]+$/g, '').trim();
         if (cleaned.length >= 8 && !isImageNotSeenResponse(cleaned)) {
-            refItem.refFraming = cleaned;
+            let analysis = null;
+            let framingSummary = '';
+            try {
+                const parsed = cleanJsonBlock(cleaned);
+                if (parsed && typeof parsed === 'object' && !Array.isArray(parsed)) {
+                    analysis = normalizeRefAnalysisEntry({ ...parsed, hash: fingerprint });
+                    framingSummary = `${analysis.shotScale.replace(/_/g, ' ')} · ${analysis.headOrientation} · ${analysis.gazeDirection} (${analysis.frozenExpression})`;
+                    analysis.summary = framingSummary;
+                }
+            } catch (_) {}
+            if (!analysis) {
+                framingSummary = cleaned.slice(0, 260);
+                analysis = normalizeRefAnalysisEntry(framingSummary);
+                analysis.hash = fingerprint;
+            }
+            refItem.refAnalysis = analysis;
+            refItem.refAnalysisHash = fingerprint;
+            refItem.refFraming = framingSummary;
             try { await dbPutImage(refItem); } catch (_) {}
-            return cleaned;
+            return { analysis, framing: framingSummary };
         }
     } catch (_) {}
-    return '';
+
+    const geo = await buildGeometricFallbackRefAnalysis(dataUrl, fingerprint);
+    refItem.refAnalysis = geo.analysis;
+    refItem.refAnalysisHash = fingerprint;
+    refItem.refFraming = geo.framing;
+    return geo;
+}
+
+async function inspectAllSelectedReferences(refIds = [], opts = {}) {
+    const ids = (Array.isArray(refIds) ? refIds : []).slice(0, MAX_REFS);
+    const analyses = [];
+    const framings = [];
+    for (let i = 0; i < ids.length; i++) {
+        const item = Array.isArray(state.library) ? state.library.find((x) => x.id === ids[i]) : null;
+        if (!item?.dataUrl) continue;
+        const res = await inspectReferenceImage(item, opts);
+        if (res.analysis) analyses.push(res.analysis);
+        if (res.framing) framings.push(`Ref #${i + 1}: ${res.framing}`);
+    }
+    return {
+        analyses,
+        framings,
+        compatibility: buildMultiRefCompatibilityBlock(analyses),
+    };
+}
+
+async function inspectReferenceFraming(refItem) {
+    const res = await inspectReferenceImage(refItem);
+    return res.framing || '';
 }
 
 async function generateImagePrompt({ ideaText = '', expression = '', genMode = 'edit', refCount = 1, refIds = [], sourceMode = 'chat', customGuide = undefined, strictFaceFreeze = undefined }) {
@@ -3026,15 +4377,13 @@ async function generateImagePrompt({ ideaText = '', expression = '', genMode = '
     const isStandaloneIg = sourceMode === 'ig' && trimmedIdea.length > 0;
     const isChatSource = !isStandaloneIg && sourceMode === 'chat';
 
-    // Inspect primary reference framing when available so generated shot angle suits the reference photo
-    let refFraming = '';
-    const candidateRefId = Array.isArray(refIds) && refIds.length ? refIds[0] : (state.selectedIds?.[0] || '');
-    if (candidateRefId && Array.isArray(state.library) && state.library.length) {
-        const primaryRef = state.library.find((x) => x.id === candidateRefId);
-        if (primaryRef?.dataUrl) {
-            refFraming = await inspectReferenceFraming(primaryRef);
-        }
-    }
+    // Inspect ALL selected references (up to MAX_REFS = 3) before prompt drafting so poses & camera angles stay compatible
+    const effectiveRefIds = (Array.isArray(refIds) && refIds.length ? refIds : (state.selectedIds || [])).slice(0, MAX_REFS);
+    const refInspection = effectiveRefIds.length
+        ? await inspectAllSelectedReferences(effectiveRefIds)
+        : { analyses: [], framings: [], compatibility: buildMultiRefCompatibilityBlock([]) };
+    const refFraming = refInspection.framings.join(' | ');
+    const multiRefCompatText = refInspection.analyses.length ? refInspection.compatibility.promptText : '';
 
     // Pull recent chat ONLY when generating from chat (or when IG Studio idea box was explicitly left blank).
     // When IG Studio has an Instagram Post/Story idea, keep it 100% isolated from the last chat!
@@ -3062,7 +4411,7 @@ async function generateImagePrompt({ ideaText = '', expression = '', genMode = '
         ? `\n\nCHARACTER WORLD & WARDROBE CONTEXT (match her lifestyle, job, and setting cues ONLY — NEVER alter her face, glasses, hair, or age from ${refsTag}):\n${chatLoreCtx}`
         : '';
 
-    const refSuitabilityBlock = `\n\n${REFERENCE_SUITABILITY_RULE}${refFraming ? `\nDETECTED REFERENCE PHOTO FRAMING: ${refFraming}\n- Choose a shot scale and camera angle that blends seamlessly with this exact detected reference framing!` : ''}`;
+    const refSuitabilityBlock = `\n\n${REFERENCE_SUITABILITY_RULE}${refFraming ? `\nDETECTED REFERENCE PHOTO FRAMING: ${refFraming}\n- Choose a shot scale and camera angle that blends seamlessly with this exact detected reference framing!` : ''}${multiRefCompatText ? `\n${multiRefCompatText}` : ''}`;
 
     const guideBlock = activeGuide
         ? `\n\nUSER'S CUSTOM EXTENSION DESIGN & STYLE GUIDE (follow these design, visual style, lighting, framing, outfit, and aesthetic instructions closely, while NEVER changing or unlocking her face, expression, glasses, hair, or identity from ${refsTag}):\n${activeGuide}`
@@ -3094,6 +4443,7 @@ Rules:
     // ALWAYS route through TauriTavern's active Main API with the active preset pipeline.
     // Isolate IG Studio standalone ideas by setting includeRecentChat: false so last chat cannot hijack IG posts.
     const raw = await callLLM(sys, user, 480, {
+        subsystem: 'imagePrompt',
         preferPresetSandwich: true,
         strictJson: false,
         includeRecentChat: !isStandaloneIg,
@@ -3240,6 +4590,7 @@ Output ONLY the plain description and message reading (no markdown, no bullets, 
 
     try {
         const raw = await callLLM(sys, user, 850, {
+            subsystem: 'vision',
             preferPresetSandwich: true,
             strictJson: false,
             includeRecentChat: false,
@@ -3264,7 +4615,7 @@ Output ONLY the plain description and message reading (no markdown, no bullets, 
     return promptFallback;
 }
 
-async function generatePostBundleWithGemma(customDirection = '') {
+async function generatePostBundleWithGemma(customDirection = '', opts = {}) {
     const info = getCharInfo();
     const userInfo = getUserInfo();
     const settings = getSettings();
@@ -3276,11 +4627,18 @@ async function generatePostBundleWithGemma(customDirection = '') {
     const customGuide = String(settings.customPromptGuide || '').trim();
     const snippet = trimmedDir ? '' : getLastChatSnippet(4, 1400);
 
+    // Inspect selected reference image(s) BEFORE generating post/story ideas so proposed poses & angles stay compatible!
+    const effectiveRefIds = (Array.isArray(opts?.refIds) && opts.refIds.length ? opts.refIds : (state.selectedIds || [])).slice(0, MAX_REFS);
+    const refInspection = effectiveRefIds.length
+        ? await inspectAllSelectedReferences(effectiveRefIds)
+        : { analyses: [], framings: [], compatibility: buildMultiRefCompatibilityBlock([]) };
+    const refCompatBlock = refInspection.analyses.length ? refInspection.compatibility.promptText : '';
+
     const captionLengthHint = captionStyle === 'prose'
         ? `3–5 evocative, natural sentences in ${info.name}'s unmistakable voice`
         : `1–2 sharp, candid Instagram sentences in ${info.name}'s real voice (0–2 natural hashtags only if it fits her)`;
 
-    const jobPersonaRule = `The caption MUST clearly reflect ${info.name}'s real job/occupation, workplace/daily routine, personality traits, hobbies, and persona from her Character Card & Lorebooks (weave in genuine work/life details and her exact speech rhythm — NEVER write generic influencer clichés like "Living my best life", "Good vibes only", or "Blessed").`;
+    const jobPersonaRule = `The caption MUST clearly reflect ${info.name}'s real job/occupation, workplace/daily routine, personality traits, hobbies, and persona from her Character Card & Lorebooks (weave in genuine work/life details and her exact speech rhythm — NEVER write generic influencer clichés like "Living my best life", "Good vibes only", or "Blessed"). If her voice is Malaysian Malay/English/Manglish, switch clauses naturally with understated spoken phrasing and consistent pronouns — zero caricature "lah/leh/lor" spam and zero stiff textbook Malay ("Adakah awak").`;
     const addressingRule = buildAudienceAddressingRule({ audience: 'public', charName: info.name, userName: userInfo.name });
 
     const voiceRule = usePreset
@@ -3288,7 +4646,7 @@ async function generatePostBundleWithGemma(customDirection = '') {
         : `Write the "caption" in ${info.name}'s exact natural language, slang, dialect, and speech style from her lorebooks and character persona. Keep "idea" and "expression" strictly in ENGLISH for image generation.`;
 
     const sys = `Create ONE authentic Instagram post/story bundle for ${info.name}. Return ONLY valid JSON (no markdown, no commentary) with keys:
-- "idea": concrete visual scene idea in ENGLISH for a realistic photo reflecting her job, lifestyle, or requested scene (pose, clothing/state of dress, location, lighting, using a reference-safe front or 3/4 close-up / chest-up / waist-up camera angle so portrait/selfie references look natural — avoid rear views, extreme side profiles, or hidden faces; NO age, facial/glasses feature descriptions${freezeFace ? ', and NO facial expression changes' : ''}).
+- "idea": concrete visual scene idea in ENGLISH for a realistic photo reflecting her job, lifestyle, or requested scene (pose, clothing/state of dress, location, lighting, strictly obeying the REFERENCE COMPATIBILITY CONSTRAINTS below — front or gentle 3/4 close-up / chest-up / waist-up camera angle so portrait/selfie references look natural; avoid rear views, extreme side profiles, or hidden faces; NO age, facial/glasses feature descriptions${freezeFace ? ', and NO facial expression changes' : ''}).
 - "caption": ${captionLengthHint}. ${jobPersonaRule} ${addressingRule} ${voiceRule}
 - "location": short realistic location label (2-4 words) fitting her world/job/scene.
 - "format": either "post" or "story".
@@ -3296,6 +4654,7 @@ async function generatePostBundleWithGemma(customDirection = '') {
 
     const ctxBlock = [
         loreCtx ? `Character Card — Job, Occupation, Persona & Lorebooks (MUST shape her caption & vibe):\n${loreCtx}` : '',
+        refCompatBlock,
         customGuide ? `Custom Extension Design & Style Guide:\n${customGuide}` : '',
         trimmedDir
             ? `User direction for this standalone Instagram post (focus ONLY on this idea, not unrelated chat): "${trimmedDir}"`
@@ -3305,6 +4664,7 @@ async function generatePostBundleWithGemma(customDirection = '') {
     const user = `${ctxBlock}\n\nReturn the JSON object for ${info.name}'s Instagram ${captionStyle === 'prose' ? 'post' : 'post/story'}, making sure the caption unmistakably reflects her job/occupation and persona (using "saya", "Kaklin", or "Alin" when natural, never "Maklang" in a public caption).`;
 
     const raw = await callLLM(sys, user, captionStyle === 'prose' ? 560 : 420, {
+        subsystem: 'imagePrompt',
         preferPresetSandwich: true,
         strictJson: true,
         includeRecentChat: !trimmedDir,
@@ -3355,7 +4715,8 @@ function computePlotStats(plotRaw) {
     const sumProgress = beats.reduce((acc, b) => {
         if (b.status === 'done' || b.status === 'skipped') return acc + 100;
         if (b.status === 'active') return acc + Math.max(0, Math.min(100, Number(b.progress) || 0));
-        return acc;
+        // Keep partial progress coherent when switching beats (newly generated pending beats have 0)
+        return acc + Math.max(0, Math.min(99, Number(b.progress) || 0));
     }, 0);
     const overallPercent = Math.round(sumProgress / total);
     const activeBeat = activeIndex >= 0 ? beats[activeIndex] : null;
@@ -3466,16 +4827,61 @@ function buildPlotContextSnippet(ig = state.igCache) {
     return `Current Story Arc "${plot.title || 'Active Plot'}" (${stats.overallPercent}% overall) — Active Beat [${stats.activeBeat.act} · ${stats.activeBeat.progress}%]: ${stats.activeBeat.title}${stats.activeBeat.goal ? ` — ${stats.activeBeat.goal}` : ''}`;
 }
 
+function buildPhoneAwarenessPrompt(ig = state.igCache, info = getCharInfo()) {
+    const settings = getSettings();
+    if (settings.injectPhoneAwareness === false || !ig || typeof ig !== 'object') return '';
+
+    const parts = [];
+    const notes = sortNotesList(ig.notes);
+    const pinnedNote = notes.find((n) => n.pinned) || notes[0] || null;
+    if (pinnedNote && (pinnedNote.title || pinnedNote.body)) {
+        const notePreview = `${pinnedNote.title ? `${pinnedNote.title}: ` : ''}${pinnedNote.body}`.replace(/\s+/g, ' ').trim().slice(0, 180);
+        parts.push(`Private Note${pinnedNote.pinned ? ' (Pinned)' : ''}: ${notePreview}`);
+    }
+
+    const chats = Array.isArray(ig?.whatsapp?.chats) ? ig.whatsapp.chats : [];
+    const latestChat = chats.find((c) => Array.isArray(c?.messages) && c.messages.length) || null;
+    if (latestChat) {
+        const lastMsg = latestChat.messages[latestChat.messages.length - 1];
+        const preview = lastMsg?.voiceNote?.transcript
+            ? `[Voice note] ${lastMsg.voiceNote.transcript}`
+            : (lastMsg?.text || '[Photo]');
+        const cleanPreview = String(preview).replace(/\s+/g, ' ').trim().slice(0, 150);
+        parts.push(`WhatsApp (${latestChat.name}): ${lastMsg?.senderName || 'Contact'}: ${cleanPreview}`);
+    }
+
+    const igBits = [];
+    const statusNote = String(ig?.profile?.statusNote || '').replace(/\s+/g, ' ').trim();
+    if (statusNote) igBits.push(`Status "${statusNote.slice(0, 90)}"`);
+    const latestPost = Array.isArray(ig?.posts) && ig.posts.length ? ig.posts[0] : null;
+    if (latestPost) {
+        const cap = String(latestPost.caption || latestPost.location || 'photo update').replace(/\s+/g, ' ').trim().slice(0, 110);
+        igBits.push(`Post "${cap}"`);
+    }
+    if (igBits.length) parts.push(`CharGram: ${igBits.join(' | ')}`);
+
+    if (!parts.length) return '';
+    const header = `[PHONE AWARENESS — ${info?.name || 'Character'}'s Private Context]`;
+    const body = `${header}\n${parts.join('\n')}`;
+    return body.length <= 700 ? body : `${body.slice(0, 697).trimEnd()}...`;
+}
+
 function syncExtensionPromptsToChat(ig = state.igCache) {
     const ctx = getCtx();
-    if (!ctx || typeof ctx.setExtensionPrompt !== 'function') return { plotInjected: false, proseInjected: false };
+    if (!ctx || typeof ctx.setExtensionPrompt !== 'function') return { plotInjected: false, proseInjected: false, awarenessInjected: false };
     const settings = getSettings();
     const info = getCharInfo();
+    if (state.igCharId && info.id !== state.igCharId) {
+        state.igCache = null;
+        state.igCharId = null;
+        ig = null;
+    }
     const IN_CHAT = ctx.extension_prompt_types?.IN_CHAT ?? 1;
     const SYSTEM_ROLE = ctx.extension_prompt_roles?.SYSTEM ?? 0;
 
     let plotInjected = false;
     let proseInjected = false;
+    let awarenessInjected = false;
 
     const plot = ig?.plot ? normalizePlotData(ig.plot) : null;
     const plotBlock = (plot && plot.injectToChat !== false)
@@ -3508,7 +4914,27 @@ function syncExtensionPromptsToChat(ig = state.igCache) {
         proseInjected = Boolean(proseBlock);
     } catch (_) {}
 
-    return { plotInjected, proseInjected };
+    // KV-Cache Guard: omit volatile timestamps/counters and ONLY call setExtensionPrompt('crp_phone_awareness') when changed
+    const awarenessBlock = buildPhoneAwarenessPrompt(ig, info);
+    const prevAwareness = state.lastPhoneAwarenessMap?.[info.id];
+    try {
+        if (prevAwareness !== awarenessBlock && (prevAwareness !== undefined || awarenessBlock !== '')) {
+            ctx.setExtensionPrompt(
+                'crp_phone_awareness',
+                awarenessBlock,
+                IN_CHAT,
+                2,
+                false,
+                SYSTEM_ROLE,
+            );
+            state.lastPhoneAwarenessMap[info.id] = awarenessBlock;
+        }
+        awarenessInjected = Boolean(awarenessBlock);
+    } catch (_) {}
+
+    try { syncFloatingPhonePill(ig); } catch (_) {}
+
+    return { plotInjected, proseInjected, awarenessInjected };
 }
 
 function isMeaningfulPlotBeat(beat) {
@@ -3829,14 +5255,22 @@ Rules:
                 : `Structure this into ${count} perfectly paced sequential beats now.`),
     ].filter(Boolean).join('\n\n');
 
-    const raw = await callLLM(sys, user, 1200, {
+    const raw = await callLLM(sys, user, 1400, {
+        subsystem: 'plotDirector',
+        structuralOoc: true,
         preferPresetSandwich: true,
         strictJson: true,
-        includeRecentChat: !chatHistoryDigest,
+        includeRecentChat: false,
         continuationPrefill: '{"title": "',
     });
     const obj = cleanJsonBlock(raw);
-    const rawBeats = Array.isArray(obj.beats) ? obj.beats : [];
+    const rawBeats = Array.isArray(obj?.beats)
+        ? obj.beats
+        : (Array.isArray(obj?.outline)
+            ? obj.outline
+            : (Array.isArray(obj?.story_beats)
+                ? obj.story_beats
+                : (Array.isArray(obj?.plot?.beats) ? obj.plot.beats : [])));
     if (!rawBeats.length) throw new Error('LLM did not return any plot beats.');
 
     // Preserve completed status/notes if an existing timeline beat was already marked done
@@ -3916,14 +5350,22 @@ Rules:
         'Return the complete updated JSON plot outline now.',
     ].filter(Boolean).join('\n\n');
 
-    const raw = await callLLM(sys, user, 1200, {
+    const raw = await callLLM(sys, user, 1400, {
+        subsystem: 'plotDirector',
+        structuralOoc: true,
         preferPresetSandwich: true,
         strictJson: true,
         includeRecentChat: false,
         continuationPrefill: '{"title": "',
     });
     const obj = cleanJsonBlock(raw);
-    const rawBeats = Array.isArray(obj.beats) ? obj.beats : [];
+    const rawBeats = Array.isArray(obj?.beats)
+        ? obj.beats
+        : (Array.isArray(obj?.outline)
+            ? obj.outline
+            : (Array.isArray(obj?.story_beats)
+                ? obj.story_beats
+                : (Array.isArray(obj?.plot?.beats) ? obj.plot.beats : [])));
     if (!rawBeats.length) throw new Error('AI editor did not return any updated beats.');
 
     const updatedBeats = rawBeats.slice(0, 12).map((b, idx) => {
@@ -3993,7 +5435,9 @@ Rules:
         'Return the revised beat JSON now.',
     ].filter(Boolean).join('\n\n');
 
-    const raw = await callLLM(sys, user, 450, {
+    const raw = await callLLM(sys, user, 600, {
+        subsystem: 'plotDirector',
+        structuralOoc: true,
         preferPresetSandwich: true,
         strictJson: true,
         includeRecentChat: false,
@@ -4041,14 +5485,17 @@ Rules:
         'Evaluate the current progress of the Active Beat now.',
     ].filter(Boolean).join('\n\n');
 
-    const raw = await callLLM(sys, user, 220, {
+    const raw = await callLLM(sys, user, 320, {
+        subsystem: 'plotDirector',
+        structuralOoc: true,
         preferPresetSandwich: true,
         strictJson: true,
         includeRecentChat: false,
         continuationPrefill: '{"progress": ',
     });
     const obj = cleanJsonBlock(raw);
-    const nextProg = Math.max(0, Math.min(100, Math.round(Number(obj.progress) || ab.progress)));
+    const parsedProg = parseFloat(String(obj.progress ?? '').replace('%', '').trim());
+    const nextProg = Math.max(0, Math.min(100, Math.round(Number.isFinite(parsedProg) ? parsedProg : ab.progress)));
     const isDone = Boolean(obj.completed) || nextProg >= 100;
     const summary = String(obj.summary || '').trim().slice(0, 200);
 
@@ -4152,7 +5599,8 @@ Critical Quality Rules:
 - Create ${groupCount} distinct WhatsApp Groups she is genuinely in (fitting her job, friends, family, hobbies, or secrets from her Character Card/Lorebook) AND ${dmCount} Personal 1-on-1 DMs (make at least 1 Personal DM with ${userInfo.name} where isUserDm=true if they know each other in the RP, plus private chats with people from her life).
 - Each Group MUST have 3–5 curated members (not counting ${info.name}, who is also active in the chat!) with distinct names, real relationships, and contrasting texting styles.
 - Every chat MUST include 7–10 realistic messages spanning multiple days (e.g. "4 DAYS AGO", "YESTERDAY", "TODAY") with realistic clock times, natural double-texting, occasional quoted replies (replyToSender + replyToText), and occasional emoji reactions.
-- Text like REAL humans on WhatsApp: short fragments, half-sentences, teasing, inside jokes, social subtext, specific real-life details (food, errands, gossip, work, screenshots, voice-note mentions, subtle reactions to recent RP events). ZERO essay paragraphs, ZERO generic AI filler, ZERO "Hope you're doing well!".`;
+- Text like REAL humans on WhatsApp: short fragments, half-sentences, teasing, inside jokes, social subtext, specific real-life details (food, errands, gossip, work, screenshots, voice-note mentions, subtle reactions to recent RP events). ZERO essay paragraphs, ZERO generic AI filler, ZERO "Hope you're doing well!".
+- If her world uses Malaysian Malay / English / Manglish, text naturally with authentic mobile shorthand ("kt", "xde", "mmg", "mcm", "je", "ni", "tu", "weh", "patutla", "yela tu"), clause-level switching, and consistent pronouns — NEVER stiff textbook Malay ("Adakah awak") or caricature "lah/leh/lor" spam.`;
 
     const user = [
         contextText,
@@ -4160,7 +5608,9 @@ Critical Quality Rules:
         `Generate ${groupCount} Groups and ${dmCount} Personal DMs for ${info.name}'s WhatsApp phone now.`,
     ].filter(Boolean).join('\n\n');
 
-    const raw = await callLLM(sys, user, 2600, {
+    const raw = await callLLM(sys, user, 2800, {
+        subsystem: 'whatsapp',
+        structuralOoc: true,
         preferPresetSandwich: true,
         strictJson: true,
         includeRecentChat: false,
@@ -4237,7 +5687,7 @@ Return ONLY valid JSON:
 }
 Rules:
 - Create strictly ONE group matching the requested type${groupType ? ` ("${groupType}")` : ''} — do NOT create multiple groups or duplicate existing group names on her phone.${membersPrompt ? `\n- MANDATORY USER-REQUESTED MEMBERS: Include EVERY member, name, role, and personality requested by the user below faithfully (do NOT drop or rename them!). Add 0–2 supporting members only if needed to hit at least 3 members.` : `\n- Create 3–5 distinct curated members (plus ${info.name}${includeUser ? ` and ${userInfo.name}` : ''}) with believable names and sharply contrasting personalities fitting "${groupType || `${info.name}'s life`}".`}
-- Real WhatsApp texting rhythm: short bursts, natural split double-texts, varied typing habits (lowercase rush, ALL CAPS bursts, dry one-worders, voice-note mentions, quoted replies, emoji reactions), petty friction, gossip, complaints, teasing, and real moodiness — NEVER artificial group cheerfulness or essay paragraphs. No asterisks or literary narration unless the active preset uses them.
+- Real WhatsApp texting rhythm: short bursts, natural split double-texts, varied typing habits (lowercase rush, ALL CAPS bursts, dry one-worders, voice-note mentions, quoted replies, emoji reactions), petty friction, gossip, complaints, teasing, and real moodiness — NEVER artificial group cheerfulness or essay paragraphs. If Malaysian Malay/English/Manglish fits, use natural mobile shorthand ("kt", "xde", "mmg", "mcm", "je", "ni", "tu", "weh") and consistent pronouns, zero textbook Malay or "lah/leh/lor" spam. No asterisks or literary narration unless the active preset uses them.
 - ${isFamilyGroup ? `Family kinship terms (like "Maklang" / "Mak Lang") are OK only where the family relationship actually fits.` : `This is NOT a family group with ${userInfo.name} — reserve private kinship nicknames like "Maklang" ONLY for speaking to ${userInfo.name}. Other members should call ${info.name} by her everyday/public name (e.g. "Kaklin", "Alin", or her name).`}
 - Generate ${msgCount} messages spanning 3–4 separate days (e.g. "LAST WEEK", "3 DAYS AGO", "YESTERDAY", "TODAY") so the group feels lived-in with real history, running jokes, and friction.
 - ZERO PROMPT-PARROTING: translate any requested concept/drama into natural in-world texts — never repeat prompt instructions literally.`;
@@ -4253,7 +5703,9 @@ Rules:
         `Generate this ONE group, its curated members, and ${msgCount} messages of multi-day history now.`,
     ].filter(Boolean).join('\n\n');
 
-    const raw = await callLLM(sys, user, Math.max(2200, msgCount * 130), {
+    const raw = await callLLM(sys, user, Math.max(1800, msgCount * 140), {
+        subsystem: 'whatsapp',
+        structuralOoc: true,
         preferPresetSandwich: true,
         strictJson: true,
         includeRecentChat: false,
@@ -4298,7 +5750,7 @@ Return ONLY valid JSON:
 Rules:
 - Generate ${msgCount} realistic 1-on-1 back-and-forth messages across 2–4 days (e.g. "4 DAYS AGO", "YESTERDAY", "TODAY") with rapid split double-texts, delayed-reply timing cues, subtext, quoted replies, and occasional reactions.
 - ${info.name} is the phone owner (isChar: true). The other person has isChar: false${isUserDm ? ` and isUser: true (${userInfo.name})` : ''}.
-- Make the intimacy, trust, awkwardness, or tension match their exact relationship — never robotic, overly polite, or generic. No asterisks or literary narration unless the active preset uses them.
+- Make the intimacy, trust, awkwardness, or tension match their exact relationship — never robotic, overly polite, or generic. If Malaysian Malay/English/Manglish fits, use natural mobile shorthand ("kt", "xde", "mmg", "mcm", "je", "ni", "tu", "weh") and consistent pronouns — zero textbook Malay or "lah/leh/lor" spam. No asterisks or literary narration unless the active preset uses them.
 - ZERO PROMPT-PARROTING: translate any direction into organic texts without repeating prompt wording literally.`;
 
     const user = [
@@ -4310,7 +5762,9 @@ Rules:
         `Generate the Personal DM and ${msgCount} messages now.`,
     ].filter(Boolean).join('\n\n');
 
-    const raw = await callLLM(sys, user, 2000, {
+    const raw = await callLLM(sys, user, Math.max(1800, msgCount * 140), {
+        subsystem: 'whatsapp',
+        structuralOoc: true,
         preferPresetSandwich: true,
         strictJson: true,
         includeRecentChat: false,
@@ -4367,7 +5821,7 @@ Return ONLY valid JSON:
 ${modeDirective}
 Voice Rules:
 - Keep each member's voice sharply distinct according to their curated personality, relationship to ${info.name}, and hidden motive — think WHO is typing, WHY they're texting right now, and HOW they actually phrase it (distinct punctuation, capitalization, emoji habits, slang).
-- Real phone texting rhythm: rapid-fire split texts, double-texting, blunt reactions, unread/late-reply timing, gossip, complaints, passive-aggression, petty friction, dry sarcasm, and real moodiness (NOT artificial group cheerfulness). No stiff literary narration or asterisks unless the active preset explicitly uses them.
+- Real phone texting rhythm: rapid-fire split texts, double-texting, blunt reactions, unread/late-reply timing, gossip, complaints, passive-aggression, petty friction, dry sarcasm, and real moodiness (NOT artificial group cheerfulness). If Malaysian Malay/English/Manglish fits, use natural mobile shorthand ("kt", "xde", "mmg", "mcm", "je", "ni", "tu", "weh") and consistent pronouns — zero textbook Malay or "lah/leh/lor" spam. No stiff literary narration or asterisks unless the active preset explicitly uses them.
 - Addressing rule: reserve private kinship terms like "Maklang" strictly for actual family relationships or speaking directly to ${userInfo.name}.
 - ZERO PROMPT-PARROTING: if Author Direction is given below, TRANSLATE it into organic in-world WhatsApp messages — NEVER quote, echo, or write back the direction's literal phrasing or meta-labels inside messages.`;
 
@@ -4380,7 +5834,9 @@ Voice Rules:
         `Generate ${count} authentic WhatsApp messages now.`,
     ].filter(Boolean).join('\n\n');
 
-    const raw = await callLLM(sys, user, Math.max(1200, count * 130), {
+    const raw = await callLLM(sys, user, Math.max(1800, count * 140), {
+        subsystem: 'whatsapp',
+        structuralOoc: true,
         preferPresetSandwich: true,
         strictJson: true,
         includeRecentChat: false,
@@ -4418,6 +5874,8 @@ Rules:
     ].filter(Boolean).join('\n\n');
 
     const raw = await callLLM(sys, user, 320, {
+        subsystem: 'whatsapp',
+        structuralOoc: true,
         preferPresetSandwich: true,
         strictJson: true,
         includeRecentChat: false,
@@ -4432,6 +5890,220 @@ Rules:
         isAdmin: Boolean(obj.isAdmin),
     });
     return { chat, member: created };
+}
+
+async function triggerWaDmAutoReply(ig = state.igCache, chat, userSentMsg, info = getCharInfo(), userInfo = getUserInfo()) {
+    if (!chat || !chat.isUserDm) return [];
+    const { contextText } = buildWaWorldContextBlock(ig);
+    const recentMsgs = (Array.isArray(chat.messages) ? chat.messages : []).slice(-12);
+    const transcript = recentMsgs.map((m) => {
+        const body = m.voiceNote?.transcript ? `[Voice note ${m.voiceNote.durationSec}s]: ${m.voiceNote.transcript}` : m.text;
+        return `[${m.dayLabel} ${m.timeLabel}] ${m.senderName}: ${body}`;
+    }).join('\n');
+    const latestTxt = userSentMsg?.voiceNote?.transcript
+        ? `[Sent a ${userSentMsg.voiceNote.durationSec}s voice note]: "${userSentMsg.voiceNote.transcript}"`
+        : String(userSentMsg?.text || '').trim();
+
+    const sys = `You are ${info.name} replying live in your private 1-on-1 WhatsApp DM with ${userInfo.name}.
+Follow the active Chat Completion Preset above as #1 authority (language, dialect, uncensored realism, relationship dynamic, and character psychology).
+Return ONLY valid JSON:
+{
+  "messages": [
+    {"sender": "${info.name}", "isChar": true, "isUser": false, "text": "natural reply bubble", "voiceNote": null}
+  ]
+}
+RULES:
+- Write 1 to 3 realistic consecutive WhatsApp reply bubbles (like real split-texting — never long paragraphs or literary narration!).
+- React directly to what ${userInfo.name} just sent ("${latestTxt.slice(0, 140)}"), carrying ${info.name}'s current mood, subtext, recent RP context, and relationship dynamic with ${userInfo.name}.
+- If her voice is Malaysian Malay / English / Manglish, use natural mobile shorthand ("kt", "xde", "mmg", "mcm", "je", "ni", "tu", "weh", "jap") and consistent pronouns — zero textbook Malay or "lah/leh/lor" spam.
+- Optional voice note: only occasionally (e.g. if replying while busy/driving/tired or responding to a voice note), you MAY set ONE item's "voiceNote": {"durationSec": 6, "transcript": "spoken lines"} instead of long text.`;
+
+    const user = [
+        contextText,
+        `Recent DM Thread (${info.name} <-> ${userInfo.name}):\n${transcript}`,
+        `${userInfo.name} just sent: ${latestTxt}`,
+        `Write ${info.name}'s 1–3 realistic WhatsApp reply messages now.`,
+    ].filter(Boolean).join('\n\n');
+
+    const raw = await callLLM(sys, user, 480, {
+        subsystem: 'whatsapp',
+        structuralOoc: true,
+        preferPresetSandwich: true,
+        strictJson: true,
+        includeRecentChat: false,
+        continuationPrefill: '{"messages": [{"sender": "',
+    });
+    const obj = cleanJsonBlock(raw);
+    const list = Array.isArray(obj?.messages) ? obj.messages : (Array.isArray(obj) ? obj : []);
+    return list.slice(0, 3).map((m) => ({
+        ...m,
+        sender: info.name,
+        senderName: info.name,
+        isChar: true,
+        isUser: false,
+        dayLabel: 'TODAY',
+        timeLabel: formatWaClock(Date.now()),
+    }));
+}
+
+async function generatePrivateNoteWithLLM(ig = state.igCache, direction = '') {
+    const info = getCharInfo();
+    const userInfo = getUserInfo();
+    const settings = getSettings();
+    const loreCtx = getCharacterLoreContext(2400);
+    const plotSnippet = buildPlotContextSnippet(ig);
+    const chatSnippet = getLastChatSnippet(6, 1200);
+    const waSnippet = (Array.isArray(ig?.whatsapp?.chats) ? ig.whatsapp.chats : [])
+        .slice(0, 3)
+        .map((c) => {
+            const last = c.messages?.[c.messages.length - 1];
+            return last ? `${c.name}: ${last.senderName}: ${String(last.text || '[voice/photo]').slice(0, 100)}` : '';
+        })
+        .filter(Boolean)
+        .join('\n');
+    const igPostSnippet = (Array.isArray(ig?.posts) ? ig.posts : [])
+        .slice(0, 2)
+        .map((p) => {
+            const lastC = p.comments?.[p.comments.length - 1];
+            return `"${String(p.caption || '').slice(0, 80)}"${lastC ? ` (latest comment @${lastC.author}: ${String(lastC.text || '').slice(0, 80)})` : ''}`;
+        })
+        .join('\n');
+    const existingNotes = sortNotesList(ig?.notes).slice(0, 3).map((n) => `- ${n.title}: ${n.body.slice(0, 90)}`).join('\n');
+    const naturalGuide = getNaturalProseGuide(settings);
+
+    const sys = `Write ONE raw, private, unfiltered note inside ${info.name}'s secret Notes app — thoughts, confessions, suspicions, petty venting, or unspoken feelings she would NEVER say out loud.
+Follow the active Chat Completion Preset above as #1 authority.
+Return ONLY valid JSON:
+{"title": "Short 2-6 word memo header", "mood": "1-2 word private mood", "body": "3-6 raw personal sentences or fragmented late-night thoughts"}
+RULES:
+- First-person private phone memo voice — messy, guarded, candid, self-honest, never polished essay prose or poetic AI clichés.
+- Ground it in concrete recent events across her RP chat, WhatsApp messages, CharGram comments, or active plot pressure.
+- If her world uses Malaysian Malay / English / Manglish, use natural inner-monologue code-switching and consistent personal voice — zero textbook Malay or caricature "lah/leh/lor" spam.${naturalGuide ? `\n${naturalGuide}` : ''}`;
+
+    const user = [
+        loreCtx ? `Character Card & Lorebook:\n${loreCtx}` : '',
+        `User Persona: ${userInfo.name}`,
+        plotSnippet ? `Active Plot Pressure:\n${plotSnippet}` : '',
+        chatSnippet ? `Recent RP Chat:\n${chatSnippet}` : '',
+        waSnippet ? `Recent WhatsApp Activity:\n${waSnippet}` : '',
+        igPostSnippet ? `Recent CharGram Posts/Comments:\n${igPostSnippet}` : '',
+        existingNotes ? `Recent Existing Private Notes (avoid repeating):\n${existingNotes}` : '',
+        direction ? `Author / Focus Prompt (embody naturally without quoting literally):\n${direction}` : '',
+        `Write ${info.name}'s raw private note now.`,
+    ].filter(Boolean).join('\n\n');
+
+    const raw = await callLLM(sys, user, 420, {
+        subsystem: 'charGram',
+        structuralOoc: true,
+        preferPresetSandwich: true,
+        strictJson: true,
+        includeRecentChat: false,
+        continuationPrefill: '{"title": "',
+    });
+    const obj = cleanJsonBlock(raw);
+    const body = String(obj?.body || obj?.text || '').trim();
+    if (!body) throw new Error('Model returned an empty private note.');
+    const now = Date.now();
+    return normalizeNoteEntry({
+        id: uid('note'),
+        title: String(obj?.title || 'Late Night Thought').trim(),
+        mood: String(obj?.mood || '').trim(),
+        body,
+        pinned: false,
+        source: 'ai',
+        createdAt: now,
+        updatedAt: now,
+    });
+}
+
+function syncFloatingPhonePill(ig = state.igCache) {
+    if (typeof document === 'undefined' || !document.body) return;
+    const settings = getSettings();
+    const existing = document.getElementById('crp-phone-pill');
+    const overlayOpen = Boolean(document.getElementById('crp-ig-backdrop'));
+    if (settings.showFloatingPhonePill === false || overlayOpen) {
+        if (existing) existing.remove();
+        return;
+    }
+
+    const waUnread = ig ? getWaUnreadTotal(ig.whatsapp) : 0;
+    const plotStats = ig?.plot ? computePlotStats(ig.plot) : { total: 0, overallPercent: 0 };
+    const info = getCharInfo();
+
+    let pill = existing;
+    if (!pill) {
+        pill = document.createElement('button');
+        pill.id = 'crp-phone-pill';
+        pill.type = 'button';
+        pill.className = 'crp-phone-pill';
+        pill.addEventListener('click', () => {
+            state.phoneHasNewActivity = false;
+            const targetTab = waUnread > 0 ? 'whatsapp' : 'feed';
+            openInstagramApp(targetTab);
+        });
+        document.body.appendChild(pill);
+    }
+
+    const hasPulse = Boolean(state.phoneHasNewActivity || waUnread > 0);
+    pill.classList.toggle('has-pulse', hasPulse);
+    pill.title = `${info.name}'s Phone — Tap to open`;
+    pill.innerHTML = `
+        <span class="crp-pill-dot ${hasPulse ? 'active' : ''}"></span>
+        <span class="crp-pill-label"><i class="fa-solid fa-mobile-screen-button"></i> Phone</span>
+        ${waUnread > 0 ? `<span class="crp-pill-badge wa"><i class="fa-brands fa-whatsapp"></i> ${waUnread > 99 ? '99+' : waUnread}</span>` : ''}
+        ${plotStats.total > 0 ? `<span class="crp-pill-badge plot">${plotStats.overallPercent}%</span>` : ''}
+    `;
+}
+
+function pushPhoneNotification({ title = 'Phone Update', body = '', tab = 'feed', chatId = '' } = {}) {
+    if (typeof document === 'undefined' || !document.body) return;
+    state.phoneHasNewActivity = true;
+    try { syncFloatingPhonePill(state.igCache); } catch (_) {}
+
+    if (state.phoneBannerTimer) {
+        clearTimeout(state.phoneBannerTimer);
+        state.phoneBannerTimer = null;
+    }
+    document.getElementById('crp-phone-notif')?.remove();
+
+    const banner = document.createElement('div');
+    banner.id = 'crp-phone-notif';
+    banner.className = 'crp-phone-notif';
+    const iconHtml = tab === 'whatsapp'
+        ? `<span class="crp-notif-ico wa"><i class="fa-brands fa-whatsapp"></i></span>`
+        : tab === 'plot'
+            ? `<span class="crp-notif-ico plot"><i class="fa-solid fa-route"></i></span>`
+            : tab === 'notes'
+                ? `<span class="crp-notif-ico notes"><i class="fa-solid fa-note-sticky"></i></span>`
+                : `<span class="crp-notif-ico ig"><i class="fa-brands fa-instagram"></i></span>`;
+
+    banner.innerHTML = `
+        ${iconHtml}
+        <div class="crp-notif-body">
+            <div class="crp-notif-title">${escHtml(title)}</div>
+            ${body ? `<div class="crp-notif-text">${escHtml(String(body).slice(0, 110))}</div>` : ''}
+        </div>
+        <button type="button" class="crp-btn crp-btn-sm crp-notif-open">Open</button>
+        <button type="button" class="crp-ig-icon-btn crp-notif-close" title="Dismiss">&times;</button>
+    `;
+
+    banner.querySelector('.crp-notif-open')?.addEventListener('click', () => {
+        if (state.phoneBannerTimer) clearTimeout(state.phoneBannerTimer);
+        state.phoneHasNewActivity = false;
+        if (chatId) state.waActiveChatId = chatId;
+        banner.remove();
+        openInstagramApp(tab || 'feed');
+    });
+    banner.querySelector('.crp-notif-close')?.addEventListener('click', () => {
+        if (state.phoneBannerTimer) clearTimeout(state.phoneBannerTimer);
+        banner.remove();
+    });
+
+    document.body.appendChild(banner);
+    state.phoneBannerTimer = setTimeout(() => {
+        state.phoneBannerTimer = null;
+        banner.remove();
+    }, 6500);
 }
 
 async function generateCaptionForScene(sceneIdea = '', format = 'post', imageDataUrl = '') {
@@ -4454,7 +6126,7 @@ async function generateCaptionForScene(sceneIdea = '', format = 'post', imageDat
     const sys = `Write ONE authentic Instagram ${format === 'story' ? 'story' : 'post'} caption for ${info.name}.
 - Length: ${captionLengthHint}.
 - MUST genuinely reflect ${info.name}'s actual job/occupation, work life, personality traits, and persona from her Character Card & Lorebooks.${hasImage ? '\n- LOOK DIRECTLY AT THE ATTACHED PHOTO and anchor the caption to real concrete details visible in the image (outfit, setting, lighting, props, mood).' : ''}
-- Zero generic influencer clichés ("Living my best life", "Good vibes only", "Blessed") and zero stiff AI prose — make it sound like a real human posting on her own phone.
+- Zero generic influencer clichés ("Living my best life", "Good vibes only", "Blessed") and zero stiff AI prose — make it sound like a real human posting on her own phone. If her voice is Malaysian Malay/English/Manglish, switch clauses naturally with understated spoken phrasing and consistent pronouns — zero caricature "lah/leh/lor" spam and zero stiff textbook Malay ("Adakah awak").
 - Match the exact mood of the photo (from tired work humor to confident, playful, flirty, or bold when the photo calls for it).
 - ${buildAudienceAddressingRule({ audience: 'public', charName: info.name, userName: userInfo.name })}
 - Follow the active preset's language, dialect, tone, and writing style as #1 priority.${igVoiceGuide ? `\n${igVoiceGuide}` : ''}
@@ -4470,6 +6142,7 @@ async function generateCaptionForScene(sceneIdea = '', format = 'post', imageDat
     ].filter(Boolean).join('\n\n');
 
     const raw = await callLLM(sys, user, captionStyle === 'prose' ? 360 : 220, {
+        subsystem: 'charGram',
         preferPresetSandwich: true,
         strictJson: false,
         includeRecentChat: !(trimmedIdea || hasImage),
@@ -4494,7 +6167,7 @@ async function generateStatusNoteWithGemma() {
         customGuide ? `Style & Vibe Direction:\n${customGuide}` : '',
         `Current moment:\n${snippet || '(everyday work/life mood)'}`,
     ].filter(Boolean).join('\n\n');
-    const raw = await callLLM(sys, user, 80, { preferPresetSandwich: true, strictJson: false });
+    const raw = await callLLM(sys, user, 80, { subsystem: 'charGram', preferPresetSandwich: true, strictJson: false });
     const cleaned = stripReasoningBlocks(raw).replace(/^["'`]+|["'`]+$/g, '').trim();
     return sanitizeStrangerKinship(cleaned, { isChar: true, isTalkingToUser: false }).slice(0, 60);
 }
@@ -4512,7 +6185,7 @@ async function generateBioWithGemma() {
         customGuide ? `Style & Vibe Direction:\n${customGuide}` : '',
         `Recent context:\n${getLastChatSnippet(2) || '(everyday lifestyle)'}`,
     ].filter(Boolean).join('\n\n');
-    const raw = await callLLM(sys, user, 120, { preferPresetSandwich: true, strictJson: false });
+    const raw = await callLLM(sys, user, 120, { subsystem: 'charGram', preferPresetSandwich: true, strictJson: false });
     const cleaned = stripReasoningBlocks(raw).replace(/^["'`]+|["'`]+$/g, '').trim();
     return sanitizeStrangerKinship(cleaned, { isChar: true, isTalkingToUser: false }).slice(0, 150);
 }
@@ -4655,6 +6328,7 @@ COMMENT REALISM & ANTI-SLOP CRAFT (COMMENTER PERSPECTIVE & ANTI-PARROTING ENGINE
     };
 
     const raw = await callLLM(sys, user, 460, {
+        subsystem: 'charGram',
         preferPresetSandwich: true,
         strictJson: true,
         includeRecentChat: includeChat,
@@ -4669,6 +6343,7 @@ COMMENT REALISM & ANTI-SLOP CRAFT (COMMENTER PERSPECTIVE & ANTI-PARROTING ENGINE
             const retryUser = `${user}\n\n[CRITICAL CORRECTION — DO NOT ECHO THE PROMPT]\nYour previous draft literally echoed/repeated the user's prompt words inside "text" (e.g. "${String(echoed[0].text || '').slice(0, 110)}").\nRewrite 3–4 COMPLETELY FRESH comments right now:\n- Put the hidden identity/archetype privately inside "who".\n- Inside "text", write ONLY raw, natural, human Instagram comments that NEVER repeat, quote, or paraphrase the prompt's wording or labels.`;
             try {
                 const retryRaw = await callLLM(sys, retryUser, 460, {
+                    subsystem: 'charGram',
                     preferPresetSandwich: true,
                     strictJson: true,
                     includeRecentChat: includeChat,
@@ -4806,6 +6481,7 @@ REPLY CRAFT & PERSONALITY RULES (SOCIAL INTELLIGENCE):
     ].filter(Boolean).join('\n\n');
 
     const raw = await callLLM(sys, user, 280, {
+        subsystem: 'charGram',
         preferPresetSandwich: true,
         strictJson: true,
         includeRecentChat: isTargetUser,
@@ -4888,13 +6564,21 @@ RULES:
     ].filter(Boolean).join('\n\n');
 
     const raw = await callLLM(sys, user, 280, {
+        subsystem: 'charGram',
         preferPresetSandwich: true,
         strictJson: true,
         includeRecentChat: false,
         continuationPrefill: '{"author": "',
     });
     const obj = cleanJsonBlock(raw);
-    const author = String(opponentHandle || obj?.author || 'netizen_comment').trim().replace(/^@/, '') || 'netizen_comment';
+    const rawAuthor = String(obj?.author || '').trim().replace(/^@/, '');
+    const charHandlesLower = new Set(
+        [charHandle, info?.handle, igProfile?.displayName, info?.name]
+            .filter(Boolean)
+            .map((h) => String(h).trim().replace(/^@/, '').toLowerCase()),
+    );
+    const safeObjAuthor = (rawAuthor && !charHandlesLower.has(rawAuthor.toLowerCase())) ? rawAuthor : '';
+    const author = String(opponentHandle || safeObjAuthor || 'netizen_comment').trim().replace(/^@/, '') || 'netizen_comment';
     let text = String(obj?.text || obj?.reply || '').trim();
     if (!text) return null;
     if (!new RegExp(`^@${charHandle.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}\\b`, 'i').test(text)) {
@@ -4992,6 +6676,7 @@ ${turnPlan}
     ].filter(Boolean).join('\n\n');
 
     const raw = await callLLM(sys, user, Math.max(520, turns * 145), {
+        subsystem: 'charGram',
         preferPresetSandwich: true,
         strictJson: true,
         includeRecentChat: false,
@@ -5133,6 +6818,7 @@ REPLY CRAFT & SOCIAL INTELLIGENCE RULES:
     ].filter(Boolean).join('\n\n');
 
     const raw = await callLLM(sys, user, 420, {
+        subsystem: 'charGram',
         preferPresetSandwich: true,
         strictJson: true,
         includeRecentChat: hasUserTarget,
@@ -5201,6 +6887,7 @@ Return ONLY valid JSON: {"comments": [{"author": "handle", "who": "PRIVATE 6-12 
     ].filter(Boolean).join('\n\n');
 
     const raw = await callLLM(sys, user, 420, {
+        subsystem: 'charGram',
         preferPresetSandwich: true,
         strictJson: true,
         continuationPrefill: '{"comments": [{"author": "',
@@ -5300,6 +6987,7 @@ async function generateStoryReplies(story, igProfile = null, userReplyText = '',
     ].filter(Boolean).join('\n\n');
 
     const raw = await callLLM(sys, user, 400, {
+        subsystem: 'charGram',
         preferPresetSandwich: true,
         strictJson: true,
         includeRecentChat: involvesUserDirectly,
@@ -5329,6 +7017,7 @@ async function generateStoryReplies(story, igProfile = null, userReplyText = '',
 
 // --- Core ComfyUI Generation Pipeline ---
 async function executeComfyGeneration({ refIds, promptText, formatPreset, genMode, qualityMode, steps, strictFaceFreeze, onStatus = () => {} }) {
+    if (state.activePollAbort) throw new Error('Cancelled.');
     const settings = getSettings();
     const baseUrl = normalizeBaseUrl(settings.comfyUrl);
     if (!baseUrl) throw new Error('Set your ComfyUI URL in Settings first.');
@@ -5340,6 +7029,7 @@ async function executeComfyGeneration({ refIds, promptText, formatPreset, genMod
     const uploadedNames = [];
     let firstImgDims = null;
     for (let i = 0; i < chosen.length; i++) {
+        if (state.activePollAbort) throw new Error('Cancelled.');
         const id = chosen[i];
         const item = state.library.find((x) => x.id === id);
         onStatus(`Uploading ref ${i + 1}/${chosen.length} (${item.name || 'image'})...`);
@@ -5357,6 +7047,7 @@ async function executeComfyGeneration({ refIds, promptText, formatPreset, genMod
         uploadedNames.push(savedName);
     }
 
+    if (state.activePollAbort) throw new Error('Cancelled.');
     const activeMode = genMode || settings.genMode || 'edit';
     const activeQuality = qualityMode || settings.qualityMode || 'turbo';
     const activeSteps = resolveGenerationSteps(settings, { qualityMode: activeQuality, steps });
@@ -5402,6 +7093,7 @@ async function insertImageIntoChat(dataUrl, caption = '') {
 async function handleChatReplyHook() {
     const settings = getSettings();
     const info = getCharInfo();
+    const expectedCharId = info.id;
 
     state.replyCounter += 1;
 
@@ -5410,21 +7102,51 @@ async function handleChatReplyHook() {
         const igGrow = await loadIgData();
         const delta = 2 + Math.floor(Math.random() * 14); // +2 to +15 followers per chat turn
         igGrow.profile.followers = (Number(igGrow.profile.followers) || 8000) + delta;
+        let evalRes = null;
         if (igGrow.plot?.autoTrackProgress && igGrow.plot.beats?.length && state.replyCounter % 2 === 0) {
             try {
-                const res = await evaluatePlotProgressFromChat(igGrow.plot);
-                if (res.updated) {
-                    igGrow.plot = res.plot;
-                    syncExtensionPromptsToChat(igGrow);
-                    if (res.completedBeat) {
-                        window.toastr?.success?.(`Plot Beat Done: ${res.completedBeat.title}`, 'Plot Director');
-                    }
-                }
+                evalRes = await evaluatePlotProgressFromChat(igGrow.plot);
             } catch (_) {}
         }
-        await saveIgData(igGrow);
-        if (document.getElementById('crp-ig-backdrop') && (state.activeTab === 'profile' || state.activeTab === 'plot')) {
-            renderIgApp();
+        // Prevent cross-character clobbering or overwriting concurrent user edits made during await
+        if (getCharInfo().id !== expectedCharId) return;
+        const freshIg = await loadIgData();
+        freshIg.profile.followers = (Number(freshIg.profile.followers) || 8000) + delta;
+        if (evalRes?.updated) {
+            const evalBeats = Array.isArray(evalRes.plot?.beats) ? evalRes.plot.beats : [];
+            if (Array.isArray(freshIg.plot?.beats) && evalBeats.length) {
+                for (const eb of evalBeats) {
+                    const target = freshIg.plot.beats.find((b) => b.id === eb.id);
+                    if (target) {
+                        target.status = eb.status;
+                        target.progress = eb.progress;
+                        if (eb.notes) target.notes = eb.notes;
+                    }
+                }
+            } else {
+                freshIg.plot = evalRes.plot;
+            }
+            freshIg.plot.lastSyncAt = evalRes.plot.lastSyncAt;
+            freshIg.plot.lastSyncSummary = evalRes.plot.lastSyncSummary;
+            syncExtensionPromptsToChat(freshIg);
+            if (evalRes.completedBeat) {
+                window.toastr?.success?.(`Plot Beat Done: ${evalRes.completedBeat.title}`, 'Plot Director');
+                pushPhoneNotification({
+                    title: 'Plot Beat Completed',
+                    body: evalRes.completedBeat.title,
+                    tab: 'plot',
+                });
+            }
+        }
+        await saveIgData(freshIg);
+        if (document.getElementById('crp-ig-backdrop')) {
+            if (isUserEditingInPhone()) {
+                updateIgNavBadgesInPlace(freshIg);
+            } else if (state.activeTab === 'profile' || state.activeTab === 'plot') {
+                renderIgApp();
+            } else {
+                updateIgNavBadgesInPlace(freshIg);
+            }
         }
     } catch (_) {}
 
@@ -5434,7 +7156,7 @@ async function handleChatReplyHook() {
     if (settings.autoStatusEnabled && state.replyCounter % 3 === 1) {
         try {
             const note = await generateStatusNoteWithGemma();
-            if (note) {
+            if (note && getCharInfo().id === expectedCharId) {
                 const ig = await loadIgData();
                 ig.profile.statusNote = note;
                 ig.profile.statusUpdatedAt = Date.now();
@@ -5453,9 +7175,11 @@ async function handleChatReplyHook() {
         if (!refIds.length) return;
 
         state.isGenerating = true;
+        state.activePollAbort = false;
         try {
             window.toastr?.info?.(`${info.name} is creating a new Instagram update...`, 'CharGram');
-            const bundle = await generatePostBundleWithGemma('');
+            const bundle = await generatePostBundleWithGemma('', { refIds });
+            if (state.activePollAbort) throw new Error('Cancelled.');
             const prompt = await generateImagePrompt({
                 ideaText: bundle.idea,
                 expression: bundle.expression,
@@ -5464,6 +7188,7 @@ async function handleChatReplyHook() {
                 refIds,
                 sourceMode: 'ig',
             });
+            if (state.activePollAbort) throw new Error('Cancelled.');
             const { outDataUrl } = await executeComfyGeneration({
                 refIds,
                 promptText: prompt,
@@ -5471,11 +7196,13 @@ async function handleChatReplyHook() {
                 genMode: settings.genMode,
                 qualityMode: settings.qualityMode,
             });
+            if (getCharInfo().id !== expectedCharId) return;
             const ig = await loadIgData();
             if (settings.autoPostBehavior === 'publish_story') {
                 ig.stories.unshift({ id: uid('story'), dataUrl: outDataUrl, caption: bundle.caption, prompt, createdAt: Date.now() });
                 ig.profile.followers = (Number(ig.profile.followers) || 8000) + (8 + Math.floor(Math.random() * 28));
                 window.toastr?.success?.(`${info.name} added a new Story!`, 'CharGram');
+                pushPhoneNotification({ title: `${info.name} added a Story`, body: bundle.caption || 'New photo story', tab: 'feed' });
             } else if (settings.autoPostBehavior === 'publish_post') {
                 ig.posts.unshift({
                     id: uid('post'),
@@ -5490,6 +7217,7 @@ async function handleChatReplyHook() {
                 });
                 ig.profile.followers = (Number(ig.profile.followers) || 8000) + (20 + Math.floor(Math.random() * 56));
                 window.toastr?.success?.(`${info.name} published a new Post!`, 'CharGram');
+                pushPhoneNotification({ title: `${info.name} posted on CharGram`, body: bundle.caption || 'New photo post', tab: 'feed' });
             } else {
                 ig.drafts.unshift({
                     id: uid('draft'),
@@ -5501,9 +7229,14 @@ async function handleChatReplyHook() {
                     createdAt: Date.now(),
                 });
                 window.toastr?.success?.(`New IG Draft ready for review!`, 'CharGram');
+                pushPhoneNotification({ title: 'New CharGram Draft Ready', body: bundle.caption || 'Tap to review in Studio', tab: 'studio' });
             }
             await saveIgData(ig);
-            if (document.getElementById('crp-ig-backdrop')) renderIgApp();
+            syncExtensionPromptsToChat(ig);
+            if (document.getElementById('crp-ig-backdrop')) {
+                if (isUserEditingInPhone()) updateIgNavBadgesInPlace(ig);
+                else renderIgApp();
+            }
         } catch (err) {
             console.warn('[CharGram] Auto-post error:', err);
         } finally {
@@ -5518,8 +7251,10 @@ async function handleChatReplyHook() {
         const refIds = (settings.selectedIds || []).filter((id) => state.library.some((x) => x.id === id));
         if (!refIds.length) return;
         state.isGenerating = true;
+        state.activePollAbort = false;
         try {
             const prompt = await generateImagePrompt({ ideaText: '', genMode: settings.genMode, refCount: refIds.length, refIds, sourceMode: 'chat' });
+            if (state.activePollAbort) throw new Error('Cancelled.');
             const { outDataUrl } = await executeComfyGeneration({ refIds, promptText: prompt, formatPreset: 'post' });
             await insertImageIntoChat(outDataUrl);
         } catch (err) {
@@ -5553,6 +7288,7 @@ async function quickGenerateFromChat(statusCb = () => {}) {
     if (state.isGenerating) return;
 
     state.isGenerating = true;
+    state.activePollAbort = false;
     try {
         statusCb('Reading latest chat scenario & writing English prompt...', '');
         window.toastr?.info?.('Creating prompt from chat & generating image...', 'CharGram');
@@ -5715,6 +7451,7 @@ async function openChatImageModal() {
     });
     cancelBtn?.addEventListener('click', () => {
         state.activePollAbort = true;
+        try { state.activeFetchAbort?.abort?.(); } catch (_) {}
         setStatus('Cancelling ComfyUI generation...', '');
     });
     bd.querySelectorAll('#crp-cm-step-chips [data-step]').forEach((b) => {
@@ -5792,6 +7529,7 @@ async function openChatImageModal() {
         const chosenSteps = clampSteps(stepsInput.value, resolveGenerationSteps(settings));
         settings.steps = chosenSteps;
         saveSettings();
+        state.activePollAbort = false;
         state.isGenerating = true;
         genBtn.disabled = true;
         useEditedBtn.disabled = true;
@@ -5998,18 +7736,39 @@ function openEditorModal(item, onDone) {
     const moveDraw = (e) => { if (!isDrawing) return; e.preventDefault(); const pt = getPt(e); if (mode === 'lasso') points.push(pt); else cropEnd = pt; redraw(); };
     const endDraw = () => { if (!isDrawing) return; isDrawing = false; redraw(); };
 
+    const listenerAbort = typeof AbortController === 'function' ? new AbortController() : null;
+    const winOpts = listenerAbort ? { signal: listenerAbort.signal } : false;
+    const winTouchMoveOpts = listenerAbort ? { passive: false, signal: listenerAbort.signal } : { passive: false };
+
     canvas.addEventListener('mousedown', startDraw);
-    window.addEventListener('mousemove', moveDraw);
-    window.addEventListener('mouseup', endDraw);
+    window.addEventListener('mousemove', moveDraw, winOpts);
+    window.addEventListener('mouseup', endDraw, winOpts);
     canvas.addEventListener('touchstart', startDraw, { passive: false });
-    window.addEventListener('touchmove', moveDraw, { passive: false });
-    window.addEventListener('touchend', endDraw);
+    window.addEventListener('touchmove', moveDraw, winTouchMoveOpts);
+    window.addEventListener('touchend', endDraw, winOpts);
+
+    let disconnectObs = null;
+    const cleanupListeners = () => {
+        if (disconnectObs) { disconnectObs.disconnect(); disconnectObs = null; }
+        if (listenerAbort) {
+            listenerAbort.abort();
+        } else {
+            window.removeEventListener('mousemove', moveDraw);
+            window.removeEventListener('mouseup', endDraw);
+            window.removeEventListener('touchmove', moveDraw);
+            window.removeEventListener('touchend', endDraw);
+        }
+    };
+
+    if (typeof MutationObserver === 'function' && backdrop.parentNode) {
+        disconnectObs = new MutationObserver(() => {
+            if (!backdrop.isConnected) cleanupListeners();
+        });
+        disconnectObs.observe(backdrop.parentNode, { childList: true });
+    }
 
     const close = () => {
-        window.removeEventListener('mousemove', moveDraw);
-        window.removeEventListener('mouseup', endDraw);
-        window.removeEventListener('touchmove', moveDraw);
-        window.removeEventListener('touchend', endDraw);
+        cleanupListeners();
         backdrop.remove();
     };
 
@@ -6026,6 +7785,9 @@ function openEditorModal(item, onDone) {
     backdrop.querySelector('#crp-ed-clear').addEventListener('click', () => { points = []; cropStart = null; cropEnd = null; redraw(); });
     backdrop.querySelector('#crp-ed-revert').addEventListener('click', () => {
         delete state.editedDataUrls[item.id];
+        delete item.refAnalysis;
+        delete item.refAnalysisHash;
+        delete item.refFraming;
         close();
         onDone?.();
     });
@@ -6067,6 +7829,9 @@ function openEditorModal(item, onDone) {
             }
         }
         state.editedDataUrls[item.id] = out.toDataURL('image/png');
+        delete item.refAnalysis;
+        delete item.refAnalysisHash;
+        delete item.refFraming;
         close();
         onDone?.();
     });
@@ -6543,7 +8308,8 @@ function openUserPostModal(ig, defaultFormat = 'post', defaultAuthorType = 'user
         if (!f) return;
         activeVisionAbort?.abort();
         stopVisionTimer();
-        uploadedDataUrl = await fileToDataUrl(f);
+        const rawDataUrl = await fileToDataUrl(f);
+        uploadedDataUrl = await compressMediaDataUrl(rawDataUrl, 1440, 0.90);
         uploadedVisionDesc = '';
         previewEl.innerHTML = `<img src="${uploadedDataUrl}" alt="preview" />`;
         previewEl.style.display = '';
@@ -6581,7 +8347,7 @@ function openUserPostModal(ig, defaultFormat = 'post', defaultAuthorType = 'user
                     `Write ONE casual, realistic Instagram ${chosenFormat === 'story' ? 'story' : 'post'} caption (1-2 short natural sentences) from ${userInfo.name}'s POV reacting to the photo. Follow the active preset as #1 priority.${igVoiceGuide ? `\n${igVoiceGuide}` : ''} Output ONLY the caption text.`,
                     uploadedVisionDesc ? `What is in the photo:\n${uploadedVisionDesc}\n\nWrite ${userInfo.name}'s casual IG caption.` : `Inspect the photo and write ${userInfo.name}'s casual IG caption.`,
                     140,
-                    { preferPresetSandwich: true, strictJson: false, includeRecentChat: false, imageDataUrl: uploadedVisionDesc ? '' : uploadedDataUrl },
+                    { subsystem: 'charGram', preferPresetSandwich: true, strictJson: false, includeRecentChat: false, imageDataUrl: uploadedVisionDesc ? '' : uploadedDataUrl },
                 );
                 cleanCap = stripReasoningBlocks(cap).replace(/^["'`]+|["'`]+$/g, '').trim();
             }
@@ -6752,7 +8518,7 @@ function openPostDetailModal(ig, postId) {
             return;
         }
         // Silently sync matching feed card behind the modal without scrolling #crp-ig-main
-        const feedCard = document.querySelector(`#crp-ig-main .crp-ig-post[data-post-id="${CSS?.escape ? CSS.escape(postId) : postId}"]`);
+        const feedCard = document.querySelector(`#crp-ig-main .crp-ig-post[data-post-id="${escapeAttrValue(postId)}"]`);
         if (feedCard && evt?.inPlace) {
             replacePostCardInPlace(feedCard, ig, post, (innerEvt) => {
                 if (innerEvt?.type === 'delete' || !ig.posts.some((p) => p.id === post.id)) renderIgApp();
@@ -6890,10 +8656,12 @@ function buildPostCardElement(ig, post, onUpdate) {
     const comments = Array.isArray(post.comments) ? post.comments : [];
 
     const refreshSelfInPlace = (evtType = 'comments') => {
+        let fresh = null;
         if (el.isConnected && el.parentNode) {
-            replacePostCardInPlace(el, ig, post, onUpdate);
+            fresh = replacePostCardInPlace(el, ig, post, onUpdate);
         }
         onUpdate?.({ type: evtType, postId: post.id, inPlace: true });
+        return fresh;
     };
 
     el.innerHTML = `
@@ -7310,8 +9078,19 @@ function buildPostCardElement(ig, post, onUpdate) {
                     });
                     userCom.repliedByChar = true;
                     await saveIgData(ig);
-                    const curCard = document.querySelector(`.crp-ig-post[data-post-id="${CSS?.escape ? CSS.escape(post.id) : post.id}"]`) || liveCard;
-                    if (curCard && curCard.isConnected) replacePostCardInPlace(curCard, ig, post, onUpdate);
+                    const escPostId = escapeAttrValue(post.id);
+                    const modalCard = document.querySelector(`#crp-modal .crp-ig-post[data-post-id="${escPostId}"]`);
+                    const feedCard = document.querySelector(`#crp-ig-main .crp-ig-post[data-post-id="${escPostId}"]`);
+                    if (modalCard && modalCard.isConnected) {
+                        replacePostCardInPlace(modalCard, ig, post, onUpdate);
+                        if (feedCard && feedCard.isConnected && feedCard !== modalCard) {
+                            replacePostCardInPlace(feedCard, ig, post, onUpdate);
+                        }
+                    } else if (feedCard && feedCard.isConnected) {
+                        replacePostCardInPlace(feedCard, ig, post, onUpdate);
+                    } else if (liveCard && liveCard.isConnected) {
+                        replacePostCardInPlace(liveCard, ig, post, onUpdate);
+                    }
                     onUpdate?.({ type: 'comments', postId: post.id, inPlace: true });
                 }
             } catch (replyErr) {
@@ -7328,6 +9107,7 @@ function buildPostCardElement(ig, post, onUpdate) {
 // --- Full Instagram App Views ---
 async function openInstagramApp(initialTab) {
     if (initialTab) state.activeTab = initialTab;
+    state.phoneHasNewActivity = false;
     state.library = await dbLoadAllImages();
     const settings = getSettings();
     if (!state.selectedIds.length && Array.isArray(settings.selectedIds) && settings.selectedIds.length) {
@@ -7340,16 +9120,20 @@ async function openInstagramApp(initialTab) {
         bd.innerHTML = `<div id="crp-ig-app"></div>`;
         document.body.appendChild(bd);
     }
+    syncFloatingPhonePill(state.igCache);
     await renderIgApp();
 }
 
 function closeInstagramApp() {
+    stopWaVoicePlayback();
     document.getElementById('crp-ig-backdrop')?.remove();
+    syncFloatingPhonePill(state.igCache);
 }
 
 async function renderIgApp(opts = {}) {
     const app = document.getElementById('crp-ig-app');
     if (!app) return;
+    syncFloatingPhonePill(state.igCache);
 
     const prevMain = app.querySelector('#crp-ig-main');
     const prevScrollTop = prevMain ? prevMain.scrollTop : 0;
@@ -7361,6 +9145,7 @@ async function renderIgApp(opts = {}) {
     const ig = await loadIgData();
     const avatarSrc = resolveProfileAvatar(ig);
     const draftsCount = ig.drafts.length;
+    const notesCount = Array.isArray(ig.notes) ? ig.notes.length : 0;
     const plotStats = computePlotStats(ig.plot);
     const waUnread = getWaUnreadTotal(ig.whatsapp);
     const isWa = state.activeTab === 'whatsapp';
@@ -7372,9 +9157,14 @@ async function renderIgApp(opts = {}) {
             <div class="crp-ig-wordmark">
                 ${isWa
                     ? `<i class="fa-brands fa-whatsapp"></i> WhatsApp`
-                    : `<i class="fa-brands fa-instagram"></i> CharGram`}
+                    : state.activeTab === 'notes'
+                        ? `<i class="fa-solid fa-note-sticky"></i> Her Private Notes`
+                        : `<i class="fa-brands fa-instagram"></i> CharGram`}
             </div>
             <div class="crp-row" style="gap:4px;">
+                <button class="crp-ig-icon-btn ${state.activeTab === 'notes' ? 'is-active' : ''}" id="crp-ig-top-notes" title="Her Private Notes (${notesCount})">
+                    <i class="fa-solid fa-note-sticky"></i>${notesCount ? `<span class="crp-top-mini-count">${notesCount}</span>` : ''}
+                </button>
                 <button class="crp-ig-icon-btn" id="crp-ig-top-create" title="${isWa ? 'New WhatsApp Group or DM' : 'Create Post / Story'}"><i class="fa-regular fa-square-plus"></i></button>
                 <button class="crp-ig-icon-btn ${state.activeTab === 'settings' ? 'is-active' : ''}" id="crp-ig-top-settings" title="Settings"><i class="fa-solid fa-gear"></i></button>
                 <button class="crp-ig-icon-btn" id="crp-ig-top-close" title="Close">&times;</button>
@@ -7404,6 +9194,10 @@ async function renderIgApp(opts = {}) {
     `;
 
     app.querySelector('#crp-ig-top-close').addEventListener('click', closeInstagramApp);
+    app.querySelector('#crp-ig-top-notes')?.addEventListener('click', () => {
+        state.activeTab = state.activeTab === 'notes' ? 'feed' : 'notes';
+        renderIgApp();
+    });
     app.querySelector('#crp-ig-top-settings').addEventListener('click', () => {
         state.activeTab = state.activeTab === 'settings' ? 'feed' : 'settings';
         renderIgApp();
@@ -7427,6 +9221,7 @@ async function renderIgApp(opts = {}) {
     if (sameView && prevScrollTop > 0) main.classList.add('crp-no-anim');
     if (state.activeTab === 'feed') renderFeedTab(main, ig, avatarSrc);
     else if (state.activeTab === 'whatsapp') renderWhatsAppTab(main, ig, settings);
+    else if (state.activeTab === 'notes') renderNotesTab(main, ig, settings);
     else if (state.activeTab === 'profile') renderProfileTab(main, ig, avatarSrc);
     else if (state.activeTab === 'studio') renderStudioTab(main, ig, settings);
     else if (state.activeTab === 'plot') renderPlotTab(main, ig, settings);
@@ -7447,6 +9242,192 @@ async function renderIgApp(opts = {}) {
             main.style.scrollBehavior = '';
         }
     }
+}
+
+function renderNotesTab(main, ig, settings) {
+    const info = getCharInfo();
+    const userInfo = getUserInfo();
+    ig.notes = sortNotesList(ig.notes);
+
+    const wrap = document.createElement('div');
+    wrap.className = 'crp-notes-wrap';
+    wrap.innerHTML = `
+        <div class="crp-ig-card">
+            <div class="crp-ig-card-title">
+                <span>🔒 ${escHtml(info.name)}'s Private Notes</span>
+                <span style="font-size:11px;color:#8e8e8e;">${ig.notes.length} memo${ig.notes.length === 1 ? '' : 's'}</span>
+            </div>
+            <div style="font-size:11px;color:#a8a8a8;line-height:1.45;">
+                Raw inner thoughts, secrets, suspicions &amp; confessions synced privately from her RP chat, Plot Beat, WhatsApp &amp; CharGram. Pinned notes gently inform RP awareness (KV-cache friendly).
+            </div>
+            <div class="crp-row" style="gap:6px;">
+                <input class="crp-input" id="crp-note-dir" placeholder="Optional focus (e.g. 'venting about last night', 'secret fear', 'what she actually thinks of ${escHtml(userInfo.name)}')" style="flex:1;font-size:12px;" />
+                <button type="button" class="crp-btn crp-btn-ig" id="crp-note-ai-gen">✨ AI Write</button>
+            </div>
+            <details id="crp-note-manual-box">
+                <summary style="cursor:pointer;font-size:11.5px;color:#d4d4d8;font-weight:600;">+ Write Manual Private Note</summary>
+                <div style="display:flex;flex-direction:column;gap:6px;margin-top:8px;">
+                    <div class="crp-row" style="gap:6px;">
+                        <input class="crp-input" id="crp-note-new-title" placeholder="Note title" style="flex:1;font-size:12px;" />
+                        <input class="crp-input" id="crp-note-new-mood" placeholder="Mood (optional)" style="width:120px;font-size:12px;" />
+                    </div>
+                    <textarea class="crp-textarea" id="crp-note-new-body" rows="3" placeholder="Private thoughts she wouldn't say aloud..." style="font-size:12px;"></textarea>
+                    <button type="button" class="crp-btn crp-btn-primary crp-btn-sm" id="crp-note-new-save" style="align-self:flex-start;">Save Private Note</button>
+                </div>
+            </details>
+            <div id="crp-note-status" class="crp-status"></div>
+        </div>
+        <div id="crp-notes-list" class="crp-notes-list"></div>
+    `;
+
+    const statusEl = wrap.querySelector('#crp-note-status');
+    const listEl = wrap.querySelector('#crp-notes-list');
+
+    wrap.querySelector('#crp-note-ai-gen').addEventListener('click', async (ev) => {
+        const btn = ev.currentTarget;
+        const dir = wrap.querySelector('#crp-note-dir').value.trim();
+        btn.disabled = true;
+        btn.textContent = 'Writing...';
+        statusEl.textContent = `Writing ${info.name}'s raw private note via ${settings.connectionProfiles?.charGram ? 'bound CharGram profile' : 'active preset'}...`;
+        statusEl.className = 'crp-status';
+        try {
+            const note = await generatePrivateNoteWithLLM(ig, dir);
+            ig.notes.unshift(note);
+            await saveIgData(ig);
+            syncExtensionPromptsToChat(ig);
+            window.toastr?.success?.(`Added private note: "${note.title}"`, 'Private Notes');
+            renderIgApp();
+        } catch (err) {
+            statusEl.textContent = `Failed: ${err?.message || err}`;
+            statusEl.className = 'crp-status err';
+        } finally {
+            if (btn.isConnected) { btn.disabled = false; btn.textContent = '✨ AI Write'; }
+        }
+    });
+
+    wrap.querySelector('#crp-note-new-save').addEventListener('click', async () => {
+        const title = wrap.querySelector('#crp-note-new-title').value.trim();
+        const mood = wrap.querySelector('#crp-note-new-mood').value.trim();
+        const body = wrap.querySelector('#crp-note-new-body').value.trim();
+        if (!title && !body) {
+            statusEl.textContent = 'Write a title or body for the note first.';
+            statusEl.className = 'crp-status err';
+            return;
+        }
+        const now = Date.now();
+        ig.notes.unshift(normalizeNoteEntry({
+            id: uid('note'),
+            title: title || 'Private Memo',
+            mood,
+            body: body || title,
+            pinned: false,
+            source: 'manual',
+            createdAt: now,
+            updatedAt: now,
+        }));
+        await saveIgData(ig);
+        syncExtensionPromptsToChat(ig);
+        window.toastr?.success?.('Saved private note!', 'Private Notes');
+        renderIgApp();
+    });
+
+    if (!ig.notes.length) {
+        listEl.innerHTML = `<div class="crp-ig-card" style="text-align:center;color:#8e8e8e;font-size:12px;">No private notes yet. Tap <strong>✨ AI Write</strong> to capture what's really on ${escHtml(info.name)}'s mind right now.</div>`;
+    } else {
+        ig.notes.forEach((note) => {
+            const card = document.createElement('div');
+            card.className = `crp-note-card ${note.pinned ? 'is-pinned' : ''}`;
+            card.innerHTML = `
+                <div class="crp-note-head">
+                    <div style="min-width:0;flex:1;">
+                        <div class="crp-note-title">${note.pinned ? '📌 ' : ''}${escHtml(note.title)}</div>
+                        <div class="crp-note-meta">
+                            ${note.mood ? `<span class="crp-note-mood">${escHtml(note.mood)}</span>` : ''}
+                            <span>${note.source === 'ai' ? 'AI Thought' : 'Manual'} · ${timeAgo(note.updatedAt)}</span>
+                        </div>
+                    </div>
+                    <div class="crp-row" style="gap:4px;">
+                        <button type="button" class="crp-btn crp-btn-sm ${note.pinned ? 'crp-btn-primary' : ''}" data-act="pin" title="Pin/unpin for subtle RP awareness">${note.pinned ? 'Pinned' : 'Pin'}</button>
+                        <button type="button" class="crp-btn crp-btn-sm" data-act="share" title="Share a peek/whisper to main RP chat">Share to RP</button>
+                        <button type="button" class="crp-btn crp-btn-sm" data-act="edit" title="Edit note">✎</button>
+                        <button type="button" class="crp-btn crp-btn-danger crp-btn-sm" data-act="del" title="Delete note">✕</button>
+                    </div>
+                </div>
+                <div class="crp-note-body" data-view>${escHtml(note.body)}</div>
+                <div class="crp-note-edit" data-edit style="display:none;flex-direction:column;gap:6px;">
+                    <div class="crp-row" style="gap:6px;">
+                        <input class="crp-input" data-ed-title value="${escHtml(note.title)}" style="flex:1;font-size:12px;" />
+                        <input class="crp-input" data-ed-mood value="${escHtml(note.mood)}" placeholder="Mood" style="width:110px;font-size:12px;" />
+                    </div>
+                    <textarea class="crp-textarea" data-ed-body rows="4" style="font-size:12px;">${escHtml(note.body)}</textarea>
+                    <div class="crp-row" style="gap:6px;">
+                        <button type="button" class="crp-btn crp-btn-primary crp-btn-sm" data-ed-save>Save</button>
+                        <button type="button" class="crp-btn crp-btn-sm" data-ed-cancel>Cancel</button>
+                    </div>
+                </div>
+            `;
+
+            card.querySelector('[data-act="pin"]').addEventListener('click', async () => {
+                note.pinned = !note.pinned;
+                note.updatedAt = Date.now();
+                await saveIgData(ig);
+                syncExtensionPromptsToChat(ig);
+                renderIgApp();
+            });
+
+            card.querySelector('[data-act="share"]').addEventListener('click', async () => {
+                const ctx = getCtx();
+                if (!ctx?.chat) {
+                    window.toastr?.warning?.('No active RP chat found.', 'Private Notes');
+                    return;
+                }
+                const msg = {
+                    name: userInfo.name,
+                    is_user: true,
+                    is_system: false,
+                    send_date: new Date().toISOString(),
+                    mes: `[${userInfo.name} glances at a private note on ${info.name}'s phone — "${note.title}"${note.mood ? ` (${note.mood})` : ''}:]\n"${note.body}"`,
+                };
+                ctx.chat.push(msg);
+                ctx.addOneMessage?.(msg);
+                await ctx.saveChat?.();
+                window.toastr?.success?.(`Shared note "${note.title}" to RP chat!`, 'Private Notes');
+            });
+
+            const viewBox = card.querySelector('[data-view]');
+            const editBox = card.querySelector('[data-edit]');
+            card.querySelector('[data-act="edit"]').addEventListener('click', () => {
+                const open = editBox.style.display === 'flex';
+                editBox.style.display = open ? 'none' : 'flex';
+                viewBox.style.display = open ? '' : 'none';
+            });
+            card.querySelector('[data-ed-cancel]').addEventListener('click', () => {
+                editBox.style.display = 'none';
+                viewBox.style.display = '';
+            });
+            card.querySelector('[data-ed-save]').addEventListener('click', async () => {
+                note.title = card.querySelector('[data-ed-title]').value.trim() || note.title;
+                note.mood = card.querySelector('[data-ed-mood]').value.trim();
+                note.body = card.querySelector('[data-ed-body]').value.trim() || note.body;
+                note.updatedAt = Date.now();
+                await saveIgData(ig);
+                syncExtensionPromptsToChat(ig);
+                renderIgApp();
+            });
+
+            card.querySelector('[data-act="del"]').addEventListener('click', async () => {
+                ig.notes = ig.notes.filter((n) => n.id !== note.id);
+                await saveIgData(ig);
+                syncExtensionPromptsToChat(ig);
+                renderIgApp();
+            });
+
+            listEl.appendChild(card);
+        });
+    }
+
+    main.innerHTML = '';
+    main.appendChild(wrap);
 }
 
 // --- v3.15.0: WhatsApp (CharWA) Interactive UI ---
@@ -7513,6 +9494,10 @@ function openWaCreateModal(ig, initialMode = 'group') {
                             <input type="checkbox" id="crp-wa-m-is-user" />
                             <span>Chat directly with ${escHtml(userInfo.name)} (You)</span>
                         </label>
+                        <div id="crp-wa-m-dm-warn" style="display:none;background:rgba(245,158,11,0.12);border:1px solid rgba(245,158,11,0.4);border-radius:8px;padding:7px 9px;font-size:11.5px;color:#fcd34d;gap:8px;align-items:center;justify-content:space-between;">
+                            <span>You already have a personal DM with ${escHtml(userInfo.name)}.</span>
+                            <button type="button" class="crp-btn crp-btn-sm crp-btn-wa" id="crp-wa-m-open-existing">Open Existing</button>
+                        </div>
                         <div class="crp-row">
                             <input class="crp-input" id="crp-wa-m-emoji" value="💬" maxlength="6" style="width:52px;text-align:center;" title="Avatar icon" />
                             <input class="crp-input" id="crp-wa-m-name" placeholder="Contact name (leave blank for AI)" style="flex:1;" />
@@ -7520,8 +9505,18 @@ function openWaCreateModal(ig, initialMode = 'group') {
                         <input class="crp-input" id="crp-wa-m-role" placeholder="Relationship (e.g., Best friend, Older sister, Secret crush, Boss)" />
                         <input class="crp-input" id="crp-wa-m-pers" placeholder="Personality / texting style (e.g., Blunt, sarcastic, double-texts at 2AM)" />
                         <textarea class="crp-textarea" id="crp-wa-m-topic" rows="2" placeholder="Optional conversation topic or tension for the initial message history..."></textarea>
+                        <div class="crp-row-between" style="gap:8px;">
+                            <label class="crp-row" style="font-size:11.5px;color:#aebac1;gap:5px;">
+                                <span>History:</span>
+                                <select class="crp-select" id="crp-wa-m-dm-msgcount" style="padding:4px 7px;font-size:11.5px;background:#2a3942;border-color:#354752;">
+                                    <option value="10">10 msgs</option>
+                                    <option value="14" selected>14 msgs</option>
+                                    <option value="20">20 msgs</option>
+                                </select>
+                            </label>
+                        </div>
                         <div class="crp-row" style="gap:8px;margin-top:4px;">
-                            <button class="crp-btn crp-btn-wa" id="crp-wa-m-ai" style="flex:1;"><i class="fa-solid fa-wand-magic-sparkles"></i> AI Generate DM + 14 History</button>
+                            <button class="crp-btn crp-btn-wa" id="crp-wa-m-ai" style="flex:1;"><i class="fa-solid fa-wand-magic-sparkles"></i> AI Generate DM</button>
                             <button class="crp-btn" id="crp-wa-m-manual">Create Empty</button>
                         </div>
                     `}
@@ -7552,11 +9547,28 @@ function openWaCreateModal(ig, initialMode = 'group') {
             const chk = bd.querySelector('#crp-wa-m-is-user');
             const nameIn = bd.querySelector('#crp-wa-m-name');
             const roleIn = bd.querySelector('#crp-wa-m-role');
+            const warnEl = bd.querySelector('#crp-wa-m-dm-warn');
+            const existingUserDm = (ig?.whatsapp?.chats || []).find((c) => c.type === 'dm' && c.isUserDm);
             chk.addEventListener('change', () => {
                 if (chk.checked) {
                     nameIn.value = userInfo.name;
                     roleIn.value = 'You';
+                    if (warnEl && existingUserDm) warnEl.style.display = 'flex';
+                } else if (warnEl) {
+                    warnEl.style.display = 'none';
                 }
+            });
+            bd.querySelector('#crp-wa-m-open-existing')?.addEventListener('click', async () => {
+                if (!existingUserDm) return;
+                state.waActiveChatId = existingUserDm.id;
+                state.waComposerDraft = '';
+                state.waScrollToBottom = true;
+                if (existingUserDm.unreadCount > 0) {
+                    existingUserDm.unreadCount = 0;
+                    await saveIgData(ig);
+                }
+                bd.remove();
+                renderIgApp();
             });
         }
 
@@ -7618,9 +9630,11 @@ function openWaCreateModal(ig, initialMode = 'group') {
                     const isUserDm = Boolean(bd.querySelector('#crp-wa-m-is-user')?.checked);
                     const contactRole = bd.querySelector('#crp-wa-m-role')?.value?.trim() || '';
                     const contactPersonality = bd.querySelector('#crp-wa-m-pers')?.value?.trim() || '';
-                    const res = await generateWhatsAppDmWithLLM(ig, { contactName: name, contactRole, contactPersonality, topicPrompt: topic, isUserDm, messageCount: 14 });
+                    const dmMsgCount = Number(bd.querySelector('#crp-wa-m-dm-msgcount')?.value) || 14;
+                    const res = await generateWhatsAppDmWithLLM(ig, { contactName: name, contactRole, contactPersonality, topicPrompt: topic, isUserDm, messageCount: dmMsgCount });
                     ig.whatsapp = res.wa;
                     state.waActiveChatId = res.chat.id;
+                    state.waComposerDraft = '';
                     state.waShowMembers = false;
                     state.waScrollToBottom = true;
                     window.toastr?.success?.(`Created DM with "${res.chat.name}" (${res.chat.messages.length} messages)!`, 'WhatsApp');
@@ -7639,6 +9653,102 @@ function openWaCreateModal(ig, initialMode = 'group') {
     bd.addEventListener('click', (e) => { if (e.target === bd) bd.remove(); });
     document.body.appendChild(bd);
     renderModal();
+}
+
+function renderWaChatList(listEl, ig, info) {
+    if (!listEl) return;
+    const wa = ig.whatsapp;
+    const searchQ = String(state.waSearch || '').trim().toLowerCase();
+    const filtered = wa.chats.filter((c) => {
+        if (state.waFilter === 'groups' && c.type !== 'group') return false;
+        if (state.waFilter === 'dms' && c.type !== 'dm') return false;
+        if (state.waFilter === 'unread' && !(c.unreadCount > 0)) return false;
+        if (searchQ) {
+            const lastTxt = c.messages.length ? c.messages[c.messages.length - 1].text : '';
+            const memTxt = (c.members || []).map((m) => m.name).join(' ');
+            const hay = `${c.name} ${c.description} ${c.contactRole} ${memTxt} ${lastTxt}`.toLowerCase();
+            if (!hay.includes(searchQ)) return false;
+        }
+        return true;
+    });
+
+    listEl.innerHTML = '';
+    if (!wa.chats.length) {
+        listEl.innerHTML = `
+            <div class="crp-wa-empty-hero">
+                <div class="crp-wa-empty-icon"><i class="fa-brands fa-whatsapp"></i></div>
+                <div style="font-size:15px;font-weight:700;color:#e9edef;">${escHtml(info.name)}'s WhatsApp</div>
+                <div class="crp-muted" style="max-width:300px;line-height:1.45;">
+                    Create one curated group or DM at a time — prompt the group type, exact members, and vibe before generating multi-day chat history with your active preset.
+                </div>
+                <div class="crp-row" style="justify-content:center;gap:8px;flex-wrap:wrap;">
+                    <button class="crp-btn crp-btn-wa" id="crp-wa-hero-new-group" style="padding:10px 16px;font-size:13px;">
+                        <i class="fa-solid fa-users"></i> Create a Group
+                    </button>
+                    <button class="crp-btn" id="crp-wa-hero-new-dm" style="padding:10px 14px;font-size:13px;">
+                        <i class="fa-solid fa-user-plus"></i> New Personal DM
+                    </button>
+                </div>
+            </div>
+        `;
+        listEl.querySelector('#crp-wa-hero-new-group')?.addEventListener('click', () => openWaCreateModal(ig, 'group'));
+        listEl.querySelector('#crp-wa-hero-new-dm')?.addEventListener('click', () => openWaCreateModal(ig, 'dm'));
+        return;
+    }
+    if (!filtered.length) {
+        listEl.innerHTML = `<div class="crp-wa-empty-hero"><div class="crp-muted">No chats match your filter.</div></div>`;
+        return;
+    }
+    filtered.forEach((chat) => {
+        const last = chat.messages.length ? chat.messages[chat.messages.length - 1] : null;
+        const previewPrefix = last
+            ? (last.isChar ? '✓✓ ' : (chat.type === 'group' ? `${last.senderName}: ` : ''))
+            : '';
+        const previewText = last
+            ? (last.text || (last.imageDataUrl ? '📷 Photo' : ''))
+            : (chat.description || (chat.type === 'group' ? 'Tap to generate group history...' : 'Tap to start DM...'));
+        const lastTime = last ? (last.dayLabel === 'TODAY' ? last.timeLabel : last.dayLabel) : '';
+        const memberCount = (chat.members || []).length;
+
+        const row = document.createElement('div');
+        row.className = 'crp-wa-row';
+        row.innerHTML = `
+            <div class="crp-wa-avatar" style="background:${escHtml(chat.avatarBg)};">
+                <span>${escHtml(chat.emoji || '💬')}</span>
+                <span class="crp-wa-avatar-type" title="${chat.type === 'group' ? 'Group' : 'Personal DM'}">
+                    <i class="fa-solid ${chat.type === 'group' ? 'fa-users' : 'fa-user'}"></i>
+                </span>
+            </div>
+            <div class="crp-wa-row-body">
+                <div class="crp-wa-row-top">
+                    <div class="crp-wa-row-name">${escHtml(chat.name)}</div>
+                    <div class="crp-wa-row-time ${chat.unreadCount > 0 ? 'has-unread' : ''}">${escHtml(lastTime)}</div>
+                </div>
+                <div class="crp-wa-row-bottom">
+                    <div class="crp-wa-row-preview">
+                        ${last?.isChar ? `<span class="crp-wa-ticks">✓✓</span> ` : `<strong style="color:#aebac1;font-weight:500;">${escHtml(previewPrefix)}</strong>`}${escHtml(previewText)}
+                    </div>
+                    <span class="crp-wa-meta-count">${chat.type === 'group' ? `${memberCount}👥 · ` : ''}${chat.messages.length}</span>
+                    ${chat.unreadCount > 0 ? `<span class="crp-wa-unread">${chat.unreadCount}</span>` : ''}
+                </div>
+            </div>
+        `;
+        row.addEventListener('click', async () => {
+            state.waActiveChatId = chat.id;
+            state.waComposerDraft = '';
+            state.waShowMembers = false;
+            state.waReplyToId = '';
+            state.waConfirmDeleteId = '';
+            state.waEditingMsgId = '';
+            state.waScrollToBottom = true;
+            if (chat.unreadCount > 0) {
+                chat.unreadCount = 0;
+                await saveIgData(ig);
+            }
+            renderIgApp();
+        });
+        listEl.appendChild(row);
+    });
 }
 
 function renderWhatsAppTab(main, ig, settings) {
@@ -7663,20 +9773,6 @@ function renderWhatsAppTab(main, ig, settings) {
     const totalDms = wa.chats.filter((c) => c.type === 'dm').length;
     const totalUnreadChats = wa.chats.filter((c) => (c.unreadCount || 0) > 0).length;
 
-    const searchQ = String(state.waSearch || '').trim().toLowerCase();
-    const filtered = wa.chats.filter((c) => {
-        if (state.waFilter === 'groups' && c.type !== 'group') return false;
-        if (state.waFilter === 'dms' && c.type !== 'dm') return false;
-        if (state.waFilter === 'unread' && !(c.unreadCount > 0)) return false;
-        if (searchQ) {
-            const lastTxt = c.messages.length ? c.messages[c.messages.length - 1].text : '';
-            const memTxt = (c.members || []).map((m) => m.name).join(' ');
-            const hay = `${c.name} ${c.description} ${c.contactRole} ${memTxt} ${lastTxt}`.toLowerCase();
-            if (!hay.includes(searchQ)) return false;
-        }
-        return true;
-    });
-
     wrap.innerHTML = `
         <div class="crp-wa-toolbar">
             <input class="crp-wa-search" id="crp-wa-search" type="text" placeholder="Search ${escHtml(info.name)}'s groups, DMs, or members..." value="${escHtml(state.waSearch || '')}" />
@@ -7695,12 +9791,11 @@ function renderWhatsAppTab(main, ig, settings) {
         <div class="crp-wa-list" id="crp-wa-list"></div>
     `;
 
+    const listEl = wrap.querySelector('#crp-wa-list');
     const searchEl = wrap.querySelector('#crp-wa-search');
     searchEl.addEventListener('input', (e) => {
         state.waSearch = e.target.value;
-        renderWhatsAppTab(main, ig, settings);
-        const refocus = main.querySelector('#crp-wa-search');
-        if (refocus) { refocus.focus(); refocus.setSelectionRange(refocus.value.length, refocus.value.length); }
+        renderWaChatList(listEl, ig, info);
     });
 
     wrap.querySelectorAll('.crp-wa-filter-btn').forEach((b) => {
@@ -7713,84 +9808,112 @@ function renderWhatsAppTab(main, ig, settings) {
     wrap.querySelector('#crp-wa-new-group').addEventListener('click', () => openWaCreateModal(ig, 'group'));
     wrap.querySelector('#crp-wa-new-dm').addEventListener('click', () => openWaCreateModal(ig, 'dm'));
 
-    const listEl = wrap.querySelector('#crp-wa-list');
-
-    if (!wa.chats.length) {
-        listEl.innerHTML = `
-            <div class="crp-wa-empty-hero">
-                <div class="crp-wa-empty-icon"><i class="fa-brands fa-whatsapp"></i></div>
-                <div style="font-size:15px;font-weight:700;color:#e9edef;">${escHtml(info.name)}'s WhatsApp</div>
-                <div class="crp-muted" style="max-width:300px;line-height:1.45;">
-                    Create one curated group or DM at a time — prompt the group type, exact members, and vibe before generating multi-day chat history with your active preset.
-                </div>
-                <div class="crp-row" style="justify-content:center;gap:8px;flex-wrap:wrap;">
-                    <button class="crp-btn crp-btn-wa" id="crp-wa-hero-new-group" style="padding:10px 16px;font-size:13px;">
-                        <i class="fa-solid fa-users"></i> Create a Group
-                    </button>
-                    <button class="crp-btn" id="crp-wa-hero-new-dm" style="padding:10px 14px;font-size:13px;">
-                        <i class="fa-solid fa-user-plus"></i> New Personal DM
-                    </button>
-                </div>
-            </div>
-        `;
-        listEl.querySelector('#crp-wa-hero-new-group')?.addEventListener('click', () => openWaCreateModal(ig, 'group'));
-        listEl.querySelector('#crp-wa-hero-new-dm')?.addEventListener('click', () => openWaCreateModal(ig, 'dm'));
-    } else if (!filtered.length) {
-        listEl.innerHTML = `<div class="crp-wa-empty-hero"><div class="crp-muted">No chats match your filter.</div></div>`;
-    } else {
-        filtered.forEach((chat) => {
-            const last = chat.messages.length ? chat.messages[chat.messages.length - 1] : null;
-            const previewPrefix = last
-                ? (last.isChar ? '✓✓ ' : (chat.type === 'group' ? `${last.senderName}: ` : ''))
-                : '';
-            const previewText = last
-                ? (last.text || (last.imageDataUrl ? '📷 Photo' : ''))
-                : (chat.description || (chat.type === 'group' ? 'Tap to generate group history...' : 'Tap to start DM...'));
-            const lastTime = last ? (last.dayLabel === 'TODAY' ? last.timeLabel : last.dayLabel) : '';
-            const memberCount = (chat.members || []).length;
-
-            const row = document.createElement('div');
-            row.className = 'crp-wa-row';
-            row.innerHTML = `
-                <div class="crp-wa-avatar" style="background:${escHtml(chat.avatarBg)};">
-                    <span>${escHtml(chat.emoji || '💬')}</span>
-                    <span class="crp-wa-avatar-type" title="${chat.type === 'group' ? 'Group' : 'Personal DM'}">
-                        <i class="fa-solid ${chat.type === 'group' ? 'fa-users' : 'fa-user'}"></i>
-                    </span>
-                </div>
-                <div class="crp-wa-row-body">
-                    <div class="crp-wa-row-top">
-                        <div class="crp-wa-row-name">${escHtml(chat.name)}</div>
-                        <div class="crp-wa-row-time ${chat.unreadCount > 0 ? 'has-unread' : ''}">${escHtml(lastTime)}</div>
-                    </div>
-                    <div class="crp-wa-row-bottom">
-                        <div class="crp-wa-row-preview">
-                            ${last?.isChar ? `<span class="crp-wa-ticks">✓✓</span> ` : `<strong style="color:#aebac1;font-weight:500;">${escHtml(previewPrefix)}</strong>`}${escHtml(previewText)}
-                        </div>
-                        <span class="crp-wa-meta-count">${chat.type === 'group' ? `${memberCount}👥 · ` : ''}${chat.messages.length}</span>
-                        ${chat.unreadCount > 0 ? `<span class="crp-wa-unread">${chat.unreadCount}</span>` : ''}
-                    </div>
-                </div>
-            `;
-            row.addEventListener('click', async () => {
-                state.waActiveChatId = chat.id;
-                state.waShowMembers = false;
-                state.waReplyToId = '';
-                state.waConfirmDeleteId = '';
-                state.waEditingMsgId = '';
-                state.waScrollToBottom = true;
-                if (chat.unreadCount > 0) {
-                    chat.unreadCount = 0;
-                    await saveIgData(ig);
-                }
-                renderIgApp();
-            });
-            listEl.appendChild(row);
-        });
-    }
+    renderWaChatList(listEl, ig, info);
 
     main.innerHTML = '';
     main.appendChild(wrap);
+}
+
+function formatVoiceSeconds(sec) {
+    const s = Math.max(0, Math.round(Number(sec) || 0));
+    const m = Math.floor(s / 60);
+    const rem = s % 60;
+    return `${m}:${rem < 10 ? '0' : ''}${rem}`;
+}
+
+function getVoiceWaveformHeights(msgId, barCount = 22) {
+    const s = String(msgId || 'vn');
+    const heights = [];
+    let seed = 17;
+    for (let i = 0; i < s.length; i++) seed = ((seed * 31) + s.charCodeAt(i)) | 0;
+    for (let i = 0; i < barCount; i++) {
+        seed = ((seed * 1664525) + 1013904223) | 0;
+        const norm = Math.abs(seed % 100) / 100;
+        heights.push(24 + Math.round(norm * 72));
+    }
+    return heights;
+}
+
+function stopWaVoicePlayback() {
+    if (state.voicePlayback?.timer) {
+        clearInterval(state.voicePlayback.timer);
+    }
+    try {
+        if (typeof window !== 'undefined' && typeof window.speechSynthesis?.cancel === 'function') {
+            window.speechSynthesis.cancel();
+        }
+    } catch (_) {}
+    state.voicePlayback = { msgId: '', playing: false, elapsed: 0, durationSec: 0, timer: null };
+}
+
+function updateVoiceBubbleDom(cardEl, elapsedSec, durationSec, isPlaying) {
+    if (!cardEl || !cardEl.isConnected) return;
+    const playBtn = cardEl.querySelector('[data-vn-play]');
+    const timeEl = cardEl.querySelector('[data-vn-time]');
+    const bars = cardEl.querySelectorAll('.crp-wa-vn-bar');
+    const ratio = durationSec > 0 ? Math.max(0, Math.min(1, elapsedSec / durationSec)) : 0;
+    const activeBars = Math.round(ratio * bars.length);
+    bars.forEach((b, i) => b.classList.toggle('is-active', i < activeBars));
+    if (playBtn) playBtn.innerHTML = isPlaying ? '<i class="fa-solid fa-pause"></i>' : '<i class="fa-solid fa-play"></i>';
+    if (timeEl) {
+        timeEl.textContent = isPlaying || elapsedSec > 0
+            ? `${formatVoiceSeconds(elapsedSec)} / ${formatVoiceSeconds(durationSec)}`
+            : formatVoiceSeconds(durationSec);
+    }
+}
+
+function toggleWaVoicePlayback(msg, cardEl) {
+    const vn = msg?.voiceNote;
+    if (!vn) return;
+    const dur = Math.max(1, Number(vn.durationSec) || 5);
+    const sameMsg = state.voicePlayback?.msgId === msg.id;
+
+    if (sameMsg && state.voicePlayback.playing) {
+        if (state.voicePlayback.timer) clearInterval(state.voicePlayback.timer);
+        state.voicePlayback.timer = null;
+        state.voicePlayback.playing = false;
+        try {
+            if (typeof window !== 'undefined' && typeof window.speechSynthesis?.cancel === 'function') {
+                window.speechSynthesis.cancel();
+            }
+        } catch (_) {}
+        updateVoiceBubbleDom(cardEl, state.voicePlayback.elapsed, dur, false);
+        return;
+    }
+
+    const resumeElapsed = (sameMsg && state.voicePlayback.elapsed < dur) ? state.voicePlayback.elapsed : 0;
+    stopWaVoicePlayback();
+
+    state.voicePlayback = {
+        msgId: msg.id,
+        playing: true,
+        elapsed: resumeElapsed,
+        durationSec: dur,
+        timer: null,
+    };
+    updateVoiceBubbleDom(cardEl, resumeElapsed, dur, true);
+
+    if (vn.transcript && typeof window !== 'undefined' && typeof window.speechSynthesis?.speak === 'function' && typeof window.SpeechSynthesisUtterance === 'function') {
+        try {
+            const u = new window.SpeechSynthesisUtterance(vn.transcript);
+            u.rate = 1.04;
+            window.speechSynthesis.speak(u);
+        } catch (_) {}
+    }
+
+    state.voicePlayback.timer = setInterval(() => {
+        if (!cardEl || !cardEl.isConnected || state.voicePlayback.msgId !== msg.id) {
+            stopWaVoicePlayback();
+            return;
+        }
+        state.voicePlayback.elapsed = Number((state.voicePlayback.elapsed + 0.1).toFixed(2));
+        if (state.voicePlayback.elapsed >= dur) {
+            stopWaVoicePlayback();
+            updateVoiceBubbleDom(cardEl, 0, dur, false);
+            return;
+        }
+        updateVoiceBubbleDom(cardEl, state.voicePlayback.elapsed, dur, true);
+    }, 100);
 }
 
 function renderWhatsAppConversation(main, ig, chat, info, userInfo, settings) {
@@ -7801,10 +9924,14 @@ function renderWhatsAppConversation(main, ig, chat, info, userInfo, settings) {
     const subtitle = chat.type === 'group'
         ? members.map((m) => m.name).join(', ')
         : `${chat.contactRole || 'Personal DM'}${chat.contactPersonality ? ` · ${chat.contactPersonality}` : ''}`;
+    const allowUserSend = Boolean(chat.isUserDm || chat.includeUser);
+    if (!allowUserSend && state.waSendAsId === '__user__') {
+        state.waSendAsId = '__char__';
+    }
 
     const senderOptions = [
         `<option value="__char__" ${state.waSendAsId === '__char__' ? 'selected' : ''}>${escHtml(info.name)} (Her)</option>`,
-        `<option value="__user__" ${state.waSendAsId === '__user__' ? 'selected' : ''}>${escHtml(userInfo.name)} (You)</option>`,
+        ...(allowUserSend ? [`<option value="__user__" ${state.waSendAsId === '__user__' ? 'selected' : ''}>${escHtml(userInfo.name)} (You)</option>`] : []),
         ...members.filter((m) => !m.isChar && !m.isUser).map((m) =>
             `<option value="${escHtml(m.id)}" ${state.waSendAsId === m.id ? 'selected' : ''}>${escHtml(m.name)}${m.role ? ` (${escHtml(m.role)})` : ''}</option>`,
         ),
@@ -7861,13 +9988,21 @@ function renderWhatsAppConversation(main, ig, chat, info, userInfo, settings) {
                 <select class="crp-select" id="crp-wa-send-as" style="padding:4px 8px;font-size:11.5px;background:#2a3942;border-color:#354752;flex:1;">
                     ${senderOptions}
                 </select>
+                <button type="button" class="crp-btn" id="crp-wa-voice-btn" style="padding:4px 8px;font-size:11px;" title="Send a Voice Note">
+                    <i class="fa-solid fa-microphone"></i>
+                </button>
                 <label class="crp-btn" style="padding:4px 8px;font-size:11px;cursor:pointer;" title="Send photo">
                     <i class="fa-regular fa-image"></i>
                     <input type="file" id="crp-wa-photo-in" accept="image/*" style="display:none;" />
                 </label>
             </div>
+            <div id="crp-wa-voice-tray" class="crp-wa-voice-tray" style="display:none;">
+                <input class="crp-input" id="crp-wa-vn-transcript" placeholder="Spoken words / voice note transcript..." style="flex:1;padding:5px 8px;font-size:12px;background:#0b141a;" />
+                <input class="crp-input" id="crp-wa-vn-secs" type="number" min="1" max="120" placeholder="Sec" style="width:60px;padding:5px 6px;font-size:12px;background:#0b141a;" title="Duration in seconds (auto-calculated if empty)" />
+                <button type="button" class="crp-btn crp-btn-wa" id="crp-wa-vn-send" style="padding:5px 10px;font-size:11px;">Send VN</button>
+            </div>
             <div class="crp-wa-composer-row">
-                <input class="crp-wa-composer-input" id="crp-wa-input" type="text" placeholder="Type a message..." />
+                <input class="crp-wa-composer-input" id="crp-wa-input" type="text" placeholder="Type a message..." value="${escHtml(state.waComposerDraft || '')}" />
                 <button class="crp-wa-send-btn" id="crp-wa-send" title="Send message"><i class="fa-solid fa-paper-plane"></i></button>
             </div>
         </div>
@@ -7876,6 +10011,7 @@ function renderWhatsAppConversation(main, ig, chat, info, userInfo, settings) {
     // Wire header actions
     view.querySelector('#crp-wa-back').addEventListener('click', () => {
         state.waActiveChatId = '';
+        state.waComposerDraft = '';
         state.waShowMembers = false;
         state.waReplyToId = '';
         renderIgApp();
@@ -7916,7 +10052,7 @@ function renderWhatsAppConversation(main, ig, chat, info, userInfo, settings) {
     // Backfill & Continue generators
     view.querySelector('#crp-wa-backfill').addEventListener('click', async () => {
         state.waBusyMsg = 'Generating 15 earlier multi-day history messages...';
-        renderIgApp();
+        await renderIgApp();
         try {
             const res = await generateWhatsAppHistoryWithLLM(ig, chat, {
                 mode: 'backfill',
@@ -7925,8 +10061,18 @@ function renderWhatsAppConversation(main, ig, chat, info, userInfo, settings) {
             });
             await saveIgData(ig);
             state.waBusyMsg = '';
+            const curMain = document.getElementById('crp-ig-main');
+            const prevH = curMain ? curMain.scrollHeight : 0;
+            const prevTop = curMain ? curMain.scrollTop : 0;
             window.toastr?.success?.(`Backfilled ${res.added.length} earlier messages (${chat.messages.length} total)!`, 'WhatsApp');
-            renderIgApp();
+            await renderIgApp();
+            const nextMain = document.getElementById('crp-ig-main');
+            if (nextMain && prevH > 0) {
+                const deltaH = Math.max(0, nextMain.scrollHeight - prevH);
+                nextMain.style.scrollBehavior = 'auto';
+                nextMain.scrollTop = prevTop + deltaH;
+                nextMain.style.scrollBehavior = '';
+            }
         } catch (err) {
             state.waBusyMsg = '';
             window.toastr?.error?.(String(err?.message || err), 'WhatsApp');
@@ -8158,6 +10304,14 @@ function renderWhatsAppConversation(main, ig, chat, info, userInfo, settings) {
             row.className = `crp-wa-msg-row ${isOut ? 'out' : 'in'}`;
 
             const isEditing = state.waEditingMsgId === m.id;
+            const vn = m.voiceNote;
+            const vnBarsHtml = vn
+                ? getVoiceWaveformHeights(m.id, 22).map((h) => `<span class="crp-wa-vn-bar" style="height:${h}%;"></span>`).join('')
+                : '';
+            const isVnPlaying = Boolean(vn && state.voicePlayback?.msgId === m.id && state.voicePlayback?.playing);
+            const vnTimeText = vn
+                ? (isVnPlaying ? `${formatVoiceSeconds(state.voicePlayback.elapsed)} / ${formatVoiceSeconds(vn.durationSec)}` : formatVoiceSeconds(vn.durationSec))
+                : '';
             row.innerHTML = `
                 <div class="crp-wa-bubble">
                     ${!isOut && chat.type === 'group' ? `
@@ -8173,6 +10327,21 @@ function renderWhatsAppConversation(main, ig, chat, info, userInfo, settings) {
                         </div>
                     ` : ''}
                     ${m.imageDataUrl ? `<img src="${m.imageDataUrl}" alt="Attachment" style="width:100%;max-height:240px;object-fit:cover;border-radius:7px;margin-bottom:5px;display:block;" />` : ''}
+                    ${vn ? `
+                        <div class="crp-wa-voice-bubble" data-vn-card="${escHtml(m.id)}">
+                            <button type="button" class="crp-wa-vn-btn" data-vn-play="${escHtml(m.id)}" title="Play / Pause voice note">
+                                <i class="fa-solid ${isVnPlaying ? 'fa-pause' : 'fa-play'}"></i>
+                            </button>
+                            <div class="crp-wa-vn-track">
+                                <div class="crp-wa-vn-bars">${vnBarsHtml}</div>
+                                <div class="crp-wa-vn-meta">
+                                    <span data-vn-time>${escHtml(vnTimeText)}</span>
+                                    ${vn.transcript ? `<button type="button" class="crp-wa-vn-tr-toggle" data-vn-tr-btn>Transcript</button>` : ''}
+                                </div>
+                            </div>
+                        </div>
+                        ${vn.transcript ? `<div class="crp-wa-vn-transcript" data-vn-tr-body style="display:none;">${escHtml(vn.transcript)}</div>` : ''}
+                    ` : ''}
                     ${isEditing ? `
                         <div style="display:flex;flex-direction:column;gap:5px;">
                             <textarea class="crp-textarea" data-ed-txt rows="2" style="font-size:12px;background:#0b141a;">${escHtml(m.text)}</textarea>
@@ -8181,7 +10350,7 @@ function renderWhatsAppConversation(main, ig, chat, info, userInfo, settings) {
                                 <button class="crp-btn" data-ed-cancel style="padding:3px 9px;font-size:11px;">Cancel</button>
                             </div>
                         </div>
-                    ` : `<div style="white-space:pre-wrap;">${escHtml(m.text)}</div>`}
+                    ` : (m.text ? `<div style="white-space:pre-wrap;">${escHtml(m.text)}</div>` : '')}
                     <div class="crp-wa-bubble-foot">
                         <span>${escHtml(m.timeLabel || '')}</span>
                         ${isOut ? `<span class="crp-wa-ticks">✓✓</span>` : ''}
@@ -8197,6 +10366,23 @@ function renderWhatsAppConversation(main, ig, chat, info, userInfo, settings) {
                     <button class="crp-wa-tool-btn" data-act="del">✕</button>
                 </div>
             `;
+
+            if (vn) {
+                const vnCard = row.querySelector(`[data-vn-card="${escapeAttrValue(m.id)}"]`);
+                row.querySelector('[data-vn-play]')?.addEventListener('click', (ev) => {
+                    ev.stopPropagation();
+                    toggleWaVoicePlayback(m, vnCard);
+                });
+                row.querySelector('[data-vn-tr-btn]')?.addEventListener('click', (ev) => {
+                    ev.stopPropagation();
+                    const trBody = row.querySelector('[data-vn-tr-body]');
+                    const trBtn = ev.currentTarget;
+                    if (!trBody) return;
+                    const open = trBody.style.display === 'block';
+                    trBody.style.display = open ? 'none' : 'block';
+                    trBtn.textContent = open ? 'Transcript' : 'Hide';
+                });
+            }
 
             row.querySelector('.crp-wa-bubble').addEventListener('click', () => {
                 if (!isEditing) row.classList.toggle('show-tools');
@@ -8240,6 +10426,18 @@ function renderWhatsAppConversation(main, ig, chat, info, userInfo, settings) {
         });
     }
 
+    if (state.waTypingChatId === chat.id) {
+        const typingRow = document.createElement('div');
+        typingRow.className = 'crp-wa-msg-row out';
+        typingRow.innerHTML = `
+            <div class="crp-wa-bubble crp-wa-typing-bubble">
+                <span class="crp-wa-typing-dots"><span></span><span></span><span></span></span>
+                <span class="crp-wa-typing-label">${escHtml(info.name)} is typing...</span>
+            </div>
+        `;
+        msgWrap.appendChild(typingRow);
+    }
+
     // Composer bindings
     view.querySelector('#crp-wa-cancel-reply')?.addEventListener('click', () => {
         state.waReplyToId = '';
@@ -8248,10 +10446,17 @@ function renderWhatsAppConversation(main, ig, chat, info, userInfo, settings) {
     const sendAsSel = view.querySelector('#crp-wa-send-as');
     sendAsSel.addEventListener('change', (e) => { state.waSendAsId = e.target.value; });
 
-    const doSend = async (imageDataUrl = '') => {
+    const voiceTray = view.querySelector('#crp-wa-voice-tray');
+    view.querySelector('#crp-wa-voice-btn')?.addEventListener('click', () => {
+        const open = voiceTray.style.display === 'flex';
+        voiceTray.style.display = open ? 'none' : 'flex';
+        if (!open) view.querySelector('#crp-wa-vn-transcript')?.focus();
+    });
+
+    const doSend = async (imageDataUrl = '', voiceNotePayload = null) => {
         const inp = view.querySelector('#crp-wa-input');
-        const text = inp.value.trim();
-        if (!text && !imageDataUrl) return;
+        const text = voiceNotePayload ? '' : inp.value.trim();
+        if (!text && !imageDataUrl && !voiceNotePayload) return;
         const asId = state.waSendAsId || '__char__';
         let senderMeta = { senderId: '__char__', senderName: info.name, isChar: true, isUser: false };
         if (asId === '__user__') {
@@ -8261,26 +10466,88 @@ function renderWhatsAppConversation(main, ig, chat, info, userInfo, settings) {
             if (mem) senderMeta = { senderId: mem.id, senderName: mem.name, isChar: Boolean(mem.isChar), isUser: Boolean(mem.isUser) };
         }
 
-        appendWaMessages(chat, [{
+        const expectedCharId = info.id;
+        const added = appendWaMessages(chat, [{
             ...senderMeta,
             text,
             imageDataUrl,
+            voiceNote: voiceNotePayload,
             dayLabel: 'TODAY',
             timeLabel: formatWaClock(Date.now()),
             replyToId: replyTarget?.id || '',
             replyToSender: replyTarget?.senderName || '',
-            replyToText: replyTarget?.text?.slice(0, 120) || '',
+            replyToText: replyTarget?.text?.slice(0, 120) || (replyTarget?.voiceNote ? '[Voice Note]' : ''),
         }], { charName: info.name, userName: userInfo.name });
 
         inp.value = '';
+        state.waComposerDraft = '';
         state.waReplyToId = '';
         state.waScrollToBottom = true;
         await saveIgData(ig);
-        renderIgApp();
+
+        const shouldAutoReply = Boolean(senderMeta.isUser && chat.isUserDm && settings.waAutoReplyDm !== false);
+        if (shouldAutoReply) {
+            state.waTypingChatId = chat.id;
+            await renderIgApp();
+            try {
+                const replies = await triggerWaDmAutoReply(ig, chat, added[0] || { text, voiceNote: voiceNotePayload }, info, userInfo);
+                if (getCharInfo().id === expectedCharId && replies.length) {
+                    const freshIg = await loadIgData();
+                    const freshChat = freshIg.whatsapp?.chats?.find((c) => c.id === chat.id);
+                    if (freshChat) {
+                        const isViewingThis = Boolean(
+                            document.getElementById('crp-ig-backdrop')
+                            && state.activeTab === 'whatsapp'
+                            && state.waActiveChatId === chat.id,
+                        );
+                        const pushed = appendWaMessages(freshChat, replies, {
+                            charName: info.name,
+                            userName: userInfo.name,
+                            markUnread: !isViewingThis,
+                        });
+                        await saveIgData(freshIg);
+                        if (pushed.length) {
+                            state.waScrollToBottom = isViewingThis;
+                            if (!isViewingThis) {
+                                const lastReply = pushed[pushed.length - 1];
+                                pushPhoneNotification({
+                                    title: `${info.name} (WhatsApp)`,
+                                    body: lastReply.voiceNote ? `🎤 Voice note (${lastReply.voiceNote.durationSec}s)` : lastReply.text,
+                                    tab: 'whatsapp',
+                                    chatId: chat.id,
+                                });
+                            }
+                        }
+                    }
+                }
+            } catch (err) {
+                window.toastr?.warning?.(`DM auto-reply failed: ${err?.message || err}`, 'WhatsApp');
+            } finally {
+                if (state.waTypingChatId === chat.id) state.waTypingChatId = '';
+                if (document.getElementById('crp-ig-backdrop')) await renderIgApp();
+            }
+        } else {
+            renderIgApp();
+        }
     };
 
+    view.querySelector('#crp-wa-vn-send')?.addEventListener('click', async () => {
+        const tr = view.querySelector('#crp-wa-vn-transcript')?.value?.trim() || '';
+        const secVal = Number(view.querySelector('#crp-wa-vn-secs')?.value);
+        if (!tr && !(Number.isFinite(secVal) && secVal > 0)) {
+            window.toastr?.warning?.('Enter spoken transcript or duration for the voice note.', 'WhatsApp');
+            return;
+        }
+        const vn = normalizeWaVoiceNote({ transcript: tr, durationSec: secVal });
+        if (!vn) return;
+        if (voiceTray) voiceTray.style.display = 'none';
+        await doSend('', vn);
+    });
+
     view.querySelector('#crp-wa-send').addEventListener('click', () => doSend(''));
-    view.querySelector('#crp-wa-input').addEventListener('keydown', (e) => {
+    const composerIn = view.querySelector('#crp-wa-input');
+    composerIn.addEventListener('input', (e) => { state.waComposerDraft = e.target.value; });
+    composerIn.addEventListener('keydown', (e) => {
         if (e.key === 'Enter') { e.preventDefault(); doSend(''); }
     });
     view.querySelector('#crp-wa-photo-in').addEventListener('change', async (e) => {
@@ -8740,7 +11007,7 @@ function renderStudioTab(main, ig, settings) {
         b.disabled = true;
         setStatus('Asking active preset LLM for a fresh Post/Story idea & caption...');
         try {
-            const bundle = await generatePostBundleWithGemma(state.studioIdea);
+            const bundle = await generatePostBundleWithGemma(state.studioIdea, { refIds: state.selectedIds });
             state.studioIdea = bundle.idea;
             state.studioCaption = bundle.caption;
             state.studioLocation = bundle.location;
@@ -8824,6 +11091,7 @@ function renderStudioTab(main, ig, settings) {
         const chosenSteps = clampSteps(stStepsInp.value, resolveGenerationSteps(settings));
         settings.steps = chosenSteps;
         saveSettings();
+        state.activePollAbort = false;
         state.isGenerating = true;
         renderIgApp();
         try {
@@ -8871,7 +11139,10 @@ function renderStudioTab(main, ig, settings) {
         }
     };
 
-    wrap.querySelector('#crp-st-cancel')?.addEventListener('click', () => { state.activePollAbort = true; });
+    wrap.querySelector('#crp-st-cancel')?.addEventListener('click', () => {
+        state.activePollAbort = true;
+        state.activeFetchAbort?.abort?.();
+    });
     stGenBtn.addEventListener('click', () => runStudioGeneration(''));
     stGenEditedBtn.addEventListener('click', () => {
         const edited = stPromptText.value.trim();
@@ -9117,12 +11388,12 @@ function renderPlotTab(main, ig, settings) {
                 <label class="crp-row" style="font-size:12px;gap:6px;">
                     Beats
                     <select class="crp-select" id="crp-plot-count" style="width:auto;padding:4px 8px;font-size:12px;">
-                        <option value="match">Match my beats</option>
-                        <option value="4">4 beats</option>
-                        <option value="6" selected>6 beats</option>
-                        <option value="8">8 beats</option>
-                        <option value="10">10 beats</option>
-                        <option value="12">12 beats</option>
+                        <option value="match" ${String(plot.targetBeatCount) === 'match' ? 'selected' : ''}>Match my beats</option>
+                        <option value="4" ${String(plot.targetBeatCount) === '4' ? 'selected' : ''}>4 beats</option>
+                        <option value="6" ${!plot.targetBeatCount || String(plot.targetBeatCount) === '6' ? 'selected' : ''}>6 beats</option>
+                        <option value="8" ${String(plot.targetBeatCount) === '8' ? 'selected' : ''}>8 beats</option>
+                        <option value="10" ${String(plot.targetBeatCount) === '10' ? 'selected' : ''}>10 beats</option>
+                        <option value="12" ${String(plot.targetBeatCount) === '12' ? 'selected' : ''}>12 beats</option>
                     </select>
                 </label>
                 <button type="button" class="crp-btn crp-btn-ig" id="crp-plot-generate" style="flex:1;">✨ AI Structure Plot (Active Preset)</button>
@@ -9149,17 +11420,46 @@ function renderPlotTab(main, ig, settings) {
     main.appendChild(wrap);
 
     const statusEl = wrap.querySelector('#crp-plot-status');
+    let plotPersistTimer = null;
     const persistPlot = async (rerender = false) => {
+        if (plotPersistTimer) {
+            clearTimeout(plotPersistTimer);
+            plotPersistTimer = null;
+        }
         ig.plot = normalizePlotData(plot);
         await saveIgData(ig);
         syncExtensionPromptsToChat(ig);
         if (rerender) renderIgApp();
     };
+    const schedulePlotPersist = () => {
+        if (plotPersistTimer) clearTimeout(plotPersistTimer);
+        plotPersistTimer = setTimeout(() => {
+            plotPersistTimer = null;
+            ig.plot = normalizePlotData(plot);
+            saveIgData(ig).then(() => syncExtensionPromptsToChat(ig)).catch(() => {});
+        }, 350);
+    };
 
-    wrap.querySelector('#crp-plot-title').addEventListener('change', (e) => { plot.title = e.target.value.trim(); persistPlot(false); });
-    wrap.querySelector('#crp-plot-user-beats').addEventListener('change', (e) => { plot.userBeatsInput = e.target.value.trim(); persistPlot(false); });
-    wrap.querySelector('#crp-plot-premise').addEventListener('change', (e) => { plot.premise = e.target.value.trim(); persistPlot(false); });
-    wrap.querySelector('#crp-plot-endgame').addEventListener('change', (e) => { plot.endgame = e.target.value.trim(); persistPlot(false); });
+    const bindPlotTextField = (selector, prop) => {
+        const el = wrap.querySelector(selector);
+        if (!el) return;
+        el.addEventListener('input', (e) => {
+            plot[prop] = e.target.value;
+            schedulePlotPersist();
+        });
+        el.addEventListener('change', (e) => {
+            plot[prop] = e.target.value.trim();
+            persistPlot(false);
+        });
+    };
+    bindPlotTextField('#crp-plot-title', 'title');
+    bindPlotTextField('#crp-plot-user-beats', 'userBeatsInput');
+    bindPlotTextField('#crp-plot-premise', 'premise');
+    bindPlotTextField('#crp-plot-endgame', 'endgame');
+    wrap.querySelector('#crp-plot-count')?.addEventListener('change', (e) => {
+        plot.targetBeatCount = e.target.value === 'match' ? 'match' : (Number(e.target.value) || 6);
+        persistPlot(false);
+    });
     wrap.querySelector('#crp-plot-replay-mode').addEventListener('change', (e) => { plot.replayMode = e.target.value; persistPlot(false); });
     wrap.querySelector('#crp-plot-use-live-chat').addEventListener('change', (e) => { plot.useLiveChat = e.target.checked; persistPlot(false); });
     wrap.querySelector('#crp-plot-inject').addEventListener('change', (e) => { plot.injectToChat = e.target.checked; persistPlot(true); });
@@ -9207,6 +11507,7 @@ function renderPlotTab(main, ig, settings) {
         const useExistingBeats = useExistingEl ? Boolean(useExistingEl.checked) : false;
         const countRaw = wrap.querySelector('#crp-plot-count').value;
         const beatCount = countRaw === 'match' ? 'match' : (Number(countRaw) || 6);
+        plot.targetBeatCount = beatCount;
 
         let chatDigest = plot.importedChatDigest || '';
         let chatLabel = plot.importedChatLabel || '';
@@ -9403,10 +11704,15 @@ function renderPlotTab(main, ig, settings) {
                         const v = Math.max(0, Math.min(100, Number(ev.target.value) || 0));
                         beat.progress = v;
                         if (v >= 100) markPlotBeatDone(plot, beat.id);
-                        else if (v > 0 && beat.status === 'pending') setPlotBeatActive(plot, beat.id);
+                        else if (v > 0) setPlotBeatActive(plot, beat.id);
+                        else beat.status = 'pending';
                         await persistPlot(true);
                     });
                 } else {
+                    el.addEventListener('input', (ev) => {
+                        beat[field] = ev.target.value;
+                        schedulePlotPersist();
+                    });
                     el.addEventListener('change', async (ev) => {
                         beat[field] = ev.target.value.trim();
                         await persistPlot(false);
@@ -9472,7 +11778,12 @@ function renderPlotTab(main, ig, settings) {
                 await persistPlot(true);
             });
             card.querySelector('[data-act="del"]')?.addEventListener('click', async () => {
+                const wasActive = beat.status === 'active';
                 plot.beats = plot.beats.filter((b) => b.id !== beat.id);
+                if (wasActive && plot.beats.length && !plot.beats.some((b) => b.status === 'active')) {
+                    const nextPromote = plot.beats.find((b) => b.status === 'pending') || plot.beats.find((b) => b.status !== 'done');
+                    if (nextPromote) setPlotBeatActive(plot, nextPromote.id);
+                }
                 await persistPlot(true);
             });
 
@@ -9502,6 +11813,17 @@ function renderSettingsTab(main, ig, settings) {
                     <input class="crp-input" id="crp-ig-s-res" type="number" min="512" max="1536" step="32" value="${Number(settings.resolution) || 1024}" />
                 </label>
             </div>
+        </div>
+
+        <div class="crp-ig-card">
+            <div class="crp-ig-card-title">
+                <span>🔌 Per-Subsystem Connection Profiles (Token Cache Lock)</span>
+                <button type="button" class="crp-btn crp-btn-sm" id="crp-ig-prof-refresh" title="Reload profiles &amp; Model Targets from TauriTavern">↻ Refresh</button>
+            </div>
+            <div style="font-size:11px;color:#a8a8a8;line-height:1.45;">
+                Bind each background subsystem to its own TauriTavern Connection Profile or Model Target so main RP chat keeps a warm KV/prompt cache while side tasks run on lighter or dedicated models without ever switching your active profile.
+            </div>
+            <div class="crp-subsys-list" id="crp-ig-subsys-list"></div>
         </div>
 
         <div class="crp-ig-card">
@@ -9577,6 +11899,22 @@ function renderSettingsTab(main, ig, settings) {
         </div>
 
         <div class="crp-ig-card">
+            <div class="crp-ig-card-title"><span>📱 Live Smartphone &amp; Immersiveness (v3.17.0)</span></div>
+            <label class="crp-row" style="font-size:13px;cursor:pointer;">
+                <input type="checkbox" id="crp-ig-s-phone-pill" ${settings.showFloatingPhonePill !== false ? 'checked' : ''} />
+                Show floating Phone Pulse pill (unread count &amp; Plot %, auto-hides when Phone is open)
+            </label>
+            <label class="crp-row" style="font-size:13px;cursor:pointer;">
+                <input type="checkbox" id="crp-ig-s-phone-aware" ${settings.injectPhoneAwareness !== false ? 'checked' : ''} />
+                Inject compact Cross-App Phone Awareness into RP chat (Depth 2, KV-cache friendly)
+            </label>
+            <label class="crp-row" style="font-size:13px;cursor:pointer;">
+                <input type="checkbox" id="crp-ig-s-wa-autoreply" ${settings.waAutoReplyDm !== false ? 'checked' : ''} />
+                CharWA DM auto-reply with live typing... bubble when You send a message
+            </label>
+        </div>
+
+        <div class="crp-ig-card">
             <div class="crp-ig-card-title">
                 <span>✍️ Natural Gemma 4 Prose &amp; IG Voice Pack</span>
                 <button type="button" class="crp-btn crp-btn-sm" id="crp-ig-s-copy-prose" title="Copy the Roleplay Prose Prompt to paste into your TauriTavern preset">📋 Copy RP Prompt</button>
@@ -9620,6 +11958,160 @@ function renderSettingsTab(main, ig, settings) {
         </div>
     `;
     main.appendChild(wrap);
+
+    const SUBSYSTEM_DEFS = [
+        { key: 'plotDirector', label: 'Plot Director', desc: 'Story arc structuring & silent beat progress' },
+        { key: 'imagePrompt', label: 'ComfyUI Image Prompt', desc: 'Flux/Comfy scene prompts & multi-ref ideas' },
+        { key: 'charGram', label: 'CharGram Social', desc: 'Captions, IG comments, replies & status notes' },
+        { key: 'whatsapp', label: 'WhatsApp (CharWA)', desc: 'DMs, group chats & history backfills' },
+        { key: 'vision', label: 'Vision Inspector', desc: 'Reference & photo pixel inspection' },
+    ];
+
+    const renderSubsysProfiles = () => {
+        const listEl = wrap.querySelector('#crp-ig-subsys-list');
+        if (!listEl) return;
+        const ctx = getCtx();
+        const available = listAvailableConnectionProfiles(ctx);
+        if (!settings.connectionProfiles || typeof settings.connectionProfiles !== 'object') {
+            settings.connectionProfiles = { ...DEFAULT_SETTINGS.connectionProfiles };
+        }
+        listEl.innerHTML = '';
+        SUBSYSTEM_DEFS.forEach(({ key, label, desc }) => {
+            const boundId = String(settings.connectionProfiles[key] || '');
+            const resolved = boundId ? resolveSubsystemProfile(ctx, settings, key) : null;
+            const runInfo = state.lastSubsystemRuns?.[key] || null;
+            const row = document.createElement('div');
+            row.className = 'crp-subsys-row';
+
+            const optionsHtml = [
+                `<option value="">Follow Active TauriTavern Profile</option>`,
+                ...available.map((p) => {
+                    const kindTag = p.kind === 'modelTarget' ? 'Target' : 'Profile';
+                    const modelLabel = p.model ? ` · ${p.model}` : (p.api ? ` · ${p.api}` : '');
+                    const sel = boundId && (boundId === p.id || boundId === p.name) ? 'selected' : '';
+                    return `<option value="${escHtml(p.id)}" ${sel}>${escHtml(`${p.name} (${kindTag}${modelLabel})`)}</option>`;
+                }),
+            ].join('');
+
+            const isMissing = Boolean(boundId && resolved?.mode !== 'dedicated' && boundId !== resolved?.selectedId);
+            const missingNotice = isMissing
+                ? `<div class="crp-subsys-meta" style="color:#f5b971;">⚠ Bound profile "${escHtml(boundId)}" not found — falling back to Active Profile.</div>`
+                : '';
+            const fallbackNotice = (!runInfo?.error && runInfo?.errorNote)
+                ? `<div class="crp-subsys-meta" style="color:#f5b971;">Fallback note: ${escHtml(runInfo.errorNote)}</div>`
+                : '';
+            let runBadge = `<span class="crp-subsys-badge">Idle</span>`;
+            if (runInfo) {
+                if (runInfo.error) {
+                    runBadge = `<span class="crp-subsys-badge err" title="${escHtml(runInfo.error)}">Error: ${escHtml(runInfo.error.slice(0, 46))}</span>`;
+                } else {
+                    const cachedPart = runInfo.cachedTokens > 0 ? ` · cached ${runInfo.cachedTokens}t` : '';
+                    const modelPart = runInfo.model ? ` (${runInfo.model})` : '';
+                    runBadge = `<span class="crp-subsys-badge ok" title="${escHtml(runInfo.errorNote || '')}">${escHtml(`${runInfo.profileName || 'Active'}${modelPart} · ${runInfo.path}${cachedPart}`)}</span>`;
+                }
+            }
+
+            row.innerHTML = `
+                <div class="crp-subsys-head">
+                    <div>
+                        <div class="crp-subsys-title">${escHtml(label)}</div>
+                        <div class="crp-subsys-desc">${escHtml(desc)}</div>
+                    </div>
+                    ${runBadge}
+                </div>
+                <div class="crp-row" style="gap:6px;align-items:center;">
+                    <select class="crp-select" id="crp-ig-prof-${key}" style="flex:1;font-size:11px;padding:5px 8px;">${optionsHtml}</select>
+                    <button type="button" class="crp-btn crp-btn-sm" id="crp-ig-prof-test-${key}">Test</button>
+                </div>
+                ${missingNotice}
+                ${fallbackNotice}
+                <div class="crp-subsys-meta" id="crp-ig-prof-out-${key}"></div>
+            `;
+
+            row.querySelector(`#crp-ig-prof-${key}`)?.addEventListener('change', (e) => {
+                settings.connectionProfiles[key] = String(e.target.value || '');
+                saveSettings();
+                renderSubsysProfiles();
+            });
+
+            row.querySelector(`#crp-ig-prof-test-${key}`)?.addEventListener('click', async (ev) => {
+                const btn = ev.currentTarget;
+                const outEl = row.querySelector(`#crp-ig-prof-out-${key}`);
+                btn.disabled = true;
+                if (outEl) { outEl.textContent = `Testing ${label} route...`; outEl.style.color = '#a8a8a8'; }
+                try {
+                    const reply = key === 'vision'
+                        ? await callLLM(
+                            '[VISION DIAGNOSTIC] Look ONLY at the attached image pixels and answer in ONE short sentence immediately (no reasoning). If no image is attached or visible to you, reply ONLY with: NO_IMAGE_VISIBLE',
+                            'What background color is the square in this image, and what single digit is drawn in the center?',
+                            80,
+                            {
+                                subsystem: 'vision',
+                                preferPresetSandwich: true,
+                                strictJson: false,
+                                includeRecentChat: false,
+                                imageDataUrl: createVisionDiagnosticImageDataUrl(),
+                                requireVision: true,
+                                fastVision: true,
+                                visionTimeoutMs: 30000,
+                            },
+                        )
+                        : await callLLM(
+                            `You are running a quick subsystem health check for ${label}. Reply in one short natural sentence (max 14 words).`,
+                            'Confirm your connection and readiness in one short line.',
+                            80,
+                            {
+                                subsystem: key,
+                                preferPresetSandwich: true,
+                                strictJson: false,
+                                includeRecentChat: false,
+                            },
+                        );
+                    renderSubsysProfiles();
+                    renderPresetDiag();
+                    const freshOut = wrap.querySelector(`#crp-ig-prof-out-${key}`);
+                    if (freshOut) {
+                        const r = state.lastSubsystemRuns?.[key];
+                        freshOut.textContent = `OK (${r?.path || 'active'}): "${String(reply || '').trim().slice(0, 80)}"`;
+                        freshOut.style.color = '#7ee2a8';
+                    }
+                } catch (err) {
+                    const errMsg = err?.message || String(err);
+                    if (!state.lastSubsystemRuns?.[key]?.error) {
+                        state.lastSubsystemRuns[key] = {
+                            subsystem: key,
+                            profileId: resolved?.profile?.id || '',
+                            profileName: resolved?.profile?.name || 'Active TauriTavern Profile',
+                            model: resolved?.profile?.model || '',
+                            path: 'error',
+                            usedVision: key === 'vision',
+                            cachedTokens: 0,
+                            promptTokens: 0,
+                            completionTokens: 0,
+                            timestamp: Date.now(),
+                            error: errMsg,
+                            errorNote: errMsg.slice(0, 140),
+                        };
+                    }
+                    renderSubsysProfiles();
+                    const freshOut = wrap.querySelector(`#crp-ig-prof-out-${key}`) || outEl;
+                    if (freshOut) {
+                        freshOut.textContent = `Failed: ${errMsg}`;
+                        freshOut.style.color = '#ff8e99';
+                    }
+                } finally {
+                    btn.disabled = false;
+                }
+            });
+
+            listEl.appendChild(row);
+        });
+    };
+    renderSubsysProfiles();
+    wrap.querySelector('#crp-ig-prof-refresh')?.addEventListener('click', () => {
+        renderSubsysProfiles();
+        window.toastr?.info?.('Refreshed TauriTavern Connection Profiles & Model Targets.', 'CharGram');
+    });
 
     const renderPresetDiag = () => {
         const box = wrap.querySelector('#crp-ig-preset-diag');
@@ -9733,6 +12225,7 @@ function renderSettingsTab(main, ig, settings) {
                     'What background color is the square in this image, and what single digit is drawn in the center?',
                     80,
                     {
+                        subsystem: 'vision',
                         preferPresetSandwich: true,
                         strictJson: false,
                         includeRecentChat: false,
@@ -9744,6 +12237,7 @@ function renderSettingsTab(main, ig, settings) {
                     },
                 );
                 clearInterval(timer);
+                renderSubsysProfiles();
                 renderPresetDiag();
                 const secs = Math.max(1, Math.round((Date.now() - startedAt) / 1000));
                 const updatedOut = wrap.querySelector('#crp-ig-preset-test-out');
@@ -9798,6 +12292,7 @@ function renderSettingsTab(main, ig, settings) {
                 'What background color is the square in this image, and what single digit is drawn in the center?',
                 80,
                 {
+                    subsystem: 'vision',
                     preferPresetSandwich: true,
                     strictJson: false,
                     includeRecentChat: false,
@@ -9809,6 +12304,7 @@ function renderSettingsTab(main, ig, settings) {
                 },
             );
             clearInterval(timer);
+            renderSubsysProfiles();
             renderPresetDiag();
             const secs = Math.max(1, Math.round((Date.now() - startedAt) / 1000));
             const matched = /(red|crimson|merah)/i.test(reply) && /(7|seven|tujuh)/i.test(reply);
@@ -9834,6 +12330,9 @@ function renderSettingsTab(main, ig, settings) {
         saveSettings();
         window.toastr?.success?.('Reset Vision inspection prompt to default.', 'CharGram');
     });
+    wrap.querySelector('#crp-ig-s-phone-pill')?.addEventListener('change', (e) => { settings.showFloatingPhonePill = e.target.checked; saveSettings(); syncFloatingPhonePill(ig); });
+    wrap.querySelector('#crp-ig-s-phone-aware')?.addEventListener('change', (e) => { settings.injectPhoneAwareness = e.target.checked; saveSettings(); syncExtensionPromptsToChat(ig); });
+    wrap.querySelector('#crp-ig-s-wa-autoreply')?.addEventListener('change', (e) => { settings.waAutoReplyDm = e.target.checked; saveSettings(); });
     wrap.querySelector('#crp-ig-s-prose').addEventListener('change', (e) => { settings.useNaturalProse = e.target.checked; saveSettings(); syncExtensionPromptsToChat(ig); renderPresetDiag(); });
     wrap.querySelector('#crp-ig-s-prose-chat').addEventListener('change', (e) => { settings.injectProseToChat = e.target.checked; saveSettings(); syncExtensionPromptsToChat(ig); renderPresetDiag(); });
     wrap.querySelector('#crp-ig-s-prose-text').addEventListener('input', (e) => { settings.prosePrompt = e.target.value; saveSettings(); syncExtensionPromptsToChat(ig); });
@@ -9913,6 +12412,9 @@ function addExtensionSettingsPanel() {
                 <button type="button" class="crp-btn" id="crp-drawer-open-plot" style="width:100%;">
                     <i class="fa-solid fa-route"></i> Open Plot Director (Arc &amp; Progress)
                 </button>
+                <button type="button" class="crp-btn" id="crp-drawer-open-notes" style="width:100%;">
+                    <i class="fa-solid fa-note-sticky"></i> Open Her Private Notes
+                </button>
                 <button type="button" class="crp-btn" id="crp-drawer-open-studio" style="width:100%;">
                     <i class="fa-solid fa-wand-magic-sparkles"></i> Open Post &amp; Story Studio
                 </button>
@@ -9938,6 +12440,7 @@ function addExtensionSettingsPanel() {
     wrap.querySelector('#crp-drawer-open-ig').addEventListener('click', () => openInstagramApp('feed'));
     wrap.querySelector('#crp-drawer-open-wa').addEventListener('click', () => openInstagramApp('whatsapp'));
     wrap.querySelector('#crp-drawer-open-plot').addEventListener('click', () => openInstagramApp('plot'));
+    wrap.querySelector('#crp-drawer-open-notes')?.addEventListener('click', () => openInstagramApp('notes'));
     wrap.querySelector('#crp-drawer-open-studio').addEventListener('click', () => openInstagramApp('studio'));
     wrap.querySelector('#crp-drawer-autopost').addEventListener('change', (e) => { settings.autoPostEnabled = e.target.checked; saveSettings(); });
     wrap.querySelector('#crp-drawer-autochat').addEventListener('change', (e) => { settings.autoOnReply = e.target.checked; saveSettings(); });
@@ -9978,6 +12481,14 @@ function addWandMenuButtons() {
         bp.addEventListener('click', () => { menu.style.display = 'none'; openInstagramApp('plot'); });
         menu.appendChild(bp);
     }
+    if (!document.getElementById('crp-wand-notes-btn')) {
+        const bn = document.createElement('div');
+        bn.id = 'crp-wand-notes-btn';
+        bn.className = 'list-group-item flex-container flexGap5';
+        bn.innerHTML = `<i class="fa-solid fa-note-sticky"></i><span>Her Private Notes</span>`;
+        bn.addEventListener('click', () => { menu.style.display = 'none'; openInstagramApp('notes'); });
+        menu.appendChild(bn);
+    }
     if (!document.getElementById('crp-wand-btn')) {
         const b2 = document.createElement('div');
         b2.id = 'crp-wand-btn';
@@ -9991,23 +12502,36 @@ function addWandMenuButtons() {
 function registerChatHook() {
     const ctx = getCtx();
     if (!ctx?.eventSource || !ctx?.event_types || registerChatHook._bound) return;
+    const resetForContextChange = (forceReload = false) => {
+        const currentCharId = getCharInfo().id;
+        if (!forceReload && currentCharId === state.igCharId) return;
+        state.igCache = null;
+        state.igCharId = null;
+        state.chatLastPrompt = '';
+        state.studioLastPrompt = '';
+        state.waActiveChatId = '';
+        state.waShowMembers = false;
+        state.waReplyToId = '';
+        state.waComposerDraft = '';
+        state.waTypingChatId = '';
+        state.phoneHasNewActivity = false;
+        stopWaVoicePlayback();
+        loadIgData().then((ig) => syncExtensionPromptsToChat(ig)).catch(() => syncExtensionPromptsToChat(null));
+        if (document.getElementById('crp-ig-backdrop')) renderIgApp();
+    };
     const evt = ctx.event_types.CHARACTER_MESSAGE_RENDERED || ctx.event_types.MESSAGE_RECEIVED;
     if (evt) {
         ctx.eventSource.on(evt, () => setTimeout(handleChatReplyHook, 500));
         registerChatHook._bound = true;
     }
     if (ctx.event_types.CHAT_CHANGED) {
-        ctx.eventSource.on(ctx.event_types.CHAT_CHANGED, () => {
-            state.igCache = null;
-            state.igCharId = null;
-            state.chatLastPrompt = '';
-            state.studioLastPrompt = '';
-            state.waActiveChatId = '';
-            state.waShowMembers = false;
-            state.waReplyToId = '';
-            loadIgData().then((ig) => syncExtensionPromptsToChat(ig)).catch(() => syncExtensionPromptsToChat(null));
-            if (document.getElementById('crp-ig-backdrop')) renderIgApp();
-        });
+        ctx.eventSource.on(ctx.event_types.CHAT_CHANGED, () => resetForContextChange(true));
+    }
+    if (ctx.event_types.APP_READY) {
+        ctx.eventSource.on(ctx.event_types.APP_READY, () => resetForContextChange(false));
+    }
+    if (ctx.event_types.CHARACTER_PAGE_LOADED) {
+        ctx.eventSource.on(ctx.event_types.CHARACTER_PAGE_LOADED, () => resetForContextChange(false));
     }
 }
 
@@ -10022,7 +12546,7 @@ function init() {
         registerChatHook();
     });
     obs.observe(document.body, { childList: true, subtree: true });
-    console.log('[CharGram / ComfyUI Ref Picker] Loaded v3.15.2.');
+    console.log('[CharGram / ComfyUI Ref Picker] Loaded v3.17.0.');
 }
 
 if (document.readyState === 'loading') {
