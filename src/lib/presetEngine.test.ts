@@ -115,6 +115,8 @@ function loadPatchedExtensionFns(
     generateAiCommentsForPost,
     generateCharReplyToComment,
     generateCharRepliesBatch,
+    CHAR_REPLY_MODES,
+    buildReplyToneDirective,
     generateRandomReplyToCharComment,
     generateCommentArgumentThread,
     collectCommentChainContext,
@@ -3599,7 +3601,7 @@ test('v3.17.0 R2 Malaysian Prose Migration, Phone Awareness KV-Guard, Private No
   const css = fs.readFileSync(path.resolve(process.cwd(), 'style.css'), 'utf8');
   const idxSrc = fs.readFileSync(path.resolve(process.cwd(), 'index.js'), 'utf8');
   const manifest = JSON.parse(fs.readFileSync(path.resolve(process.cwd(), 'manifest.json'), 'utf8'));
-  assert.equal(manifest.version, '3.18.0');
+  assert.equal(manifest.version, '3.18.1');
   const pillCssMatch = css.match(/#crp-phone-pill\s*\{[\s\S]*?\}/);
   assert.ok(pillCssMatch && /top\s*:/i.test(pillCssMatch[0]) && /right\s*:/i.test(pillCssMatch[0]), 'Pill must be docked top-right clear of bottom #form_sheld composer');
   assert.ok(!/bottom\s*:/i.test(pillCssMatch[0]), 'Pill must not be docked at bottom over #form_sheld');
@@ -3967,6 +3969,60 @@ test('ACTUAL extension/index.js v3.18.0 fixes WhatsApp modal CSS/z-index, adds 5
 
   assert.ok(src.includes('id="crp-pf-followers-stat"') && src.includes('id="crp-pf-following-stat"'), 'Profile stats must be clickable for Followers Insights and Following list');
   assert.ok(src.includes('data-fl-like=') && src.includes('id="crp-fa-gen-av"') && src.includes('id="crp-fa-gen-post"'), 'Following profile modal must expose avatar gen, post gen, and like buttons');
+});
+
+test('ACTUAL extension/index.js v3.18.1 supports controllable comment count, Friend button, and AI-driven Reply Tone modes (auto, argue, compliment, seduce, friend, cold)', async () => {
+  const quietCalls: any[] = [];
+  const mockCtx: any = {
+    mainApi: 'openai',
+    name1: 'Syaheem',
+    name2: 'Alin',
+    characterId: 0,
+    characters: [{ name: 'Alin', data: { description: 'Pharmacist in KL.', personality: 'Sharp, playful, bold.' } }],
+    chat: [],
+    extensionSettings: {},
+    saveSettingsDebounced: () => {},
+    chatCompletionSettings: {
+      prompt_order: [{ character_id: 100001, order: [{ identifier: 'main', enabled: true }] }],
+      prompts: [{ identifier: 'main', name: 'Main', role: 'system', content: 'Preset.' }],
+    },
+    generateQuietPrompt: async (opts: any) => {
+      quietCalls.push(opts);
+      const q = String(opts.quietPrompt || '');
+      if (q.includes('"angle"') && q.includes('"reply"')) {
+        return JSON.stringify({ angle: 'Playful teasing comeback', reply: '@amirul_kl berani cakap kat sini je ke?' });
+      }
+      if (q.includes('"replies"')) {
+        return JSON.stringify({ replies: [{ to: 'amirul_kl', angle: 'Bold tease', text: '@amirul_kl cuba datang depan dulu' }] });
+      }
+      return JSON.stringify({ comments: [{ author: 'dina_rx', who: 'IRL coworker teasing her', text: 'amboi pose balik kerja lain macam' }] });
+    },
+  };
+
+  const ext = loadPatchedExtensionFns(mockCtx, { useActivePreset: true });
+  assert.equal(ext.CHAR_REPLY_MODES.length, 6);
+  assert.ok(ext.buildReplyToneDirective('auto', 'Alin').includes('DECIDE FOR HER'));
+  assert.ok(ext.buildReplyToneDirective('argue', 'Alin').includes('ARGUE'));
+  assert.ok(ext.buildReplyToneDirective('compliment', 'Alin').includes('COMPLIMENT'));
+  assert.ok(ext.buildReplyToneDirective('seduce', 'Alin').includes('SEDUCE'));
+  assert.ok(ext.buildReplyToneDirective('friend', 'Alin').includes('FRIEND'));
+  assert.ok(ext.buildReplyToneDirective('cold', 'Alin').includes('COLD'));
+
+  const post: any = { id: 'p_tone', caption: 'Habis shift', comments: [{ id: 'c1', author: 'amirul_kl', text: 'lawa gambar ni', isChar: false }] };
+  await ext.generateAiCommentsForPost(post, '', '', { count: 6 });
+  assert.ok(quietCalls[0].quietPrompt.includes('EXACTLY 6'), 'Must pass explicit comment count to LLM');
+  await ext.generateAiCommentsForPost(post, '', '', { count: 2, friendOnly: true });
+  assert.ok(quietCalls[1].quietPrompt.includes('EXACTLY 2') && quietCalls[1].quietPrompt.includes('REAL-LIFE FRIENDS'), 'Friend mode must request friend comments');
+
+  await ext.generateCharReplyToComment(post, post.comments[0], { handle: 'alin', displayName: 'Alin' }, { replyTone: 'seduce' });
+  assert.ok(quietCalls[2].quietPrompt.includes('SELECTED REPLY TONE — SEDUCE'), 'Single reply must inject selected reply tone');
+  await ext.generateCharRepliesBatch(post, { handle: 'alin', displayName: 'Alin' }, 2, '', { replyTone: 'compliment' });
+  assert.ok(quietCalls[3].quietPrompt.includes('SELECTED REPLY TONE — COMPLIMENT'), 'Batch reply must inject selected reply tone');
+
+  const src = fs.readFileSync(path.resolve(process.cwd(), 'index.js'), 'utf8');
+  const css = fs.readFileSync(path.resolve(process.cwd(), 'style.css'), 'utf8');
+  assert.ok(src.includes('data-act="ai-comment-count"') && src.includes('data-act="reply-tone-btn"') && src.includes('data-act="ai-friend-comment"'));
+  assert.ok(css.includes('.crp-reply-tone-bar') && css.includes('.crp-tone-pill.active') && css.includes('.crp-comment-count-sel'));
 });
 
 

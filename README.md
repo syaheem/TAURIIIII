@@ -2,6 +2,12 @@
 
 Turn your character's smartphone into a living **Instagram (`CharGram`) + WhatsApp (`CharWA`) + Private Notes + Plot Director** suite powered by **Gemma 4** (or any active TauriTavern LLM / per-subsystem Connection Profile) + **ComfyUI Qwen-Image-2.1**, with a persistent reference photo library and Lasso/Crop/Resize editor.
 
+## What's New in v3.18.1
+- **Controllable Comment Count, AI-Driven Reply Modes & `👯 Friend` Button:**
+  - Pick how many comments to generate (`1`, `2`, `3`, `4`, `6`, `8`) right inside each CharGram post card (`data-act="ai-comment-count"`).
+  - Added a compact **Reply Mode** pill bar (`🤖 AI`, `🔥 Argue`, `💖 Compliment`, `💋 Seduce`, `👯 Friend`, `🧊 Cold`) so **AI Auto** lets TauriTavern's AI decide how she naturally reacts, or you can steer her reply tone directly — wired into both per-comment `Reply`, batch `💬 Reply`, and auto-replies without scrolling or re-rendering.
+  - Added **`👯 Friend`** (`data-act="ai-friend-comment"`) to drop realistic IRL friend/bestie/coworker comments (reusing accounts she follows in `followingList` when matching).
+
 ## What's New in v3.18.0
 - **Fixed WhatsApp Create Group / DM Modal Bug (Hidden Behind RP Text):**
   - Added missing fixed-overlay CSS for `.crp-ig-modal-bd`, `#crp-wa-modal-bd`, `.crp-ig-modal`, `.crp-ig-modal-head`, and `.crp-ig-modal-body` at `z-index: 99996` (above `#crp-ig-backdrop` at `99990`) so **+ New Group** and **+ New DM** pop cleanly on top of the phone UI instead of rendering behind roleplay text. Added `Escape`-key close with listener cleanup and full modal cleanup inside `closeInstagramApp()`.
