@@ -2,6 +2,14 @@
 
 Turn your character's smartphone into a living **Instagram (`CharGram`) + WhatsApp (`CharWA`) + Private Notes + Plot Director** suite powered by **Gemma 4** (or any active TauriTavern LLM / per-subsystem Connection Profile) + **ComfyUI Qwen-Image-2.1**, with a persistent reference photo library and Lasso/Crop/Resize editor.
 
+## What's New in v3.19.0
+- **Canonical Timeline, Persona, Lorebook & Preset Context Everywhere:**
+  - Added `buildCanonicalTimelineContext` combining Character Card/persona, lorebooks, active Plot Director timeline (completed & active beats), user persona (when non-public), and recent RP history—always deferring to your active TauriTavern preset as #1 authority and wired across WhatsApp, CharGram comments/replies, follower growth insights, and followed accounts (with strict public kinship guard so `"Maklang"` never leaks to strangers).
+- **Lively WhatsApp with Web/Google Search Finds, Images, Link Cards & Organic Small Talk:**
+  - Added **`🌐 Web Find`** (`#crp-wa-web-drop` / `generateWaWebDropWithLLM`) right inside every WhatsApp chat: picks a natural search query fitting the group type, persona, preset, and timeline, fetches real articles and photos via CORS-safe Wikipedia/Wikimedia Commons APIs (`searchWebForWaTopic`, downloading images to compressed offline data URLs when permitted, with clickable **Open Link** & **Google Search** browser fallback), and drops a lively 4–6 message small-talk burst reacting to it.
+  - Upgraded `normalizeWaMessage`, `appendWaMessages`, and chat bubble rendering to support `imageUrl` and rich `linkPreview` cards (with `waWebSearchEnabled` toggle in Settings).
+  - Enhanced WhatsApp group & history prompts to weave in abundant unguided everyday small talk (food/mamak cravings, weather/rain/jam, shift rants, random links/memes) instead of feeling stiffly scripted.
+
 ## What's New in v3.18.1
 - **Controllable Comment Count, AI-Driven Reply Modes & `👯 Friend` Button:**
   - Pick how many comments to generate (`1`, `2`, `3`, `4`, `6`, `8`) right inside each CharGram post card (`data-act="ai-comment-count"`).

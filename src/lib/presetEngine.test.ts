@@ -197,6 +197,11 @@ function loadPatchedExtensionFns(
     generateWhatsAppDmWithLLM,
     generateWhatsAppHistoryWithLLM,
     generateWhatsAppMemberWithLLM,
+    buildCanonicalTimelineContext,
+    buildGoogleSearchUrl,
+    normalizeWaMessage,
+    searchWebForWaTopic,
+    generateWaWebDropWithLLM,
     queueAndWait,
     fetchWithTimeout,
     escapeAttrValue,
@@ -3601,7 +3606,7 @@ test('v3.17.0 R2 Malaysian Prose Migration, Phone Awareness KV-Guard, Private No
   const css = fs.readFileSync(path.resolve(process.cwd(), 'style.css'), 'utf8');
   const idxSrc = fs.readFileSync(path.resolve(process.cwd(), 'index.js'), 'utf8');
   const manifest = JSON.parse(fs.readFileSync(path.resolve(process.cwd(), 'manifest.json'), 'utf8'));
-  assert.equal(manifest.version, '3.18.1');
+  assert.equal(manifest.version, '3.19.0');
   const pillCssMatch = css.match(/#crp-phone-pill\s*\{[\s\S]*?\}/);
   assert.ok(pillCssMatch && /top\s*:/i.test(pillCssMatch[0]) && /right\s*:/i.test(pillCssMatch[0]), 'Pill must be docked top-right clear of bottom #form_sheld composer');
   assert.ok(!/bottom\s*:/i.test(pillCssMatch[0]), 'Pill must not be docked at bottom over #form_sheld');
@@ -4023,6 +4028,84 @@ test('ACTUAL extension/index.js v3.18.1 supports controllable comment count, Fri
   const css = fs.readFileSync(path.resolve(process.cwd(), 'style.css'), 'utf8');
   assert.ok(src.includes('data-act="ai-comment-count"') && src.includes('data-act="reply-tone-btn"') && src.includes('data-act="ai-friend-comment"'));
   assert.ok(css.includes('.crp-reply-tone-bar') && css.includes('.crp-tone-pill.active') && css.includes('.crp-comment-count-sel'));
+});
+
+test('ACTUAL extension/index.js v3.19.0 anchors all AI generations to canonical timeline/lore/preset context and adds lively WhatsApp Web Find with images, link previews & small talk', async () => {
+  const quietCalls: any[] = [];
+  const mockCtx: any = {
+    mainApi: 'openai',
+    name1: 'Syaheem',
+    name2: 'Alin',
+    characterId: 0,
+    characters: [{ name: 'Alin', data: { description: 'Pharmacist in KL who loves iced latte.', personality: 'Sharp, observant.' } }],
+    chat: [
+      { is_user: true, is_system: false, name: 'Syaheem', mes: 'Maklang, hujan lebat ni kat Shah Alam.' },
+      { is_user: false, is_system: false, name: 'Alin', mes: 'Yela, baru habis shift ni.' },
+    ],
+    extensionSettings: {},
+    saveSettingsDebounced: () => {},
+    chatCompletionSettings: {
+      prompt_order: [{ character_id: 100001, order: [{ identifier: 'main', enabled: true }] }],
+      prompts: [{ identifier: 'main', name: 'Main', role: 'system', content: 'Preset.' }],
+    },
+    generateQuietPrompt: async (opts: any) => {
+      quietCalls.push(opts);
+      const q = String(opts.quietPrompt || '');
+      if (q.includes('Pick ONE short, realistic Google search query')) {
+        return 'Nasi lemak Kuala Lumpur';
+      }
+      return JSON.stringify({
+        messages: [
+          { sender: 'Dina', isChar: false, isUser: false, attachWebFind: true, text: 'weh tgk ni lapar pulak malam2', dayLabel: 'TODAY', timeLabel: '10:20 PM' },
+          { sender: 'Alin', isChar: true, isUser: false, text: 'ish ko ni baru nak diet', dayLabel: 'TODAY', timeLabel: '10:21 PM' },
+        ],
+      });
+    },
+  };
+
+  const ext = loadPatchedExtensionFns(mockCtx, { useActivePreset: true, waWebSearchEnabled: true });
+  const ig: any = ext.defaultIgData({ id: 'alin.png', name: 'Alin', handle: 'alin' });
+  ig.plot = ext.defaultPlotData();
+  ig.plot.beats = [{ id: 'b1', act: 'Act 1', title: 'Rainy Shift Encounter', goal: 'Stop by cafe', status: 'done', progress: 100, notes: 'Met after shift' }];
+
+  // 1) Canonical timeline context includes lore, plot beat & RP chat, and guards public kinship
+  const publicTimeline = ext.buildCanonicalTimelineContext(ig, { publicSafe: true });
+  assert.ok(publicTimeline.includes('CANONICAL TIMELINE, PERSONA & PRESET ALIGNMENT'));
+  assert.ok(publicTimeline.includes('Pharmacist in KL'));
+  assert.ok(publicTimeline.includes('Rainy Shift Encounter'));
+  assert.ok(publicTimeline.includes('hujan lebat'));
+  assert.ok(publicTimeline.includes('NEVER leak the private family nickname "Maklang"'));
+
+  // 2) WA message schema supports imageUrl & linkPreview with Google Search URL fallback
+  const msg = ext.normalizeWaMessage({
+    sender: 'Dina',
+    text: 'check this out',
+    imageUrl: 'https://upload.wikimedia.org/wikipedia/commons/test.jpg',
+    linkPreview: { title: 'Nasi lemak', snippet: 'Malaysian dish', url: 'https://en.wikipedia.org/wiki/Nasi_lemak', query: 'Nasi lemak KL' },
+  });
+  assert.equal(msg.imageUrl, 'https://upload.wikimedia.org/wikipedia/commons/test.jpg');
+  assert.equal(msg.linkPreview.domain, 'en.wikipedia.org');
+  assert.ok(msg.linkPreview.googleUrl.includes('google.com/search?q='));
+
+  // 3) searchWebForWaTopic falls back cleanly without fetch, and generateWaWebDropWithLLM attaches linkPreview + small talk
+  const offline = await ext.searchWebForWaTopic('Kopi viral KL');
+  assert.equal(offline.domain, 'google.com');
+  assert.ok(offline.googleUrl.includes('Kopi%20viral%20KL'));
+
+  const gRes = ext.createWaGroup(ig.whatsapp, {
+    name: 'Geng Klinik',
+    groupType: 'Work / Colleagues',
+    members: [{ name: 'Dina', role: 'Bestie', personality: 'Chaotic' }],
+  }, { name: 'Alin' }, { name: 'Syaheem' });
+  const drop = await ext.generateWaWebDropWithLLM(ig, gRes.chat, '');
+  assert.equal(drop.found.query, 'Nasi lemak Kuala Lumpur');
+  assert.equal(drop.added.length, 2);
+  assert.ok(drop.added[0].linkPreview && drop.added[0].linkPreview.googleUrl.includes('google.com/search'));
+
+  const src = fs.readFileSync(path.resolve(process.cwd(), 'index.js'), 'utf8');
+  const css = fs.readFileSync(path.resolve(process.cwd(), 'style.css'), 'utf8');
+  assert.ok(src.includes('id="crp-wa-web-drop"') && src.includes('crp-wa-link-card') && src.includes('waWebSearchEnabled'));
+  assert.ok(css.includes('.crp-wa-link-card') && css.includes('.crp-wa-img-wrap'));
 });
 
 

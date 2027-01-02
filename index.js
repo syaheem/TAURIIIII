@@ -251,6 +251,7 @@ const DEFAULT_SETTINGS = {
     showFloatingPhonePill: true, // Show floating live Phone Pulse Pill clear of #form_sheld (auto-hides when overlay opens)
     injectPhoneAwareness: true, // Inject compact low-churn crp_phone_awareness summary into RP chat (Depth 2)
     waAutoReplyDm: true, // Auto-reply with live typing... bubble when You message a Personal DM
+    waWebSearchEnabled: true, // Allow WhatsApp Web Find to search real links & photos for lively chats
     prosePrompt: DEFAULT_NATURAL_PROSE_PROMPT,
     igCommentStylePrompt: DEFAULT_IG_COMMENT_STYLE_PROMPT,
     commentDirection: '', // Optional default direction for AI-generated follower comments
@@ -677,6 +678,38 @@ function normalizeWaVoiceNote(vn) {
     return { durationSec, transcript };
 }
 
+function sanitizeHttpsUrl(rawUrl) {
+    const s = String(rawUrl || '').trim().slice(0, 1000);
+    if (!s) return '';
+    try {
+        const u = new URL(s);
+        if (u.protocol === 'https:' || u.protocol === 'http:') return u.toString();
+    } catch (_) {}
+    return '';
+}
+
+function buildGoogleSearchUrl(query) {
+    const q = String(query || '').trim();
+    return `https://www.google.com/search?q=${encodeURIComponent(q || 'trending Malaysia')}`;
+}
+
+function normalizeWaLinkPreview(lp) {
+    if (!lp || typeof lp !== 'object') return null;
+    const query = String(lp.query || lp.title || '').trim().slice(0, 120);
+    const url = sanitizeHttpsUrl(lp.url);
+    const googleUrl = sanitizeHttpsUrl(lp.googleUrl) || buildGoogleSearchUrl(query || lp.title || 'trending');
+    const title = String(lp.title || query || 'Web Link').trim().slice(0, 140);
+    const snippet = String(lp.snippet || '').trim().slice(0, 320);
+    const imageUrl = sanitizeHttpsUrl(lp.imageUrl);
+    let domain = String(lp.domain || '').trim().slice(0, 80);
+    if (!domain && url) {
+        try { domain = new URL(url).hostname.replace(/^www\./i, ''); } catch (_) {}
+    }
+    if (!domain) domain = 'google.com';
+    if (!url && !title && !snippet) return null;
+    return { title, snippet, url: url || googleUrl, domain, imageUrl, query, googleUrl };
+}
+
 function normalizeWaMessage(m, idx = 0) {
     const src = m && typeof m === 'object' ? m : {};
     const senderName = String(src.senderName || src.sender || 'Unknown').trim().slice(0, 60) || 'Unknown';
@@ -684,6 +717,8 @@ function normalizeWaMessage(m, idx = 0) {
         ? src.reactions.map((r) => String(r || '').trim()).filter(Boolean).slice(0, 6)
         : [];
     const voiceNote = normalizeWaVoiceNote(src.voiceNote);
+    const imageUrl = sanitizeHttpsUrl(src.imageUrl);
+    const linkPreview = normalizeWaLinkPreview(src.linkPreview);
     return {
         id: String(src.id || uid('wamsg')),
         senderId: String(src.senderId || '').trim(),
@@ -698,6 +733,8 @@ function normalizeWaMessage(m, idx = 0) {
         replyToText: String(src.replyToText || '').trim().slice(0, 160),
         reactions,
         imageDataUrl: typeof src.imageDataUrl === 'string' && src.imageDataUrl.startsWith('data:image/') ? src.imageDataUrl : '',
+        imageUrl,
+        linkPreview,
         voiceNote,
         createdAt: Number(src.createdAt) || (Date.now() - Math.max(0, 20 - idx) * 60000),
     };
@@ -736,7 +773,7 @@ function normalizeWaChat(c, idx = 0, charInfo = null) {
 
     const messages = (Array.isArray(src.messages) ? src.messages : [])
         .map((msg, i) => normalizeWaMessage(msg, i))
-        .filter((msg) => msg.text || msg.imageDataUrl || msg.voiceNote);
+        .filter((msg) => msg.text || msg.imageDataUrl || msg.imageUrl || msg.linkPreview || msg.voiceNote);
 
     const lastMsgTs = messages.length ? messages[messages.length - 1].createdAt : 0;
     return {
@@ -953,8 +990,10 @@ function appendWaMessages(chat, rawMsgs, opts = {}) {
     (Array.isArray(rawMsgs) ? rawMsgs : []).forEach((rm, idx) => {
         let text = String(rm?.text || '').trim();
         const img = typeof rm?.imageDataUrl === 'string' && rm.imageDataUrl.startsWith('data:image/') ? rm.imageDataUrl : '';
+        const imageUrl = sanitizeHttpsUrl(rm?.imageUrl);
+        const linkPreview = normalizeWaLinkPreview(rm?.linkPreview);
         let voiceNote = normalizeWaVoiceNote(rm?.voiceNote);
-        if (!text && !img && !voiceNote) return;
+        if (!text && !img && !imageUrl && !linkPreview && !voiceNote) return;
         const matched = matchWaSender(chat, rm, cName, uName);
         if (text) {
             if (!matched.isChar && !chat.isUserDm && !isFamily) {
@@ -994,6 +1033,8 @@ function appendWaMessages(chat, rawMsgs, opts = {}) {
             isUser: matched.isUser,
             text,
             imageDataUrl: img,
+            imageUrl,
+            linkPreview,
             voiceNote,
             dayLabel: rm?.dayLabel || 'TODAY',
             timeLabel: rm?.timeLabel || formatWaClock(baseTs + idx * 30000),
@@ -4626,6 +4667,33 @@ function getCharacterLoreContext(maxChars = 3200) {
     return parts.join('\n\n').slice(0, maxChars);
 }
 
+function buildCanonicalTimelineContext(ig = state.igCache, opts = {}) {
+    const info = getCharInfo();
+    const userInfo = getUserInfo();
+    const loreCtx = getCharacterLoreContext(Number(opts.loreMax) || 2200);
+    const includeRecentChat = opts.includeRecentChat !== false;
+    const recentRp = includeRecentChat ? getLastChatSnippet(Number(opts.chatMsgs) || 6, Number(opts.chatChars) || 900) : '';
+    const plot = ig?.plot ? normalizePlotData(ig.plot) : null;
+    const stats = plot ? computePlotStats(plot) : { total: 0, completedBeats: [], activeBeat: null };
+    const timelineLines = [];
+    if (stats.completedBeats?.length) {
+        timelineLines.push('Completed events (canonical past):');
+        stats.completedBeats.slice(-4).forEach((b) => timelineLines.push(`- [${b.act}] ${b.title}: ${b.notes || b.goal || ''}`));
+    }
+    if (stats.activeBeat) {
+        timelineLines.push(`Current active moment [${stats.activeBeat.act} · ${stats.activeBeat.progress}%]: ${stats.activeBeat.title}${stats.activeBeat.goal ? ` — ${stats.activeBeat.goal}` : ''}`);
+    }
+    const parts = [
+        `[CANONICAL TIMELINE, PERSONA & PRESET ALIGNMENT — ALWAYS DEFER TO ACTIVE PRESET ABOVE]`,
+        `Stay 100% consistent with ${info.name}'s persona, lorebooks, active preset, and exact roleplay timeline so far.${opts.publicSafe ? ` (Public/non-user context: NEVER leak the private family nickname "Maklang" to strangers or coworkers — use "saya", "Kaklin", or "${resolvePublicCharName(null, info)}".)` : ''}`,
+        loreCtx ? `Character Card, Persona & Lorebook:\n${loreCtx}` : '',
+        userInfo.persona && !opts.publicSafe ? `User Persona (${userInfo.name}):\n${userInfo.persona.slice(0, 360)}` : '',
+        timelineLines.length ? `Story Timeline:\n${timelineLines.join('\n')}` : '',
+        recentRp ? `Recent RP History (timeline anchor):\n${recentRp}` : '',
+    ].filter(Boolean);
+    return parts.join('\n\n');
+}
+
 function buildAudienceAddressingRule({ audience = 'public', charName = 'Character', userName = 'User' } = {}) {
     if (audience === 'user') {
         return `ADDRESSING RULE: You are talking directly to ${userName}. You MAY naturally use your personal/family self-reference reserved for ${userName} (such as "Maklang" / "Mak Lang" if that is how ${charName} speaks to ${userName}).`;
@@ -5655,9 +5723,7 @@ function buildWaWorldContextBlock(ig = state.igCache) {
     const info = getCharInfo();
     const userInfo = getUserInfo();
     const settings = getSettings();
-    const loreCtx = getCharacterLoreContext(2600);
-    const plotCtx = buildPlotContextSnippet(ig);
-    const chatCtx = getLastChatSnippet(6, 900);
+    const timelineCtx = buildCanonicalTimelineContext(ig, { loreMax: 2600, chatMsgs: 6, chatChars: 900, includeRecentChat: true });
     const voiceGuide = getIgCommentStyleGuide(settings);
     const customGuide = String(settings.customPromptGuide || '').trim();
 
@@ -5668,13 +5734,196 @@ function buildWaWorldContextBlock(ig = state.igCache) {
         contextText: [
             `Phone Owner (Main Character): ${info.name}`,
             `User Persona: ${userInfo.name}`,
-            loreCtx ? `Character Card & Lorebook:\n${loreCtx}` : '',
-            plotCtx ? `Active Story Plot:\n${plotCtx}` : '',
-            chatCtx ? `Recent Main RP Chat:\n${chatCtx}` : '',
+            timelineCtx,
             customGuide ? `Author Custom Style Guide:\n${customGuide}` : '',
             voiceGuide ? `Natural Texting & Human Voice Guide (defer to active preset above if conflicting):\n${voiceGuide}` : '',
         ].filter(Boolean).join('\n\n'),
     };
+}
+
+async function tryDownloadImageAsDataUrl(imageUrl, timeoutMs = 5500) {
+    const safe = sanitizeHttpsUrl(imageUrl);
+    if (!safe || typeof fetch !== 'function') return '';
+    const ctrl = typeof AbortController === 'function' ? new AbortController() : null;
+    const timer = ctrl ? setTimeout(() => ctrl.abort(), timeoutMs) : null;
+    try {
+        const resp = await fetch(safe, { signal: ctrl?.signal, mode: 'cors' });
+        if (!resp?.ok) return '';
+        const ct = String(resp.headers?.get?.('content-type') || '').toLowerCase();
+        if (ct && !ct.startsWith('image/')) return '';
+        const blob = await resp.blob();
+        if (!blob || blob.size < 200) return '';
+        const rawUrl = await blobToDataUrl(blob);
+        if (!rawUrl || !rawUrl.startsWith('data:image/')) return '';
+        return await compressMediaDataUrl(rawUrl, 960, 0.82);
+    } catch (_) {
+        return '';
+    } finally {
+        if (timer) clearTimeout(timer);
+    }
+}
+
+async function searchWebForWaTopic(query, opts = {}) {
+    const q = String(query || '').trim().slice(0, 120) || 'Malaysia trending';
+    const googleUrl = buildGoogleSearchUrl(q);
+    const fallback = {
+        query: q,
+        title: q,
+        snippet: `Search Google for "${q}"`,
+        url: googleUrl,
+        domain: 'google.com',
+        googleUrl,
+        imageUrl: '',
+        imageDataUrl: '',
+    };
+    if (typeof fetch !== 'function') return fallback;
+
+    const preferMalay = opts.preferMalay !== false;
+    const fetchJson = async (url, timeoutMs = 6500) => {
+        const ctrl = typeof AbortController === 'function' ? new AbortController() : null;
+        const timer = ctrl ? setTimeout(() => ctrl.abort(), timeoutMs) : null;
+        try {
+            const resp = await fetch(url, { signal: ctrl?.signal });
+            if (!resp?.ok) return null;
+            return await resp.json();
+        } catch (_) {
+            return null;
+        } finally {
+            if (timer) clearTimeout(timer);
+        }
+    };
+
+    const wikiUrl = (lang) => `https://${lang}.wikipedia.org/w/api.php?origin=*&action=query&generator=search&gsrsearch=${encodeURIComponent(q)}&gsrlimit=3&prop=extracts|pageimages|info&exintro=1&explaintext=1&exsentences=2&inprop=url&pithumbsize=640&format=json`;
+    const commonsUrl = `https://commons.wikimedia.org/w/api.php?origin=*&action=query&generator=search&gsrnamespace=6&gsrsearch=${encodeURIComponent(q)}&gsrlimit=5&prop=imageinfo&iiprop=url|mime&iiurlwidth=640&format=json`;
+
+    const [enWiki, msWiki, commons] = await Promise.all([
+        fetchJson(wikiUrl('en')),
+        preferMalay ? fetchJson(wikiUrl('ms')) : Promise.resolve(null),
+        fetchJson(commonsUrl),
+    ]);
+
+    const pickWikiPage = (data) => {
+        const pages = data?.query?.pages ? Object.values(data.query.pages) : [];
+        if (!pages.length) return null;
+        pages.sort((a, b) => (Number(a.index) || 99) - (Number(b.index) || 99));
+        return pages.find((p) => p && p.title && (p.fullurl || p.pageid)) || null;
+    };
+
+    const page = pickWikiPage(enWiki) || pickWikiPage(msWiki);
+    let imageUrl = sanitizeHttpsUrl(page?.thumbnail?.source || '');
+
+    if (!imageUrl && commons?.query?.pages) {
+        const files = Object.values(commons.query.pages);
+        for (const f of files) {
+            const info = Array.isArray(f?.imageinfo) ? f.imageinfo[0] : null;
+            const mime = String(info?.mime || '').toLowerCase();
+            if (!mime.startsWith('image/') || mime.includes('svg')) continue;
+            const cand = sanitizeHttpsUrl(info?.thumburl || info?.url || '');
+            if (cand) { imageUrl = cand; break; }
+        }
+    }
+
+    const url = sanitizeHttpsUrl(page?.fullurl || '') || googleUrl;
+    let domain = 'google.com';
+    try { domain = new URL(url).hostname.replace(/^www\./i, ''); } catch (_) {}
+
+    const imageDataUrl = (imageUrl && opts.downloadImage !== false)
+        ? await tryDownloadImageAsDataUrl(imageUrl)
+        : '';
+
+    return {
+        query: q,
+        title: String(page?.title || q).trim().slice(0, 140),
+        snippet: String(page?.extract || `Web search results for "${q}"`).trim().slice(0, 280),
+        url,
+        domain,
+        googleUrl,
+        imageUrl,
+        imageDataUrl,
+    };
+}
+
+async function suggestWaSearchQueryWithLLM(ig, chat, customHint = '') {
+    const trimmed = String(customHint || '').trim();
+    if (trimmed && trimmed.length <= 75) return trimmed;
+    const { info, contextText } = buildWaWorldContextBlock(ig);
+    const sys = `Pick ONE short, realistic Google search query (2–5 words) that a member of the WhatsApp chat "${chat.name}" (${chat.groupType || chat.type}) would look up and drop as a photo or link right now for lively small talk. Match ${info.name}'s world, preset, culture (Malaysia if applicable), and timeline. Output ONLY the search query text (no quotes, no punctuation).`;
+    const user = [
+        contextText,
+        `Chat: ${chat.name}${chat.description ? ` — ${chat.description}` : ''}`,
+        trimmed ? `Topic hint: ${trimmed}` : 'Suggest something fun, relatable, timely, or gossip-worthy fitting this group.',
+    ].filter(Boolean).join('\n\n');
+    try {
+        const raw = await callLLM(sys, user, 40, {
+            subsystem: 'whatsapp',
+            structuralOoc: true,
+            preferPresetSandwich: true,
+            strictJson: false,
+            includeRecentChat: false,
+        });
+        const clean = stripReasoningBlocks(raw).replace(/^["'`]+|["'`]+$/g, '').trim().slice(0, 75);
+        if (clean.length >= 2) return clean;
+    } catch (_) {}
+    return String(chat.groupType || chat.name || 'Malaysia cafe viral').replace(/\//g, ' ').trim().slice(0, 60);
+}
+
+async function generateWaWebDropWithLLM(ig = state.igCache, chat, customQuery = '') {
+    if (!chat) throw new Error('No WhatsApp chat selected.');
+    const { info, userInfo, contextText } = buildWaWorldContextBlock(ig);
+    const query = await suggestWaSearchQueryWithLLM(ig, chat, customQuery);
+    const found = await searchWebForWaTopic(query, { downloadImage: true });
+    const roster = buildWaChatRosterSummary(chat);
+    const recent = (chat.messages || []).slice(-8).map((m) => `[${m.dayLabel} ${m.timeLabel}] ${m.senderName}: ${m.text}`).join('\n');
+
+    const sys = `Write a lively, spontaneous 4–6 message WhatsApp small-talk burst inside "${chat.name}" (${chat.type === 'group' ? 'Group' : 'Personal DM'}) where someone drops a web find / link / photo they just googled and others react naturally.
+Follow the active Chat Completion Preset above as #1 authority, aligned with ${info.name}'s persona, lorebooks, and current RP timeline.
+Return ONLY valid JSON:
+{"messages":[{"sender":"Exact Member Name","isChar":false,"isUser":false,"text":"casual WhatsApp message","attachWebFind":true,"dayLabel":"TODAY","timeLabel":"10:20 PM","replyToSender":"","replyToText":"","reactions":[]}]}
+Rules:
+- Set "attachWebFind": true on the FIRST message sharing the link/photo.
+- Mix real everyday small talk (cravings, rain, traffic, tired shift jokes, teasing, side comments, quick reactions) — NEVER sound like a Wikipedia summary or ad copy!
+- If Malaysian Malay/English/Manglish fits, use natural mobile shorthand ("kt", "xde", "mmg", "mcm", "je", "ni", "tu", "weh", "tgk ni") and consistent pronouns — zero textbook Malay or "lah/leh/lor" spam.
+- Reserve "Maklang" strictly for family relationships or speaking directly to ${userInfo.name}.`;
+
+    const user = [
+        contextText,
+        `Chat: ${chat.name}${chat.description ? ` — ${chat.description}` : ''}`,
+        `Curated Members (ONLY these may speak):\n${roster}`,
+        recent ? `Recent Messages:\n${recent}` : '',
+        `Web Find to share:\n- Search Query: ${found.query}\n- Title: ${found.title}\n- Summary: ${found.snippet}\n- URL: ${found.url}`,
+        `Write 4–6 short lively WhatsApp messages sharing this link/photo and chatting casually about it.`,
+    ].filter(Boolean).join('\n\n');
+
+    const raw = await callLLM(sys, user, 900, {
+        subsystem: 'whatsapp',
+        structuralOoc: true,
+        preferPresetSandwich: true,
+        strictJson: true,
+        includeRecentChat: false,
+        continuationPrefill: '{"messages": [',
+    });
+    const obj = cleanJsonBlock(raw);
+    const msgs = Array.isArray(obj?.messages) ? obj.messages : (Array.isArray(obj) ? obj : []);
+    if (!msgs.length) throw new Error('Model returned no messages for the web find.');
+
+    const attachIdx = Math.max(0, msgs.findIndex((m) => m && m.attachWebFind));
+    const enriched = msgs.map((m, i) => (i === attachIdx ? {
+        ...m,
+        imageDataUrl: found.imageDataUrl || '',
+        imageUrl: found.imageUrl || '',
+        linkPreview: {
+            title: found.title,
+            snippet: found.snippet,
+            url: found.url,
+            domain: found.domain,
+            imageUrl: found.imageUrl || '',
+            query: found.query,
+            googleUrl: found.googleUrl,
+        },
+    } : m));
+
+    const added = appendWaMessages(chat, enriched, { charName: info.name, userName: userInfo.name });
+    return { chat, added, found };
 }
 
 function buildWaChatRosterSummary(chat) {
@@ -5818,7 +6067,7 @@ Return ONLY valid JSON:
 }
 Rules:
 - Create strictly ONE group matching the requested type${groupType ? ` ("${groupType}")` : ''} — do NOT create multiple groups or duplicate existing group names on her phone.${membersPrompt ? `\n- MANDATORY USER-REQUESTED MEMBERS: Include EVERY member, name, role, and personality requested by the user below faithfully (do NOT drop or rename them!). Add 0–2 supporting members only if needed to hit at least 3 members.` : `\n- Create 3–5 distinct curated members (plus ${info.name}${includeUser ? ` and ${userInfo.name}` : ''}) with believable names and sharply contrasting personalities fitting "${groupType || `${info.name}'s life`}".`}
-- Real WhatsApp texting rhythm: short bursts, natural split double-texts, varied typing habits (lowercase rush, ALL CAPS bursts, dry one-worders, voice-note mentions, quoted replies, emoji reactions), petty friction, gossip, complaints, teasing, and real moodiness — NEVER artificial group cheerfulness or essay paragraphs. If Malaysian Malay/English/Manglish fits, use natural mobile shorthand ("kt", "xde", "mmg", "mcm", "je", "ni", "tu", "weh") and consistent pronouns, zero textbook Malay or "lah/leh/lor" spam. No asterisks or literary narration unless the active preset uses them.
+- Real WhatsApp texting rhythm: short bursts, natural split double-texts, varied typing habits (lowercase rush, ALL CAPS bursts, dry one-worders, voice-note mentions, quoted replies, emoji reactions), petty friction, gossip, complaints, teasing, and real moodiness — NEVER artificial group cheerfulness or essay paragraphs. MIX IN LOTS OF UNGUIDED EVERYDAY SMALL TALK (lunch/mamak cravings, weather/rain/jam, tired shift rants, random links/memes they saw online, tiny errands) so it feels genuinely alive instead of strictly on-topic or scripted! If Malaysian Malay/English/Manglish fits, use natural mobile shorthand ("kt", "xde", "mmg", "mcm", "je", "ni", "tu", "weh") and consistent pronouns, zero textbook Malay or "lah/leh/lor" spam. No asterisks or literary narration unless the active preset uses them.
 - ${isFamilyGroup ? `Family kinship terms (like "Maklang" / "Mak Lang") are OK only where the family relationship actually fits.` : `This is NOT a family group with ${userInfo.name} — reserve private kinship nicknames like "Maklang" ONLY for speaking to ${userInfo.name}. Other members should call ${info.name} by her everyday/public name (e.g. "Kaklin", "Alin", or her name).`}
 - Generate ${msgCount} messages spanning 3–4 separate days (e.g. "LAST WEEK", "3 DAYS AGO", "YESTERDAY", "TODAY") so the group feels lived-in with real history, running jokes, and friction.
 - ZERO PROMPT-PARROTING: translate any requested concept/drama into natural in-world texts — never repeat prompt instructions literally.`;
@@ -5952,7 +6201,7 @@ Return ONLY valid JSON:
 ${modeDirective}
 Voice Rules:
 - Keep each member's voice sharply distinct according to their curated personality, relationship to ${info.name}, and hidden motive — think WHO is typing, WHY they're texting right now, and HOW they actually phrase it (distinct punctuation, capitalization, emoji habits, slang).
-- Real phone texting rhythm: rapid-fire split texts, double-texting, blunt reactions, unread/late-reply timing, gossip, complaints, passive-aggression, petty friction, dry sarcasm, and real moodiness (NOT artificial group cheerfulness). If Malaysian Malay/English/Manglish fits, use natural mobile shorthand ("kt", "xde", "mmg", "mcm", "je", "ni", "tu", "weh") and consistent pronouns — zero textbook Malay or "lah/leh/lor" spam. No stiff literary narration or asterisks unless the active preset explicitly uses them.
+- Real phone texting rhythm: rapid-fire split texts, double-texting, blunt reactions, unread/late-reply timing, gossip, complaints, passive-aggression, petty friction, dry sarcasm, and real moodiness (NOT artificial group cheerfulness). MIX IN NATURAL SMALL TALK (food/coffee cravings, weather, jam, random things they saw online, mundane check-ins, teasing) so the chat feels genuinely alive instead of strictly guided by prompts. If Malaysian Malay/English/Manglish fits, use natural mobile shorthand ("kt", "xde", "mmg", "mcm", "je", "ni", "tu", "weh") and consistent pronouns — zero textbook Malay or "lah/leh/lor" spam. No stiff literary narration or asterisks unless the active preset explicitly uses them.
 - Addressing rule: reserve private kinship terms like "Maklang" strictly for actual family relationships or speaking directly to ${userInfo.name}.
 - ZERO PROMPT-PARROTING: if Author Direction is given below, TRANSLATE it into organic in-world WhatsApp messages — NEVER quote, echo, or write back the direction's literal phrasing or meta-labels inside messages.`;
 
@@ -6418,13 +6667,13 @@ async function generateAiCommentsForPost(post, userComment = '', commentDirectio
     const info = getCharInfo();
     const userInfo = getUserInfo();
     const settings = getSettings();
-    const loreCtx = getCharacterLoreContext(1800);
-    const customGuide = String(settings.customPromptGuide || '').trim();
-    const igVoiceGuide = getIgCommentStyleGuide(settings);
-    const photoVisual = (await inspectImageWithVision(post, post?.caption || '')) || extractPhotoVisualSummary(post, 360);
     const isUserPost = post?.authorType === 'user';
     const isReplyingToUser = Boolean(userComment);
     const includeChat = isReplyingToUser || isUserPost;
+    const loreCtx = buildCanonicalTimelineContext(state.igCache, { loreMax: 1800, includeRecentChat: includeChat, publicSafe: !isReplyingToUser });
+    const customGuide = String(settings.customPromptGuide || '').trim();
+    const igVoiceGuide = getIgCommentStyleGuide(settings);
+    const photoVisual = (await inspectImageWithVision(post, post?.caption || '')) || extractPhotoVisualSummary(post, 360);
     const chatHist = includeChat ? getLastChatSnippet(6) : '';
     const existingComments = (post.comments || [])
         .slice(-10)
@@ -6612,14 +6861,14 @@ async function generateCharReplyToComment(post, targetComment, igProfile = null,
     const replyTone = String(opts?.replyTone || 'auto').trim().toLowerCase();
     const toneRule = buildReplyToneDirective(replyTone, info.name);
     const dir = String(opts?.commentDirection || '').trim();
-    const loreCtx = getCharacterLoreContext(2000);
+    const commenterHandle = String(targetComment?.author || 'follower').replace(/^@/, '');
+    const commenterPersona = String(targetComment?.persona || '').trim();
+    const isTargetUser = Boolean(targetComment?.isUser) || commenterHandle.toLowerCase() === userInfo.handle.toLowerCase();
+    const loreCtx = buildCanonicalTimelineContext(state.igCache, { loreMax: 2000, includeRecentChat: isTargetUser, publicSafe: !isTargetUser });
     const customGuide = String(settings.customPromptGuide || '').trim();
     const igVoiceGuide = getIgCommentStyleGuide(settings);
     const photoVisual = (await inspectImageWithVision(post, post?.caption || '')) || extractPhotoVisualSummary(post, 360);
     const isUserPost = post?.authorType === 'user';
-    const commenterHandle = String(targetComment?.author || 'follower').replace(/^@/, '');
-    const commenterPersona = String(targetComment?.persona || '').trim();
-    const isTargetUser = Boolean(targetComment?.isUser) || commenterHandle.toLowerCase() === userInfo.handle.toLowerCase();
     // Only inject 1-on-1 chat history when replying to the user, so follower replies never bleed private "Maklang" self-reference
     const chatHist = isTargetUser ? getLastChatSnippet(5) : '';
     const addressingRule = buildAudienceAddressingRule({
@@ -8761,7 +9010,7 @@ async function executeFollowingComfyImage({ promptText, formatPreset = 'square',
 
 async function generateFollowerGrowthInsightsWithLLM(ig = state.igCache) {
     const info = getCharInfo();
-    const loreCtx = getCharacterLoreContext(1400);
+    const loreCtx = buildCanonicalTimelineContext(ig, { loreMax: 1400, includeRecentChat: true, publicSafe: true });
     const curCount = Number.isFinite(Number(ig?.profile?.followers)) ? Number(ig.profile.followers) : 5420;
     const recentPosts = (ig?.posts || []).slice(0, 4).map((p) => `- "${(p.caption || '').slice(0, 90)}" (${Number(p.likes) || 0} likes, ${(p.comments || []).length} comments)`).join('\n');
     const recentLog = (ig?.followerLog || []).slice(0, 5).map((e) => `- ${e.delta >= 0 ? '+' : ''}${e.delta}: ${e.reason}`).join('\n');
@@ -8801,7 +9050,7 @@ Keep handles realistic lowercase IG handles, delta between 8 and 95, and include
 
 async function generateFollowingAccountsWithLLM(ig = state.igCache, promptHint = '', count = 4) {
     const info = getCharInfo();
-    const loreCtx = getCharacterLoreContext(1800);
+    const loreCtx = buildCanonicalTimelineContext(ig, { loreMax: 1800, includeRecentChat: true, publicSafe: true });
     const plotCtx = buildPlotContextSnippet(ig);
     const existingHandles = (ig?.followingList || []).map((a) => `@${a.handle}`).join(', ');
     const n = Math.max(1, Math.min(6, Math.round(Number(count) || 4)));
@@ -10712,6 +10961,9 @@ function renderWhatsAppConversation(main, ig, chat, info, userInfo, settings) {
                 <button class="crp-btn" id="crp-wa-backfill" style="padding:5px 9px;font-size:11px;flex:1;">
                     <i class="fa-solid fa-clock-rotate-left"></i> +15 Earlier History
                 </button>
+                <button class="crp-btn" id="crp-wa-web-drop" style="padding:5px 9px;font-size:11px;" title="Search Google/Web for something fitting this group & drop a real link/photo + lively small talk">
+                    <i class="fa-solid fa-globe"></i> Web Find
+                </button>
                 <button class="crp-btn crp-btn-wa" id="crp-wa-continue" style="padding:5px 9px;font-size:11px;flex:1;">
                     <i class="fa-solid fa-bolt"></i> Continue (+8)
                 </button>
@@ -10720,7 +10972,7 @@ function renderWhatsAppConversation(main, ig, chat, info, userInfo, settings) {
                        <button class="crp-btn" id="crp-wa-del-cancel" style="padding:5px 8px;font-size:11px;">Cancel</button>`
                     : `<button class="crp-ig-icon-btn" id="crp-wa-del-btn" title="Delete Chat"><i class="fa-regular fa-trash-can"></i></button>`}
             </div>
-            <input class="crp-input" id="crp-wa-direction" style="padding:6px 10px;font-size:12px;background:#0b141a;border-color:#26343d;" placeholder="Optional direction/drama (e.g. 'someone spills gossip about ${escHtml(userInfo.name)}')" value="${escHtml(state.waDirectionDraft || '')}" />
+            <input class="crp-input" id="crp-wa-direction" style="padding:6px 10px;font-size:12px;background:#0b141a;border-color:#26343d;" placeholder="Optional topic, drama, or search query (leave blank for spontaneous small talk & web finds)..." value="${escHtml(state.waDirectionDraft || '')}" />
             ${state.waBusyMsg ? `<div class="crp-status" style="color:#25d366;font-weight:600;">${escHtml(state.waBusyMsg)}</div>` : ''}
         </div>
 
@@ -10830,6 +11082,24 @@ function renderWhatsAppConversation(main, ig, chat, info, userInfo, settings) {
         } catch (err) {
             state.waBusyMsg = '';
             window.toastr?.error?.(String(err?.message || err), 'WhatsApp');
+            renderIgApp();
+        }
+    });
+
+    view.querySelector('#crp-wa-web-drop')?.addEventListener('click', async () => {
+        state.waBusyMsg = 'Searching web for something fitting this group & dropping photo/link...';
+        renderIgApp();
+        try {
+            const res = await generateWaWebDropWithLLM(ig, chat, state.waDirectionDraft);
+            state.waDirectionDraft = '';
+            await saveIgData(ig);
+            state.waBusyMsg = '';
+            state.waScrollToBottom = true;
+            window.toastr?.success?.(`Dropped "${res.found.title}" + ${res.added.length} small-talk messages!`, 'WhatsApp Web Find');
+            renderIgApp();
+        } catch (err) {
+            state.waBusyMsg = '';
+            window.toastr?.error?.(String(err?.message || err), 'WhatsApp Web Find');
             renderIgApp();
         }
     });
@@ -11080,7 +11350,26 @@ function renderWhatsAppConversation(main, ig, chat, info, userInfo, settings) {
                             <div class="crp-wa-quote-text">${escHtml(m.replyToText)}</div>
                         </div>
                     ` : ''}
-                    ${m.imageDataUrl ? `<img src="${m.imageDataUrl}" alt="Attachment" style="width:100%;max-height:240px;object-fit:cover;border-radius:7px;margin-bottom:5px;display:block;" />` : ''}
+                    ${(m.imageDataUrl || m.imageUrl) ? `
+                        <div class="crp-wa-img-wrap">
+                            <img src="${escHtml(m.imageDataUrl || m.imageUrl)}" alt="Attachment" referrerpolicy="no-referrer" style="width:100%;max-height:240px;object-fit:cover;border-radius:7px;display:block;" onerror="this.style.display='none';" />
+                            ${m.imageUrl ? `<a class="crp-wa-img-link" href="${escHtml(m.imageUrl)}" target="_blank" rel="noopener noreferrer" title="Open image source in browser"><i class="fa-solid fa-up-right-from-square"></i> Source</a>` : ''}
+                        </div>
+                    ` : ''}
+                    ${m.linkPreview ? `
+                        <div class="crp-wa-link-card">
+                            ${m.linkPreview.imageUrl && !m.imageDataUrl && !m.imageUrl ? `<img class="crp-wa-link-thumb" src="${escHtml(m.linkPreview.imageUrl)}" alt="" referrerpolicy="no-referrer" onerror="this.style.display='none';" />` : ''}
+                            <div class="crp-wa-link-meta">
+                                <div class="crp-wa-link-domain"><i class="fa-solid fa-globe"></i> ${escHtml(m.linkPreview.domain || 'google.com')}</div>
+                                <div class="crp-wa-link-title">${escHtml(m.linkPreview.title || m.linkPreview.query)}</div>
+                                ${m.linkPreview.snippet ? `<div class="crp-wa-link-snippet">${escHtml(m.linkPreview.snippet)}</div>` : ''}
+                                <div class="crp-wa-link-actions">
+                                    <a href="${escHtml(m.linkPreview.url || m.linkPreview.googleUrl)}" target="_blank" rel="noopener noreferrer">Open Link</a>
+                                    <a href="${escHtml(m.linkPreview.googleUrl || buildGoogleSearchUrl(m.linkPreview.query || m.linkPreview.title))}" target="_blank" rel="noopener noreferrer">Google Search</a>
+                                </div>
+                            </div>
+                        </div>
+                    ` : ''}
                     ${vn ? `
                         <div class="crp-wa-voice-bubble" data-vn-card="${escHtml(m.id)}">
                             <button type="button" class="crp-wa-vn-btn" data-vn-play="${escHtml(m.id)}" title="Play / Pause voice note">
@@ -12670,6 +12959,10 @@ function renderSettingsTab(main, ig, settings) {
                 <input type="checkbox" id="crp-ig-s-wa-autoreply" ${settings.waAutoReplyDm !== false ? 'checked' : ''} />
                 CharWA DM auto-reply with live typing... bubble when You send a message
             </label>
+            <label class="crp-row" style="font-size:13px;cursor:pointer;">
+                <input type="checkbox" id="crp-ig-s-wa-websearch" ${settings.waWebSearchEnabled !== false ? 'checked' : ''} />
+                Enable WhatsApp Web Find (search web/Google links &amp; photos for lively group small talk)
+            </label>
         </div>
 
         <div class="crp-ig-card">
@@ -13091,6 +13384,7 @@ function renderSettingsTab(main, ig, settings) {
     wrap.querySelector('#crp-ig-s-phone-pill')?.addEventListener('change', (e) => { settings.showFloatingPhonePill = e.target.checked; saveSettings(); syncFloatingPhonePill(ig); });
     wrap.querySelector('#crp-ig-s-phone-aware')?.addEventListener('change', (e) => { settings.injectPhoneAwareness = e.target.checked; saveSettings(); syncExtensionPromptsToChat(ig); });
     wrap.querySelector('#crp-ig-s-wa-autoreply')?.addEventListener('change', (e) => { settings.waAutoReplyDm = e.target.checked; saveSettings(); });
+    wrap.querySelector('#crp-ig-s-wa-websearch')?.addEventListener('change', (e) => { settings.waWebSearchEnabled = e.target.checked; saveSettings(); });
     wrap.querySelector('#crp-ig-s-prose').addEventListener('change', (e) => { settings.useNaturalProse = e.target.checked; saveSettings(); syncExtensionPromptsToChat(ig); renderPresetDiag(); });
     wrap.querySelector('#crp-ig-s-prose-chat').addEventListener('change', (e) => { settings.injectProseToChat = e.target.checked; saveSettings(); syncExtensionPromptsToChat(ig); renderPresetDiag(); });
     wrap.querySelector('#crp-ig-s-prose-text').addEventListener('input', (e) => { settings.prosePrompt = e.target.value; saveSettings(); syncExtensionPromptsToChat(ig); });
