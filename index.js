@@ -258,6 +258,7 @@ const DEFAULT_SETTINGS = {
         charGram: '',
         whatsapp: '',
         vision: '',
+        lorebook: '',
     },
     useVisionCaptioning: true, // Use Gemma 4 31B native Vision to inspect actual photos for captions, comments & replies
     visionPrompt: DEFAULT_VISION_INSPECT_PROMPT, // Editable Gemma 4 Vision inspection prompt
@@ -350,6 +351,10 @@ let state = {
     igExpandedThreads: {}, // { [rootCommentId]: true|false } for "View N replies"
     igReplyTargetByPost: {}, // { [postId]: { id, author } } for Instagram "Replying to @handle"
     loreSearch: '',
+    loreSubTab: 'chat', // 'chat' | 'entries' | 'recall'
+    loreCategoryFilter: 'all', // 'all' | 'active' | 'pinned' | ...LOREBOOK_CATEGORIES
+    loreShowPromptPreview: false,
+    loreShowAdvancedSetup: false,
     loreCustomKnowledgeDraft: '',
     loreFocusDraft: '',
     loreGenCount: 5,
@@ -363,9 +368,12 @@ let state = {
         messages: [],
         draftEntries: [],
         feedbackDraft: '',
+        focusedEntryId: '',
+        lastAppliedSummary: '',
         busy: false,
         error: '',
     },
+    nativeWorldInfoCache: { key: '', loadedAt: 0, bookNames: [], entries: [] },
     pfEditBio: false,
     pfEditNote: false,
     igEditingCaptionPostId: '',
@@ -1851,7 +1859,10 @@ function mergeLorebookEntries(existing, incoming) {
     for (const raw of (Array.isArray(incoming) ? incoming : [])) {
         const entry = normalizeLorebookEntry(raw, next.length);
         if (!entry.content) continue;
-        const matchIdx = next.findIndex((x) => x.title.toLowerCase() === entry.title.toLowerCase());
+        const explicitId = raw?.existingId ? String(raw.existingId).trim() : '';
+        const matchIdx = explicitId
+            ? next.findIndex((x) => x.id === explicitId || x.title.toLowerCase() === entry.title.toLowerCase())
+            : next.findIndex((x) => x.title.toLowerCase() === entry.title.toLowerCase());
         if (matchIdx >= 0) {
             const prev = next[matchIdx];
             next[matchIdx] = normalizeLorebookEntry({
@@ -1947,6 +1958,129 @@ function extractCharacterCardLorebookEntries(ctx = getCtx()) {
     return { entries, bookName };
 }
 
+function discoverNativeWorldBookNames(ctx = getCtx(), info = getCharInfo()) {
+    const names = [];
+    const seen = new Set();
+    const addName = (raw) => {
+        const clean = String(raw || '').trim();
+        if (!clean) return;
+        const low = clean.toLowerCase();
+        if (seen.has(low)) return;
+        seen.add(low);
+        names.push(clean);
+    };
+    const data = info?.charObj?.data || info?.charObj || {};
+    addName(data?.extensions?.world);
+    if (Array.isArray(data?.extensions?.extra_books)) data.extensions.extra_books.forEach(addName);
+    addName(ctx?.chatMetadata?.world_info);
+    const wiGlobal = ctx?.worldInfoSettings?.world_info?.globalSelect
+        || ctx?.world_info_settings?.world_info?.globalSelect
+        || (typeof window !== 'undefined' ? window.world_info?.globalSelect : null);
+    if (Array.isArray(wiGlobal)) wiGlobal.forEach(addName);
+    if (typeof window !== 'undefined' && Array.isArray(window.selected_world_info)) {
+        window.selected_world_info.forEach(addName);
+    }
+    return names;
+}
+
+async function hydrateNativeWorldInfoBooks(ctx = getCtx(), info = getCharInfo(), { force = false } = {}) {
+    if (!ctx) return state.nativeWorldInfoCache?.entries || [];
+    const bookNames = discoverNativeWorldBookNames(ctx, info);
+    const cacheKey = `${info?.id || ''}|${bookNames.join(',')}`;
+    const now = Date.now();
+    if (!force && state.nativeWorldInfoCache?.key === cacheKey && (now - (state.nativeWorldInfoCache.loadedAt || 0)) < 30000) {
+        return state.nativeWorldInfoCache.entries || [];
+    }
+    const collected = [];
+    for (const bookName of bookNames) {
+        try {
+            let bookData = null;
+            if (typeof ctx.loadWorldInfo === 'function') {
+                bookData = await ctx.loadWorldInfo(bookName);
+            } else if (typeof fetch === 'function' && typeof ctx.getRequestHeaders === 'function') {
+                const headers = { ...(ctx.getRequestHeaders() || {}), 'Content-Type': 'application/json' };
+                const resp = await fetch('/api/worldinfo/get', {
+                    method: 'POST',
+                    headers,
+                    body: JSON.stringify({ name: bookName }),
+                });
+                if (resp?.ok) bookData = await resp.json();
+            }
+            if (bookData && bookData.entries) {
+                const parsed = importTauriTavernLorebookJson(bookData).map((e) => ({
+                    ...e,
+                    source: `wi:${bookName}`,
+                }));
+                collected.push(...parsed);
+            }
+        } catch (_) {}
+    }
+    state.nativeWorldInfoCache = {
+        key: cacheKey,
+        loadedAt: now,
+        bookNames,
+        entries: collected,
+    };
+    if (collected.length && state.igCache) {
+        try { syncExtensionPromptsToChat(state.igCache); } catch (_) {}
+    }
+    return collected;
+}
+
+function collectAllActiveLorebookEntries(ig = state.igCache, ctx = getCtx(), info = getCharInfo()) {
+    const out = [];
+    const seen = new Set();
+    const pushUnique = (e, fallbackSource = '') => {
+        if (!e || !e.content) return;
+        const norm = normalizeLorebookEntry(fallbackSource ? { ...e, source: e.source || fallbackSource } : e, out.length);
+        const key = norm.title.trim().toLowerCase();
+        if (seen.has(key)) return;
+        seen.add(key);
+        out.push(norm);
+    };
+    normalizeLorebookList(ig?.lorebook).forEach((e) => pushUnique(e));
+    const cardBook = extractCharacterCardLorebookEntries(ctx);
+    (cardBook.entries || []).filter((e) => e.enabled !== false).forEach((e) => pushUnique(e, `card:${cardBook.bookName || 'Card'}`));
+    const wi = ctx?.worldInfo || ctx?.world_info;
+    if (wi && typeof wi === 'object' && wi.entries) {
+        try {
+            importTauriTavernLorebookJson(wi).filter((e) => e.enabled !== false).forEach((e) => pushUnique(e, 'wi:active'));
+        } catch (_) {}
+    }
+    (state.nativeWorldInfoCache?.entries || []).filter((e) => e.enabled !== false).forEach((e) => pushUnique(e));
+    return out;
+}
+
+async function pushLorebookToTauriTavernWorldInfo(ig = state.igCache, bookName = '') {
+    const ctx = getCtx();
+    const info = getCharInfo();
+    const entries = normalizeLorebookList(ig?.lorebook);
+    if (!entries.length) return { pushed: false, bookName: '', method: 'none', error: 'No Smart Lorebook entries to push.' };
+    const discovered = discoverNativeWorldBookNames(ctx, info);
+    const targetName = String(bookName || ig?.lorebookMeta?.syncedSourceName || discovered[0] || `${info.name || 'Character'} Smart Lorebook`).replace(/\.json$/i, '').trim();
+    const payload = exportLorebookToTauriTavernJson(entries, targetName);
+    if (!ctx) return { pushed: false, bookName: targetName, method: 'none', error: 'No TauriTavern context available.' };
+    try {
+        if (typeof ctx.saveWorldInfo === 'function') {
+            await ctx.saveWorldInfo(targetName, payload, true);
+            return { pushed: true, bookName: targetName, method: 'saveWorldInfo', error: '' };
+        }
+        if (typeof fetch === 'function' && typeof ctx.getRequestHeaders === 'function') {
+            const headers = { ...(ctx.getRequestHeaders() || {}), 'Content-Type': 'application/json' };
+            const resp = await fetch('/api/worldinfo/edit', {
+                method: 'POST',
+                headers,
+                body: JSON.stringify({ name: targetName, data: payload }),
+            });
+            if (resp?.ok) return { pushed: true, bookName: targetName, method: 'api/worldinfo/edit', error: '' };
+            return { pushed: false, bookName: targetName, method: 'api/worldinfo/edit', error: `HTTP ${resp?.status || 'error'}` };
+        }
+        return { pushed: false, bookName: targetName, method: 'none', error: 'World Info save API not exposed; use Export .json instead.' };
+    } catch (err) {
+        return { pushed: false, bookName: targetName, method: 'error', error: String(err?.message || err) };
+    }
+}
+
 function syncOriginalLorebookIntoIg(ig, rawInput, options = {}) {
     if (!ig || typeof ig !== 'object') {
         throw new Error('No active character profile found to sync Lorebook into.');
@@ -1990,19 +2124,35 @@ function syncOriginalLorebookIntoIg(ig, rawInput, options = {}) {
     };
 }
 
-function buildSyncedLorebookDigest(ig = state.igCache, maxChars = 2800) {
-    const entries = normalizeLorebookList(ig?.lorebook);
-    if (!entries.length) return '';
+function buildSyncedLorebookDigest(ig = state.igCache, maxChars = 6000, opts = {}) {
+    const combined = opts.igOnly
+        ? normalizeLorebookList(ig?.lorebook)
+        : collectAllActiveLorebookEntries(ig, getCtx(), getCharInfo());
+    if (!combined.length) return '';
+    const focusedId = String(opts.focusedEntryId || '').trim();
+    const sorted = [...combined].sort((a, b) => {
+        if (focusedId) {
+            if (a.id === focusedId) return -1;
+            if (b.id === focusedId) return 1;
+        }
+        if (Boolean(a.pinnedToScene) !== Boolean(b.pinnedToScene)) return a.pinnedToScene ? -1 : 1;
+        if (Boolean(a.constant) !== Boolean(b.constant)) return a.constant ? -1 : 1;
+        if (Boolean(a.enabled !== false) !== Boolean(b.enabled !== false)) return a.enabled !== false ? -1 : 1;
+        return 0;
+    });
     let out = '';
-    for (const e of entries) {
-        const keysStr = e.keys?.length ? ` [keys: ${e.keys.slice(0, 6).join(', ')}]` : '';
-        const flags = `${e.constant ? ' | Always' : ''}${e.spoiler ? ' | Spoiler' : ''}${e.enabled === false ? ' | Disabled' : ''}`;
-        const line = `- [${e.category}${flags}] ${e.title}${keysStr}: ${String(e.content || '').replace(/\s+/g, ' ').trim()}`;
-        if ((out.length + line.length + 1) > maxChars) {
-            out += `\n... (+${entries.length - out.split('\n').length} more entries)`;
+    let included = 0;
+    for (const e of sorted) {
+        const keysStr = e.keys?.length ? ` [keys: ${e.keys.slice(0, 8).join(', ')}]` : '';
+        const focusTag = focusedId && e.id === focusedId ? ' | FOCUSED FOR DISCUSSION' : '';
+        const flags = `${focusTag}${e.pinnedToScene ? ' | Pinned' : ''}${e.constant ? ' | Always' : ''}${e.spoiler ? ' | Spoiler' : ''}${e.enabled === false ? ' | Disabled' : ''}`;
+        const line = `- [id:${e.id} | ${e.category}${flags}] ${e.title}${keysStr}: ${String(e.content || '').replace(/\s+/g, ' ').trim()}`;
+        if (out && (out.length + line.length + 1) > maxChars) {
+            out += `\n... (+${sorted.length - included} more entries)`;
             break;
         }
         out += (out ? '\n' : '') + line;
+        included += 1;
     }
     return out;
 }
@@ -2140,6 +2290,7 @@ function defaultIgData(info) {
         drafts: [], // [{ id, dataUrl, caption, location, prompt, format, createdAt }]
         notes: [], // [{ id, title, body, mood, pinned, source, createdAt, updatedAt }]
         lorebook: [], // [{ id, title, category, keys, secondaryKeys, content, constant, pinnedToScene, spoiler, enabled, source, createdAt, updatedAt }]
+        loreWorkshop: createEmptyLoreWorkshop(),
         followerLog: [], // [{ id, delta, newTotal, reason, source, sampleFollowers, createdAt }]
         followingList: [], // [{ id, handle, displayName, category, relationship, bio, followersCount, followingCount, avatarEmoji, avatarBg, avatarDataUrl, visualPrompt, isFollowing, posts, createdAt }]
         plot: defaultPlotData(),
@@ -2168,6 +2319,7 @@ async function loadIgData() {
                     drafts: Array.isArray(found.drafts) ? found.drafts : [],
                     notes: sortNotesList(found.notes),
                     lorebook: normalizeLorebookList(found.lorebook),
+                    loreWorkshop: normalizeLoreWorkshopSnapshot(found.loreWorkshop),
                     followerLog: (Array.isArray(found.followerLog) ? found.followerLog : []).map((e, i) => normalizeFollowerLogEntry(e, i)).slice(0, 40),
                     followingList: (Array.isArray(found.followingList) ? found.followingList : []).map((a, i) => normalizeFollowingAccount(a, i)),
                     plot: normalizePlotData(found.plot),
@@ -2185,6 +2337,11 @@ async function loadIgData() {
             merged.profile.profileVersion = 2;
             state.igCharId = info.id;
             state.igCache = merged;
+            if (merged.loreWorkshop && (merged.loreWorkshop.active || (merged.loreWorkshop.messages || []).length)) {
+                state.loreWorkshop = { ...merged.loreWorkshop, busy: false };
+            } else {
+                state.loreWorkshop = createEmptyLoreWorkshop();
+            }
             resolve(merged);
         };
         req.onerror = () => reject(req.error);
@@ -3731,6 +3888,7 @@ const SUBSYSTEM_DEFS = [
     { key: 'charGram', label: 'CharGram (Captions, Comments & Notes)' },
     { key: 'whatsapp', label: 'WhatsApp / CharWA (Groups & DMs)' },
     { key: 'vision', label: 'Vision (Photo & Ref Inspection)' },
+    { key: 'lorebook', label: 'Smart Lorebook (Brainstorm & RP Sync)' },
 ];
 
 const SOURCE_MODEL_FIELD_MAP = {
@@ -5584,16 +5742,34 @@ function getCharacterLoreContext(maxChars = null, opts = {}) {
         if (texts.length) parts.push(`Lorebook:\n- ${texts.join('\n- ')}`);
     }
 
-    // Collect enabled entries from global/active World Info if exposed on context
+    // Collect enabled entries from Smart Lorebook (ig.lorebook) prioritized by pinned/constant/enabled
+    const igLore = includeLorebook && Array.isArray(state.igCache?.lorebook) ? normalizeLorebookList(state.igCache.lorebook) : [];
+    if (igLore.length) {
+        const smartLines = igLore
+            .filter((e) => e.enabled !== false && e.content && (!excludeSpoilers || !e.spoiler || e.pinnedToScene))
+            .sort((a, b) => (Number(Boolean(b.pinnedToScene)) - Number(Boolean(a.pinnedToScene))) || (Number(Boolean(b.constant)) - Number(Boolean(a.constant))))
+            .slice(0, Math.max(4, budget.lorebookMaxEntries || 6))
+            .map((e) => `[${e.title}]: ${String(e.content).trim().slice(0, Math.max(220, budget.lorebookEntryMax || 220))}`);
+        if (smartLines.length) parts.push(`Smart Lorebook:\n- ${smartLines.join('\n- ')}`);
+    }
+
+    // Collect enabled entries from global/active World Info (inline or hydrated) if exposed on context
     const wi = includeWorldInfo ? (ctx?.worldInfo || ctx?.world_info) : null;
+    const wiTexts = [];
     if (wi && typeof wi === 'object') {
         const entries = wi.entries ? (Array.isArray(wi.entries) ? wi.entries : Object.values(wi.entries)) : [];
-        const wiTexts = entries
+        entries
             .filter((e) => e && !e.disable && e.content && (!excludeSpoilers || !isSpoilerLoreEntry(e)))
             .slice(0, budget.worldInfoMaxEntries)
-            .map((e) => String(e.content).trim().slice(0, budget.worldInfoEntryMax));
-        if (wiTexts.length) parts.push(`World Info:\n- ${wiTexts.join('\n- ')}`);
+            .forEach((e) => wiTexts.push(String(e.content).trim().slice(0, budget.worldInfoEntryMax)));
     }
+    if (includeWorldInfo && wiTexts.length < (budget.worldInfoMaxEntries || 4) && Array.isArray(state.nativeWorldInfoCache?.entries)) {
+        state.nativeWorldInfoCache.entries
+            .filter((e) => e && e.enabled !== false && e.content && (!excludeSpoilers || !e.spoiler))
+            .slice(0, Math.max(0, (budget.worldInfoMaxEntries || 4) - wiTexts.length))
+            .forEach((e) => wiTexts.push(`[${e.title}]: ${String(e.content).trim().slice(0, budget.worldInfoEntryMax || 200)}`));
+    }
+    if (wiTexts.length) parts.push(`World Info:\n- ${wiTexts.join('\n- ')}`);
 
     return parts.join('\n\n').slice(0, effectiveMax);
 }
@@ -6099,7 +6275,7 @@ function routeSelectiveContext(ig = state.igCache, ctx = null, settings = null, 
     const hideSpoilers = cfg.plotHideSpoilers !== false;
     const scanDepth = Math.max(1, Math.min(6, Math.round(Number(opts.scanDepth ?? cfg.smartRecallScanDepth) || 3)));
     const budget = getTokenBudget(cfg);
-    const maxLoreItems = budget.mode === 'ultra_lean' ? 2 : (budget.mode === 'full' ? 5 : 3);
+    const maxLoreItems = budget.mode === 'ultra_lean' ? 3 : (budget.mode === 'full' ? 8 : 5);
     const maxPhoneItems = budget.mode === 'ultra_lean' ? 2 : (budget.mode === 'full' ? 4 : 3);
 
     const recentMsgs = Array.isArray(opts.recentMessages)
@@ -6188,6 +6364,33 @@ function routeSelectiveContext(ig = state.igCache, ctx = null, settings = null, 
         }
     }
     loreCandidates.sort((a, b) => b.score - a.score);
+    // 1-hop keyword recursion: if an activated lore entry mentions another entry's trigger keywords, pull that linked entry in too
+    if (loreCandidates.length > 0 && loreCandidates.length < loreEntries.length) {
+        const pickedIds = new Set(loreCandidates.map((c) => c.id));
+        const recText = loreCandidates.slice(0, maxLoreItems).map((c) => c.line).join('\n').toLowerCase();
+        for (const entry of loreEntries) {
+            if (pickedIds.has(entry.id) || !entry.enabled || !entry.content) continue;
+            if (entry.spoiler && hideSpoilers && !entry.pinnedToScene) continue;
+            if (!Array.isArray(entry.keys) || !entry.keys.length) continue;
+            const linkedHits = entry.keys.filter((k) => matchKeywordInText(recText, k));
+            if (linkedHits.length > 0) {
+                const secOk = !entry.secondaryKeys.length || entry.secondaryKeys.some((k) => matchKeywordInText(recText, k));
+                if (secOk) {
+                    loreCandidates.push({
+                        kind: 'lore',
+                        id: entry.id,
+                        title: entry.title,
+                        category: entry.category,
+                        score: 75 + linkedHits.length * 15,
+                        reason: `Linked via: ${linkedHits.slice(0, 2).join(', ')}`,
+                        line: `[${entry.category}] ${entry.title}: ${entry.content.replace(/\s+/g, ' ').trim().slice(0, 320)}`,
+                    });
+                    pickedIds.add(entry.id);
+                }
+            }
+        }
+        loreCandidates.sort((a, b) => b.score - a.score);
+    }
     const selectedLore = loreCandidates.slice(0, maxLoreItems);
 
     const phoneCandidates = [];
@@ -8315,10 +8518,16 @@ async function generateLorebookEntriesWithLLM(ig = state.igCache, options = {}) 
         if (noteLines) contextBlocks.push(`Her Private Notes:\n${noteLines}`);
     }
 
-    const existingTitles = normalizeLorebookList(ig?.lorebook).map((e) => e.title);
+    const allowUpdates = Boolean(options.allowUpdates);
+    const existingList = normalizeLorebookList(ig?.lorebook);
+    const existingTitles = existingList.map((e) => e.title);
     if (!contextBlocks.length && !customKnowledge) {
         throw new Error('Add your own custom knowledge or select at least one active context source first.');
     }
+
+    const syncRuleLine = allowUpdates
+        ? `- SYNC & UPDATE MODE: To update or refine an existing Lorebook entry discussed above, reuse its EXACT existing "title" (and optionally set "existingId" to its id) with the full updated content and merged keywords — it will update cleanly in place without creating duplicates. Give brand-new people/places/secrets a distinct new title.`
+        : `- Do NOT duplicate existing lorebook titles listed below.`;
 
     const sys = `You are a precision SillyTavern / TauriTavern Lorebook Architect creating token-efficient, keyword-triggered World Info entries for ${info.name}'s world (interacting with ${userInfo.name}).
 Follow the active Chat Completion Preset above as #1 authority for tone, culture, dialect, and canon consistency.
@@ -8326,6 +8535,7 @@ Return ONLY valid JSON:
 {
   "entries": [
     {
+      "existingId": "",
       "title": "Concise Entry Title",
       "category": "Character | Relationship | Location | Backstory | Rule / Fact | Secret",
       "keys": ["trigger1", "trigger2", "malay_or_nickname_variant"],
@@ -8343,18 +8553,26 @@ STRICT DESIGN RULES FOR TOKEN EFFICIENCY & PROSE INTELLIGENCE:
 - Give each entry 3–8 realistic lowercase trigger "keys" (names, nicknames, locations, Malay + English synonyms) so selective recall fires reliably when mentioned.
 - Set "spoiler": true ONLY for unrevealed secrets/twists that should stay hidden until revealed or pinned.
 - Keep each "content" concrete, specific, and under 320 characters so it sharpens prose instead of diluting attention.
-- Do NOT duplicate existing lorebook titles listed below.`;
+${syncRuleLine}`;
+
+    const existingPromptLine = allowUpdates
+        ? (existingList.length
+            ? `Existing Lorebook Entries (reuse EXACT "title" / "existingId" to update in place; otherwise use a new title):\n- ${existingList.slice(0, 32).map((e) => `[id:${e.id}] ${e.title}`).join('\n- ')}`
+            : '')
+        : (existingTitles.length
+            ? `Existing Smart Lorebook Entries (DO NOT duplicate):\n- ${existingTitles.slice(0, 20).join('\n- ')}`
+            : '');
 
     const user = [
         customKnowledge ? `USER-INJECTED CUSTOM KNOWLEDGE (HIGHEST PRIORITY — faithfully structure ALL of this into Lorebook entries):\n${customKnowledge}` : '',
         focusHint ? `Focus / Angle Requested:\n${focusHint}` : '',
         contextBlocks.join('\n\n'),
-        existingTitles.length ? `Existing Smart Lorebook Entries (DO NOT duplicate):\n- ${existingTitles.slice(0, 20).join('\n- ')}` : '',
+        existingPromptLine,
         `Generate ${count} crisp, keyword-triggered Lorebook entries in JSON now.`,
     ].filter(Boolean).join('\n\n');
 
     const raw = await callLLM(sys, user, Math.max(950, count * 210), {
-        subsystem: 'plotDirector',
+        subsystem: resolveLoreSubsystem(),
         structuralOoc: true,
         preferPresetSandwich: true,
         strictJson: true,
@@ -8365,12 +8583,16 @@ STRICT DESIGN RULES FOR TOKEN EFFICIENCY & PROSE INTELLIGENCE:
     const list = Array.isArray(obj?.entries) ? obj.entries : (Array.isArray(obj) ? obj : []);
     if (!list.length) throw new Error('Model returned no Lorebook entries — try again or add more context.');
 
-    const stamped = list.slice(0, 12).map((e, i) => normalizeLorebookEntry({
-        ...e,
-        id: uid('lore'),
-        source: customKnowledge ? 'custom+ai' : 'ai',
-        enabled: true,
-    }, i)).filter((e) => e.content);
+    const stamped = list.slice(0, 12).map((e, i) => {
+        const norm = normalizeLorebookEntry({
+            ...e,
+            id: uid('lore'),
+            source: customKnowledge ? 'custom+ai' : 'ai',
+            enabled: true,
+        }, i);
+        if (e?.existingId) norm.existingId = String(e.existingId).trim();
+        return norm;
+    }).filter((e) => e.content);
     if (!stamped.length) throw new Error('Generated Lorebook entries had empty content.');
 
     const merged = mergeLorebookEntries(ig?.lorebook, stamped);
@@ -8385,7 +8607,13 @@ STRICT DESIGN RULES FOR TOKEN EFFICIENCY & PROSE INTELLIGENCE:
     };
 }
 
-// --- v3.26.0: Interactive Back-and-Forth Lorebook Co-Creation Workshop ---
+// --- v3.26.0 / v3.29.0: Interactive Back-and-Forth Lorebook Co-Creation Workshop ---
+function resolveLoreSubsystem() {
+    const s = getSettings();
+    if (s?.connectionProfiles?.lorebook) return 'lorebook';
+    return 'plotDirector';
+}
+
 function createEmptyLoreWorkshop() {
     return {
         active: false,
@@ -8394,13 +8622,51 @@ function createEmptyLoreWorkshop() {
         messages: [],
         draftEntries: [],
         feedbackDraft: '',
+        focusedEntryId: '',
+        lastAppliedSummary: '',
         busy: false,
         error: '',
     };
 }
 
-function resetLorebookWorkshop() {
+function normalizeLoreWorkshopSnapshot(raw) {
+    const base = createEmptyLoreWorkshop();
+    if (!raw || typeof raw !== 'object') return base;
+    const msgs = Array.isArray(raw.messages)
+        ? raw.messages
+            .filter((m) => m && typeof m === 'object' && m.text)
+            .slice(-40)
+            .map((m, i) => ({
+                id: String(m.id || uid(`ws_${i}`)),
+                role: m.role === 'assistant' ? 'assistant' : (m.role === 'system' ? 'system' : 'user'),
+                text: String(m.text || '').trim().slice(0, 3000),
+                questions: Array.isArray(m.questions) ? m.questions : [],
+                createdAt: Number(m.createdAt) || Date.now(),
+            }))
+        : [];
+    return {
+        ...base,
+        active: Boolean(raw.active) || msgs.length > 0,
+        mode: raw.mode === 'draft' ? 'draft' : 'chat',
+        revision: Math.max(0, Math.round(Number(raw.revision) || 0)),
+        messages: msgs,
+        draftEntries: [],
+        feedbackDraft: String(raw.feedbackDraft || '').slice(0, 2000),
+        focusedEntryId: String(raw.focusedEntryId || '').trim().slice(0, 80),
+        lastAppliedSummary: String(raw.lastAppliedSummary || '').trim().slice(0, 280),
+        busy: false,
+        error: '',
+    };
+}
+
+function persistWorkshopToIg(ig, ws = state.loreWorkshop) {
+    if (!ig || typeof ig !== 'object') return;
+    ig.loreWorkshop = normalizeLoreWorkshopSnapshot(ws);
+}
+
+function resetLorebookWorkshop(ig = state.igCache) {
     state.loreWorkshop = createEmptyLoreWorkshop();
+    if (ig && typeof ig === 'object') ig.loreWorkshop = createEmptyLoreWorkshop();
     return state.loreWorkshop;
 }
 
@@ -8624,9 +8890,13 @@ async function chatLorebookWorkshopWithLLM(ig = state.igCache, userMessage = '',
     const sources = options.sources || state.loreSources;
 
     if (!state.loreWorkshop || options.reset || !state.loreWorkshop.active) {
+        const keepFocused = options.clearFocus ? '' : String(options.focusedEntryId ?? state.loreWorkshop?.focusedEntryId ?? '');
         state.loreWorkshop = createEmptyLoreWorkshop();
         state.loreWorkshop.active = true;
         state.loreWorkshop.mode = 'chat';
+        state.loreWorkshop.focusedEntryId = keepFocused;
+    } else if (options.focusedEntryId !== undefined) {
+        state.loreWorkshop.focusedEntryId = String(options.focusedEntryId || '');
     }
     const ws = state.loreWorkshop;
     ws.mode = 'chat';
@@ -8654,23 +8924,30 @@ async function chatLorebookWorkshopWithLLM(ig = state.igCache, userMessage = '',
         createdAt: Date.now(),
     });
 
-    const syncedLoreDigest = buildSyncedLorebookDigest(ig, 2800);
+    const syncedLoreDigest = buildSyncedLorebookDigest(ig, 6000, { focusedEntryId: ws.focusedEntryId });
+    const focusedEntry = ws.focusedEntryId
+        ? normalizeLorebookList(ig?.lorebook).find((e) => e.id === ws.focusedEntryId) || null
+        : null;
+    const focusedBlock = focusedEntry
+        ? `CURRENTLY FOCUSED LOREBOOK ENTRY (User wants to discuss, fix, or update this exact entry):\n- id: ${focusedEntry.id}\n- Title: ${focusedEntry.title}\n- Category: ${focusedEntry.category}\n- Keys: ${focusedEntry.keys.join(', ') || '(none)'}\n- Flags: ${focusedEntry.constant ? 'Constant ' : ''}${focusedEntry.spoiler ? 'Spoiler ' : ''}${focusedEntry.enabled === false ? 'Disabled' : 'Enabled'}\n- Content: ${focusedEntry.content}`
+        : '';
     const syncedSourceLabel = ig?.lorebookMeta?.syncedSourceName
         ? ` (synced from ${ig.lorebookMeta.syncedSourceName})`
         : '';
-    const transcript = ws.messages.slice(-14).map((m) =>
+    const transcript = ws.messages.filter((m) => m.role !== 'system').slice(-16).map((m) =>
         `${m.role === 'user' ? 'USER' : 'ASSISTANT'}: ${m.text}`,
     ).join('\n\n');
 
     const sys = `You are a sharp, friendly creative co-writer and Lorebook brainstorming partner talking casually back-and-forth with the user about ${info.name}'s roleplay world (with ${userInfo.name}).
 IMPORTANT RULES:
 - Talk like a NORMAL conversational chatbot — plain natural prose, short bullet points only when helpful, NO JSON, NO code blocks, and DO NOT generate formal Lorebook entries yet!
-- The user wants to discuss, critique, and improve their prompt, worldbuilding details, character dynamics, hidden secrets, cultural flavor, and trigger ideas BEFORE clicking the "Satisfied — Generate Entries" button.
-- If a synced Original Lorebook is provided below, reference its real entries specifically — spot gaps, overlaps, weak keywords, or how to sync new ideas cleanly with the original canon!
+- The user wants to discuss, critique, and improve their prompt, worldbuilding details, character dynamics, hidden secrets, cultural flavor, and trigger ideas BEFORE clicking the "Apply to Lorebook" button.
+- CRITICAL SYNC RULE: The SYNCED ORIGINAL / ACTIVE LOREBOOK ENTRIES below are the LIVE truth on the user's phone right now (including any Character Book or World Info entries). Reference their REAL titles, keywords, and facts directly — NEVER claim the lorebook is empty when entries are listed! Spot gaps, contradictions, weak keywords, or how to update an existing entry cleanly.
 - Be concrete and genuinely helpful: point out what's strong, what feels vague or cliché, what details/hooks would make the RP feel richer, and suggest better phrasing for their prompt.
 - Ask 1–2 natural follow-up questions to keep the conversation moving, and keep replies concise, engaging, and easy to read (around 120–260 words).`;
 
     const user = [
+        focusedBlock,
         customKnowledge ? `USER'S CURRENT PROMPT / CUSTOM KNOWLEDGE DRAFT:\n${customKnowledge}` : '',
         focusHint ? `USER'S FOCUS / ANGLE:\n${focusHint}` : '',
         syncedLoreDigest ? `SYNCED ORIGINAL / ACTIVE LOREBOOK ENTRIES${syncedSourceLabel}:\n${syncedLoreDigest}` : '',
@@ -8680,7 +8957,7 @@ IMPORTANT RULES:
     ].filter(Boolean).join('\n\n');
 
     const raw = await callLLM(sys, user, 900, {
-        subsystem: 'plotDirector',
+        subsystem: resolveLoreSubsystem(),
         structuralOoc: true,
         preferPresetSandwich: true,
         strictJson: false,
@@ -8702,6 +8979,7 @@ IMPORTANT RULES:
         questions: [],
         createdAt: Date.now(),
     });
+    persistWorkshopToIg(ig, ws);
 
     // CRITICAL: NEVER create or save entries into ig.lorebook while chatting!
     return {
@@ -8713,7 +8991,7 @@ IMPORTANT RULES:
 
 async function generateLorebookFromWorkshopChatWithLLM(ig = state.igCache, options = {}) {
     const ws = state.loreWorkshop;
-    const msgs = Array.isArray(ws?.messages) ? ws.messages : [];
+    const msgs = Array.isArray(ws?.messages) ? ws.messages.filter((m) => m.role !== 'system') : [];
     const customKnowledge = String(options.customKnowledge !== undefined ? options.customKnowledge : (state.loreCustomKnowledgeDraft || '')).trim();
     const focusHint = String(options.focusHint !== undefined ? options.focusHint : (state.loreFocusDraft || '')).trim();
     const count = Math.max(1, Math.min(12, Math.round(Number(options.count || state.loreGenCount) || 5)));
@@ -8723,14 +9001,14 @@ async function generateLorebookFromWorkshopChatWithLLM(ig = state.igCache, optio
         throw new Error('Chat with the Lorebook Partner or add Custom Knowledge before generating entries.');
     }
 
-    const syncedLoreDigest = buildSyncedLorebookDigest(ig, 2200);
+    const syncedLoreDigest = buildSyncedLorebookDigest(ig, 4800, { focusedEntryId: ws?.focusedEntryId || '' });
     const transcriptBlock = msgs.length
         ? `AGREED BRAINSTORM DISCUSSION (FINAL DECISIONS & PROMPT IMPROVEMENTS — HIGHEST PRIORITY):\n${msgs.map((m) => `${m.role === 'user' ? 'USER' : 'PARTNER'}: ${m.text}`).join('\n\n')}`
         : '';
 
     const combinedKnowledge = [
         customKnowledge ? `ORIGINAL USER CUSTOM KNOWLEDGE / PROMPT:\n${customKnowledge}` : '',
-        syncedLoreDigest ? `SYNCED ORIGINAL LOREBOOK (keep consistent with this canon; reuse an exact title ONLY if updating/syncing that entry):\n${syncedLoreDigest}` : '',
+        syncedLoreDigest ? `SYNCED ORIGINAL LOREBOOK (keep consistent with this canon; reuse an exact title & existingId to UPDATE an existing entry in place):\n${syncedLoreDigest}` : '',
         transcriptBlock,
     ].filter(Boolean).join('\n\n');
 
@@ -8739,6 +9017,7 @@ async function generateLorebookFromWorkshopChatWithLLM(ig = state.igCache, optio
         focusHint,
         count,
         sources,
+        allowUpdates: true,
     });
 
     state.loreLastGen = {
@@ -8749,11 +9028,98 @@ async function generateLorebookFromWorkshopChatWithLLM(ig = state.igCache, optio
         sources,
         at: Date.now(),
     };
-    state.loreWorkshop = createEmptyLoreWorkshop();
+    const appliedMsg = `Applied to Lorebook: +${res.addedCount} new${res.updatedCount ? `, ${res.updatedCount} updated` : ''}`;
+    if (options.keepChatOpen && ws) {
+        ws.lastAppliedSummary = appliedMsg;
+        ws.messages.push({
+            id: uid('ws_sys'),
+            role: 'system',
+            text: `✅ ${appliedMsg} — keep chatting to refine further, or tap Clear when done.`,
+            questions: [],
+            createdAt: Date.now(),
+        });
+        persistWorkshopToIg(ig, ws);
+    } else {
+        resetLorebookWorkshop(ig);
+    }
     return {
         ...res,
         transcriptTurns: msgs.length,
+        appliedSummary: appliedMsg,
     };
+}
+
+async function syncLorebookFromRpChatWithLLM(ig = state.igCache, opts = {}) {
+    const ctx = getCtx();
+    const info = getCharInfo();
+    const userInfo = getUserInfo();
+    const chatSnippet = getLastChatSnippet(Number(opts.msgCount) || 10, Number(opts.maxChars) || 2600);
+    if (!chatSnippet) {
+        throw new Error('No RP chat messages to sync yet.');
+    }
+    const existingDigest = buildSyncedLorebookDigest(ig, 4600);
+    const sys = `You are a strict Canon Lorebook Keeper syncing recent back-and-forth roleplay chat into ${info.name}'s Smart Lorebook (with ${userInfo.name}).
+Return ONLY valid JSON:
+{
+  "summary": "1-sentence summary of what changed",
+  "entries": [
+    {
+      "existingId": "",
+      "title": "Concise Entry Title",
+      "category": "Character | Relationship | Location | Backstory | Rule / Fact | Secret",
+      "keys": ["kw1", "kw2"],
+      "secondaryKeys": [],
+      "content": "Concise, concrete canonical facts established in chat (1-3 sentences).",
+      "constant": false,
+      "spoiler": false
+    }
+  ]
+}
+RULES:
+- Extract ONLY durable, confirmed story facts: new named people/NPCs, relationship shifts, promises, secrets, locations, jobs/schedules, recurring items, or timeline events. Ignore greetings/filler.
+- To update an existing entry, reuse its EXACT "title" AND set "existingId" to its id so it merges cleanly without duplicates.
+- If nothing new & durable happened, return {"summary":"Lorebook already up to date with recent RP chat.","entries":[]}.`;
+    const user = [
+        existingDigest ? `EXISTING LOREBOOK ENTRIES:\n${existingDigest}` : 'EXISTING LOREBOOK: (empty)',
+        `RECENT BACK-AND-FORTH RP CHAT:\n${chatSnippet}`,
+        `Extract updates & new canonical facts now. Return ONLY the JSON object.`,
+    ].join('\n\n');
+    const raw = await callLLM(sys, user, 1200, {
+        subsystem: resolveLoreSubsystem(),
+        structuralOoc: true,
+        preferPresetSandwich: true,
+        strictJson: true,
+        includeRecentChat: false,
+    });
+    const parsed = cleanJsonBlock(raw);
+    const incoming = Array.isArray(parsed?.entries) ? parsed.entries : [];
+    let addedCount = 0;
+    let updatedCount = 0;
+    if (incoming.length) {
+        const stamped = incoming.slice(0, 8).map((e, i) => {
+            const norm = normalizeLorebookEntry({
+                ...e,
+                id: uid('lore'),
+                source: 'rp_sync',
+                enabled: true,
+            }, i);
+            if (e?.existingId) norm.existingId = String(e.existingId).trim();
+            return norm;
+        }).filter((e) => e.content);
+        const merged = mergeLorebookEntries(ig?.lorebook, stamped);
+        if (ig && typeof ig === 'object') ig.lorebook = merged.entries;
+        addedCount = merged.addedCount;
+        updatedCount = merged.updatedCount;
+    }
+    const summary = String(parsed?.summary || (addedCount || updatedCount ? `+${addedCount} new, ${updatedCount} updated from RP chat.` : 'Lorebook already up to date with recent RP chat.')).trim();
+    if (ig && typeof ig === 'object') {
+        ig.lorebookMeta = {
+            ...(ig.lorebookMeta || {}),
+            lastRpSyncAt: Date.now(),
+            lastRpSyncSummary: summary,
+        };
+    }
+    return { addedCount, updatedCount, summary, entries: normalizeLorebookList(ig?.lorebook) };
 }
 
 // --- v3.27.0: Inline Profile Caption / Status Note & Post Caption Helpers ---
@@ -14652,195 +15018,312 @@ function renderNotesTab(main, ig, settings) {
     main.appendChild(wrap);
 }
 
-// --- v3.24.0: Smart Lorebook & Selective Context Recall Tab ---
+// --- v3.24.0 / v3.29.0: Smart Lorebook & Living Back-and-Forth Sync Hub ---
 function renderLorebookTab(main, ig, settings) {
+    const ctx = getCtx();
     const info = getCharInfo();
     ig.lorebook = normalizeLorebookList(ig.lorebook);
-    const routed = routeSelectiveContext(ig, getCtx(), settings, info);
+    if (!state.loreWorkshop) state.loreWorkshop = createEmptyLoreWorkshop();
+    const ws = state.loreWorkshop;
+    const routed = routeSelectiveContext(ig, ctx, settings, info);
     const triggeredSet = new Set(routed.triggeredIds);
     const srcFlags = state.loreSources || { chat: true, card: true, whatsapp: true, ig: true, plot: true, notes: true };
-    const searchQ = String(state.loreSearch || '').trim().toLowerCase();
-    const filteredEntries = ig.lorebook.filter((e) => {
-        if (!searchQ) return true;
-        const hay = `${e.title} ${e.category} ${e.keys.join(' ')} ${e.content}`.toLowerCase();
-        return hay.includes(searchQ);
-    });
+    const subTab = ['chat', 'entries', 'recall'].includes(state.loreSubTab) ? state.loreSubTab : 'chat';
+    const catFilter = String(state.loreCategoryFilter || 'all');
+    const allLiveEntries = collectAllActiveLorebookEntries(ig, ctx, info);
+    const nativeOnlyCount = Math.max(0, allLiveEntries.length - ig.lorebook.length);
+    const wsMsgs = Array.isArray(ws.messages) ? ws.messages : [];
+    const wsRealMsgCount = wsMsgs.filter((m) => m.role !== 'system').length;
+    const focusedEntry = ws.focusedEntryId ? ig.lorebook.find((e) => e.id === ws.focusedEntryId) || null : null;
+    if (ws.focusedEntryId && !focusedEntry) ws.focusedEntryId = '';
 
     const wrap = document.createElement('div');
-    wrap.className = 'crp-notes-wrap';
+    wrap.className = 'crp-notes-wrap crp-lore-hub';
     wrap.innerHTML = `
-        <div class="crp-ig-card crp-lore-recall-card">
-            <div class="crp-ig-card-title">
-                <span>🎯 Smart Selective Recall (Depth 2 · KV-Cache Safe)</span>
-                <span class="crp-lore-badge ${routed.estimatedTokens === 0 ? 'idle' : 'active'}">
-                    ${routed.estimatedTokens === 0
-                        ? '0t injected (idle)'
-                        : `${routed.estimatedTokens}t active${routed.savedPercent > 0 ? ` · Saved ${routed.savedPercent}%` : ''}`}
-                </span>
+        <div class="crp-ig-card crp-lore-topbar-card">
+            <div class="crp-row-between" style="gap:8px;align-items:center;flex-wrap:wrap;">
+                <div>
+                    <div style="font-size:13.5px;font-weight:700;color:#f8fafc;">📖 ${escHtml(info.name)}'s Lorebook</div>
+                    <div style="font-size:11px;color:#94a3b8;margin-top:1px;">
+                        ${ig.lorebook.length} entries${nativeOnlyCount ? ` (+${nativeOnlyCount} native)` : ''} ·
+                        <span style="color:${routed.estimatedTokens > 0 ? '#6ee7b7' : '#94a3b8'};font-weight:600;">
+                            ${routed.estimatedTokens > 0 ? `${routed.estimatedTokens}t active in RP` : '0t idle'}
+                        </span>
+                    </div>
+                </div>
+                <button type="button" class="crp-btn crp-btn-sm crp-btn-primary" id="crp-lore-sync-rp" ${ws.busy ? 'disabled' : ''} title="Pull new facts & updates directly from recent back-and-forth RP chat">
+                    📡 Sync from RP Chat
+                </button>
             </div>
-            <div style="font-size:11px;color:#b4bcc8;line-height:1.45;">
-                Pulls <b>only</b> Lorebook entries, WhatsApp chats, Notes &amp; IG posts that match your last <b>${routed.scanDepth}</b> RP turns (or are pinned to scene). Casual unrelated chats pay <b>0 extra tokens</b> and keep prose sharp.
-            </div>
-            <div class="crp-row" style="gap:8px;flex-wrap:wrap;align-items:center;">
-                <label class="crp-row" style="font-size:12px;cursor:pointer;flex:1;min-width:170px;">
-                    <input type="checkbox" id="crp-lore-smart-toggle" ${settings.smartContextRouting !== false ? 'checked' : ''} />
-                    Smart Selective Recall (Recommended)
-                </label>
-                <label class="crp-row" style="font-size:11.5px;color:#a8a8a8;gap:5px;">
-                    Scan last
-                    <select class="crp-select" id="crp-lore-scan-depth" style="width:auto;padding:3px 7px;font-size:11.5px;">
-                        ${[1, 2, 3, 4, 5, 6].map((n) => `<option value="${n}" ${(Number(settings.smartRecallScanDepth) || 3) === n ? 'selected' : ''}>${n} turns</option>`).join('')}
-                    </select>
-                </label>
-            </div>
-            <div class="crp-lore-active-list">
-                ${routed.items.length
-                    ? routed.items.map((it) => `
-                        <div class="crp-lore-active-item">
-                            <span class="crp-lore-kind">${it.kind === 'lore' ? '📚' : it.kind === 'whatsapp' ? '💬' : it.kind === 'note' ? '🔒' : '📸'}</span>
-                            <span class="crp-lore-active-title">${escHtml(it.title)}</span>
-                            <span class="crp-lore-active-reason">${escHtml(it.reason)}</span>
-                        </div>
-                    `).join('')
-                    : `<div class="crp-muted" style="font-size:11px;">No phone/lore items triggered by recent RP messages — 0 extra tokens injected! Mention a keyword, contact name, or tap 📌 Pin to Scene on any entry or WhatsApp chat.</div>`}
+            ${ig.lorebookMeta?.lastRpSyncSummary ? `<div class="crp-lore-sync-note">↻ ${escHtml(ig.lorebookMeta.lastRpSyncSummary)}</div>` : ''}
+            <div class="crp-lore-subtabs" id="crp-lore-subtabs">
+                <button type="button" class="crp-lore-subtab ${subTab === 'chat' ? 'active' : ''}" data-lore-sub="chat">
+                    💬 Brainstorm${wsRealMsgCount ? ` <span class="crp-lore-tab-ct">${wsRealMsgCount}</span>` : ''}
+                </button>
+                <button type="button" class="crp-lore-subtab ${subTab === 'entries' ? 'active' : ''}" data-lore-sub="entries">
+                    📚 Entries <span class="crp-lore-tab-ct">${ig.lorebook.length}</span>
+                </button>
+                <button type="button" class="crp-lore-subtab ${subTab === 'recall' ? 'active' : ''}" data-lore-sub="recall">
+                    🎯 Recall${routed.items.length ? ` <span class="crp-lore-tab-ct is-hit">${routed.items.length}</span>` : ''}
+                </button>
             </div>
         </div>
 
-        <div class="crp-ig-card">
-            <div class="crp-ig-card-title">
-                <span>💬 Lorebook Brainstorm Chat + Sync Original Lorebook</span>
-                <span style="font-size:11px;color:#8e8e8e;">Talk First · Generates Only When Satisfied</span>
-            </div>
-            <div class="crp-lore-sync-bar">
-                <div class="crp-row-between" style="gap:6px;flex-wrap:wrap;">
-                    <span class="crp-lore-sync-label">
-                        ${ig.lorebookMeta?.syncedSourceName
-                            ? `Synced: <strong>${escHtml(ig.lorebookMeta.syncedSourceName)}</strong> (${ig.lorebook.length} total)`
-                            : 'Import your original Lorebook (.json) to sync it with Brainstorm Chat, Smart Recall & Multiverse'}
-                    </span>
-                    <select class="crp-select" id="crp-lore-sync-mode" style="width:auto;padding:3px 7px;font-size:11px;" title="Choose whether importing merges into existing entries or replaces them">
-                        <option value="merge" ${(state.loreSyncMode || 'merge') === 'merge' ? 'selected' : ''}>Sync: Merge</option>
-                        <option value="replace" ${state.loreSyncMode === 'replace' ? 'selected' : ''}>Sync: Replace</option>
-                    </select>
-                </div>
-                <div class="crp-row" style="gap:6px;flex-wrap:wrap;">
-                    <label class="crp-btn crp-btn-sm crp-btn-primary" style="cursor:pointer;flex:1;text-align:center;" title="Import an original SillyTavern / TauriTavern World Info or Character Card .json lorebook">
-                        ⬆ Import Original Lorebook (.json)
-                        <input type="file" id="crp-lore-sync-file" accept=".json,application/json" style="display:none;" />
-                    </label>
-                    <button type="button" class="crp-btn crp-btn-sm" id="crp-lore-sync-card" title="Pull embedded character_book entries directly from the active character card">
-                        ↻ Sync Card Lorebook
-                    </button>
-                </div>
-            </div>
-            <label class="crp-label">Your Prompt / Custom Knowledge (world facts, character secrets, relationships, locations, slang, rules)
-                <textarea class="crp-textarea" id="crp-lore-custom-knowledge" rows="3" placeholder="Paste any prompt ideas or facts you want to discuss and improve first (e.g. 'Her father owns a kopitiam in Section 13 Shah Alam; she secretly hates durian; her best friend Nadia works at Pavilion KL...')..." style="font-size:12px;margin-top:4px;">${escHtml(state.loreCustomKnowledgeDraft || '')}</textarea>
-            </label>
-            <div class="crp-row" style="gap:6px;">
-                <input class="crp-input" id="crp-lore-focus" value="${escHtml(state.loreFocusDraft || '')}" placeholder="Optional focus (e.g. 'family & friends', 'college locations', 'secret backstory')" style="flex:1;font-size:12px;" />
-                <select class="crp-select" id="crp-lore-count" style="width:92px;font-size:11.5px;">
-                    ${[3, 5, 8, 12].map((n) => `<option value="${n}" ${(Number(state.loreGenCount) || 5) === n ? 'selected' : ''}>${n} entries</option>`).join('')}
-                </select>
-            </div>
-            <div class="crp-lore-sources-row">
-                <span style="font-size:11px;color:#8e8e8e;">Scan sources:</span>
-                ${[
-                    ['chat', 'RP Chat'],
-                    ['card', 'Card'],
-                    ['whatsapp', 'WhatsApp'],
-                    ['ig', 'CharGram'],
-                    ['plot', 'Plot'],
-                    ['notes', 'Notes'],
-                ].map(([k, label]) => `
-                    <label class="crp-lore-src-chip">
-                        <input type="checkbox" data-lore-src="${k}" ${srcFlags[k] !== false ? 'checked' : ''} />
-                        <span>${label}</span>
-                    </label>
-                `).join('')}
-            </div>
-            <button type="button" class="crp-btn crp-btn-ig" id="crp-lore-gen-btn" style="width:100%;" ${state.loreWorkshop?.busy ? 'disabled' : ''}>
-                ${state.loreWorkshop?.active ? '↻ Restart Brainstorm Chat' : '💬 Start Back-and-Forth Brainstorm Chat'}
-            </button>
-            ${state.loreBusyMsg ? `<div class="crp-status" style="color:#a78bfa;font-weight:600;">${escHtml(state.loreBusyMsg)}</div>` : ''}
-
-            <div class="crp-lore-workshop" id="crp-lore-workshop">
-                <div class="crp-lore-ws-head">
-                    <div class="crp-lore-ws-title">Lorebook Brainstorm Chat</div>
-                    <div class="crp-lore-ws-meta">
-                        <span>${(state.loreWorkshop?.messages || []).length} ${(state.loreWorkshop?.messages || []).length === 1 ? 'message' : 'messages'}</span>
-                        <span aria-hidden="true">·</span>
-                        <span class="crp-lore-ws-pending-txt">Chatting — no entries created yet</span>
-                    </div>
-                </div>
-
-                <div class="crp-lore-ws-chat" id="crp-lore-ws-chat">
-                    ${(state.loreWorkshop?.messages || []).length ? (state.loreWorkshop.messages || []).map((msg) => `
-                        <div class="crp-lore-ws-msg ${msg.role === 'user' ? 'is-user' : 'is-ai'}">
-                            <div class="crp-lore-ws-sender">${msg.role === 'user' ? 'You' : 'Lorebook Partner'}</div>
-                            <div class="crp-lore-ws-text">${escHtml(msg.text)}</div>
-                        </div>
-                    `).join('') : `
-                        <div class="crp-lore-ws-empty">
-                            Ask how to improve your prompt, brainstorm world details, or hit <strong>Start Back-and-Forth Brainstorm Chat</strong> above. No Lorebook entries will be generated until you click <strong>Satisfied — Generate Entries</strong>.
-                        </div>
-                    `}
-                </div>
-
-                <div class="crp-lore-ws-composer">
-                    <textarea class="crp-textarea" id="crp-lore-ws-input" rows="2" placeholder="Chat naturally (e.g. 'How can I make my prompt sharper? What secrets or locations am I missing?') — Enter to send..." style="font-size:12px;">${escHtml(state.loreWorkshop?.feedbackDraft || '')}</textarea>
-                    <div class="crp-lore-ws-actions">
-                        <button type="button" class="crp-btn crp-btn-sm crp-btn-primary" id="crp-lore-ws-send" ${state.loreWorkshop?.busy ? 'disabled' : ''}>Send</button>
-                        <div class="crp-row" style="gap:6px;margin-left:auto;flex-wrap:wrap;">
-                            ${state.loreLastGen ? `<button type="button" class="crp-btn crp-btn-sm" id="crp-lore-retry-btn" title="Replace the last generated Lorebook batch with a fresh retry" ${state.loreWorkshop?.busy ? 'disabled' : ''}>↻ Retry Last</button>` : ''}
-                            ${(state.loreWorkshop?.messages || []).length ? `<button type="button" class="crp-btn crp-btn-sm" id="crp-lore-ws-discard" ${state.loreWorkshop?.busy ? 'disabled' : ''}>Clear</button>` : ''}
-                            <button type="button" class="crp-btn crp-btn-sm crp-btn-satisfied" id="crp-lore-ws-satisfied" ${state.loreWorkshop?.busy || (!(state.loreWorkshop?.messages || []).length && !String(state.loreCustomKnowledgeDraft || '').trim()) ? 'disabled' : ''}>
-                                ✓ Satisfied — Generate Entries
-                            </button>
-                        </div>
-                    </div>
-                </div>
-            </div>
-
-            <details id="crp-lore-manual-box">
-                <summary style="cursor:pointer;font-size:11.5px;color:#d4d4d8;font-weight:600;">+ Add Manual Lorebook Entry</summary>
-                <div style="display:flex;flex-direction:column;gap:6px;margin-top:8px;">
-                    <div class="crp-row" style="gap:6px;">
-                        <input class="crp-input" id="crp-lore-add-title" placeholder="Entry title (e.g. Nadia's Cafe)" style="flex:1;font-size:12px;" />
-                        <select class="crp-select" id="crp-lore-add-cat" style="width:115px;font-size:11.5px;">
-                            ${LOREBOOK_CATEGORIES.map((c) => `<option value="${c}">${c}</option>`).join('')}
+        <div class="crp-lore-pane ${subTab === 'chat' ? '' : 'is-hidden'}" data-lore-pane="chat">
+            <div class="crp-ig-card">
+                <div class="crp-lore-sync-bar">
+                    <div class="crp-row-between" style="gap:6px;flex-wrap:wrap;">
+                        <span class="crp-lore-sync-label">
+                            ${allLiveEntries.length
+                                ? `🟢 Live-synced to chat: <strong>${ig.lorebook.length}</strong> entries${nativeOnlyCount ? ` + <strong>${nativeOnlyCount}</strong> native` : ''}${ig.lorebookMeta?.syncedSourceName ? ` (${escHtml(ig.lorebookMeta.syncedSourceName)})` : ''}`
+                                : 'No lorebook entries yet — import your original .json or sync from RP chat.'}
+                        </span>
+                        <select class="crp-select" id="crp-lore-sync-mode" style="width:auto;padding:3px 7px;font-size:11px;" title="Choose whether importing merges into existing entries or replaces them">
+                            <option value="merge" ${(state.loreSyncMode || 'merge') === 'merge' ? 'selected' : ''}>Sync: Merge</option>
+                            <option value="replace" ${state.loreSyncMode === 'replace' ? 'selected' : ''}>Sync: Replace</option>
                         </select>
                     </div>
-                    <input class="crp-input" id="crp-lore-add-keys" placeholder="Trigger keywords, comma-separated (e.g. nadia, cafe, kopitiam, shah alam)" style="font-size:12px;" />
-                    <textarea class="crp-textarea" id="crp-lore-add-content" rows="2" placeholder="Compact factual lore (1-3 sentences, no fluff)..." style="font-size:12px;"></textarea>
-                    <div class="crp-row-between" style="gap:8px;flex-wrap:wrap;">
-                        <div class="crp-row" style="gap:10px;font-size:11.5px;">
-                            <label class="crp-row" style="cursor:pointer;gap:4px;"><input type="checkbox" id="crp-lore-add-const" /> Constant</label>
-                            <label class="crp-row" style="cursor:pointer;gap:4px;"><input type="checkbox" id="crp-lore-add-spoiler" /> 🔒 Spoiler</label>
-                        </div>
-                        <button type="button" class="crp-btn crp-btn-sm crp-btn-primary" id="crp-lore-add-btn">Save Entry</button>
+                    <div class="crp-row" style="gap:6px;flex-wrap:wrap;">
+                        <label class="crp-btn crp-btn-sm crp-btn-primary" style="cursor:pointer;flex:1;text-align:center;" title="Import an original SillyTavern / TauriTavern World Info or Character Card .json lorebook">
+                            ⬆ Import Original Lorebook (.json)
+                            <input type="file" id="crp-lore-sync-file" accept=".json,application/json" style="display:none;" />
+                        </label>
+                        <button type="button" class="crp-btn crp-btn-sm" id="crp-lore-sync-card" title="Pull embedded character_book & active TauriTavern World Info books">
+                            ↻ Sync Card &amp; WI
+                        </button>
                     </div>
                 </div>
-            </details>
-        </div>
 
-        <div id="crp-lore-history-cards-slot"></div>
+                ${focusedEntry ? `
+                    <div class="crp-lore-focus-pill">
+                        <span style="min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;">🎯 Discussing: <strong>${escHtml(focusedEntry.title)}</strong></span>
+                        <button type="button" class="crp-lore-focus-clear" id="crp-lore-clear-focus" title="Stop focusing on this single entry">&times;</button>
+                    </div>
+                ` : ''}
 
-        <div class="crp-ig-card">
-            <div class="crp-ig-card-title">
-                <span>📚 ${escHtml(info.name)}'s Smart Lorebook (${ig.lorebook.length})</span>
-                <div class="crp-row" style="gap:4px;flex-wrap:wrap;">
-                    <button type="button" class="crp-btn crp-btn-sm" id="crp-lore-open-multiverse" title="Rewrite current RP or .jsonl chat using this Lorebook">Multiverse Rewrite</button>
-                    <button type="button" class="crp-btn crp-btn-sm" id="crp-lore-export-btn" title="Export as SillyTavern / TauriTavern World Info JSON">⬇ Export .json</button>
-                    <label class="crp-btn crp-btn-sm" style="cursor:pointer;" title="Import SillyTavern / TauriTavern World Info JSON">
-                        ⬆ Import
-                        <input type="file" id="crp-lore-import-file" accept=".json,application/json" style="display:none;" />
-                    </label>
+                <details id="crp-lore-setup-box" ${state.loreShowAdvancedSetup || String(state.loreCustomKnowledgeDraft || '').trim() ? 'open' : ''}>
+                    <summary style="cursor:pointer;font-size:11.5px;color:#cbd5e1;font-weight:600;">⚙️ Prompt Draft, Count &amp; Scan Sources</summary>
+                    <div style="display:flex;flex-direction:column;gap:7px;margin-top:8px;">
+                        <label class="crp-label">Your Prompt / Custom Knowledge (world facts, character secrets, relationships, locations, slang, rules)
+                            <textarea class="crp-textarea" id="crp-lore-custom-knowledge" rows="3" placeholder="Paste any prompt ideas or facts you want to discuss and improve first..." style="font-size:12px;margin-top:4px;">${escHtml(state.loreCustomKnowledgeDraft || '')}</textarea>
+                        </label>
+                        <div class="crp-row" style="gap:6px;">
+                            <input class="crp-input" id="crp-lore-focus" value="${escHtml(state.loreFocusDraft || '')}" placeholder="Optional focus (e.g. 'family & friends', 'secret backstory')" style="flex:1;font-size:12px;" />
+                            <select class="crp-select" id="crp-lore-count" style="width:92px;font-size:11.5px;">
+                                ${[3, 5, 8, 12].map((n) => `<option value="${n}" ${(Number(state.loreGenCount) || 5) === n ? 'selected' : ''}>${n} entries</option>`).join('')}
+                            </select>
+                        </div>
+                        <div class="crp-lore-sources-row">
+                            <span style="font-size:11px;color:#8e8e8e;">Scan sources:</span>
+                            ${[
+                                ['chat', 'RP Chat'],
+                                ['card', 'Card'],
+                                ['whatsapp', 'WhatsApp'],
+                                ['ig', 'CharGram'],
+                                ['plot', 'Plot'],
+                                ['notes', 'Notes'],
+                            ].map(([k, label]) => `
+                                <label class="crp-lore-src-chip">
+                                    <input type="checkbox" data-lore-src="${k}" ${srcFlags[k] !== false ? 'checked' : ''} />
+                                    <span>${label}</span>
+                                </label>
+                            `).join('')}
+                        </div>
+                    </div>
+                </details>
+
+                ${state.loreBusyMsg ? `<div class="crp-status" style="color:#a78bfa;font-weight:600;">${escHtml(state.loreBusyMsg)}</div>` : ''}
+
+                <div class="crp-lore-workshop" id="crp-lore-workshop">
+                    <div class="crp-lore-ws-head">
+                        <div class="crp-lore-ws-title">Lorebook Brainstorm Chat</div>
+                        <div class="crp-lore-ws-meta">
+                            <span>${wsRealMsgCount} ${wsRealMsgCount === 1 ? 'message' : 'messages'}</span>
+                            <span aria-hidden="true">·</span>
+                            <span class="crp-lore-ws-pending-txt">${ws.lastAppliedSummary ? escHtml(ws.lastAppliedSummary) : 'Reads your live lorebook every turn'}</span>
+                        </div>
+                    </div>
+
+                    <div class="crp-lore-ws-chat" id="crp-lore-ws-chat">
+                        ${wsMsgs.length ? wsMsgs.map((msg) => `
+                            <div class="crp-lore-ws-msg ${msg.role === 'user' ? 'is-user' : (msg.role === 'system' ? 'is-system' : 'is-ai')}">
+                                ${msg.role !== 'system' ? `<div class="crp-lore-ws-sender">${msg.role === 'user' ? 'You' : 'Lorebook Partner'}</div>` : ''}
+                                <div class="crp-lore-ws-text">${escHtml(msg.text)}</div>
+                            </div>
+                        `).join('') : `
+                            <div class="crp-lore-ws-empty">
+                                Talk naturally about your existing lorebook, fix gaps, or sharpen triggers. Tap a starter below or start typing — entries only update when you click <strong>✓ Apply to Lorebook</strong>.
+                            </div>
+                            <div class="crp-lore-quick-chips">
+                                <button type="button" class="crp-lore-quick-chip" data-ws-quick="Audit my current lorebook entries for gaps, contradictions, or weak trigger keywords.">🔍 Audit gaps</button>
+                                <button type="button" class="crp-lore-quick-chip" data-ws-quick="Suggest sharper Malay & English trigger keywords for my existing lorebook entries.">🔑 Sharpen triggers</button>
+                                <button type="button" class="crp-lore-quick-chip" data-ws-quick="Brainstorm 3 compelling secrets, relationship tensions, or hidden hooks grounded in our lorebook & RP.">🤫 Secrets &amp; hooks</button>
+                                <button type="button" class="crp-lore-quick-chip" data-ws-quick="Compare my recent RP chat with the lorebook and point out what should be updated or added.">🔄 Compare with RP</button>
+                            </div>
+                        `}
+                    </div>
+
+                    <div class="crp-lore-ws-composer">
+                        <textarea class="crp-textarea" id="crp-lore-ws-input" rows="2" placeholder="${focusedEntry ? `Ask how to update "${escHtml(focusedEntry.title)}"...` : 'Chat about your lorebook (Enter to send)...'}" style="font-size:12px;">${escHtml(ws.feedbackDraft || '')}</textarea>
+                        <div class="crp-lore-ws-actions">
+                            <button type="button" class="crp-btn crp-btn-sm crp-btn-primary" id="crp-lore-ws-send" ${ws.busy ? 'disabled' : ''}>Send</button>
+                            <button type="button" class="crp-btn crp-btn-sm crp-btn-ig" id="crp-lore-gen-btn" ${ws.busy ? 'disabled' : ''} title="Kick off or restart a fresh brainstorm review">
+                                ${ws.active ? '↻ Restart' : '✨ Start Review'}
+                            </button>
+                            <div class="crp-row" style="gap:6px;margin-left:auto;flex-wrap:wrap;">
+                                ${state.loreLastGen ? `<button type="button" class="crp-btn crp-btn-sm" id="crp-lore-retry-btn" title="Replace the last generated Lorebook batch with a fresh retry" ${ws.busy ? 'disabled' : ''}>↻ Retry Last</button>` : ''}
+                                ${wsMsgs.length ? `<button type="button" class="crp-btn crp-btn-sm" id="crp-lore-ws-discard" ${ws.busy ? 'disabled' : ''}>Clear</button>` : ''}
+                                <button type="button" class="crp-btn crp-btn-sm crp-btn-satisfied" id="crp-lore-ws-satisfied" ${ws.busy || (!wsRealMsgCount && !String(state.loreCustomKnowledgeDraft || '').trim()) ? 'disabled' : ''}>
+                                    ✓ Apply to Lorebook
+                                </button>
+                            </div>
+                        </div>
+                    </div>
                 </div>
             </div>
-            <input class="crp-input" id="crp-lore-search" value="${escHtml(state.loreSearch || '')}" placeholder="Filter lore entries by title, keyword, or text..." style="font-size:12px;" />
-            <div id="crp-lore-list" style="display:flex;flex-direction:column;gap:8px;"></div>
+        </div>
+
+        <div class="crp-lore-pane ${subTab === 'entries' ? '' : 'is-hidden'}" data-lore-pane="entries">
+            <div class="crp-ig-card">
+                <div class="crp-ig-card-title">
+                    <span>📚 ${escHtml(info.name)}'s Smart Lorebook (${ig.lorebook.length})</span>
+                    <div class="crp-row" style="gap:4px;flex-wrap:wrap;">
+                        <button type="button" class="crp-btn crp-btn-sm" id="crp-lore-open-multiverse" title="Rewrite current RP or .jsonl chat using this Lorebook">Multiverse Rewrite</button>
+                        <button type="button" class="crp-btn crp-btn-sm" id="crp-lore-push-wi" title="Save directly into TauriTavern World Info">☁️ Push WI</button>
+                        <button type="button" class="crp-btn crp-btn-sm" id="crp-lore-export-btn" title="Export as SillyTavern / TauriTavern World Info JSON">⬇ Export .json</button>
+                        <label class="crp-btn crp-btn-sm" style="cursor:pointer;" title="Import SillyTavern / TauriTavern World Info JSON">
+                            ⬆ Import
+                            <input type="file" id="crp-lore-import-file" accept=".json,application/json" style="display:none;" />
+                        </label>
+                    </div>
+                </div>
+
+                <details id="crp-lore-manual-box">
+                    <summary style="cursor:pointer;font-size:11.5px;color:#d4d4d8;font-weight:600;">+ Add Manual Lorebook Entry</summary>
+                    <div style="display:flex;flex-direction:column;gap:6px;margin-top:8px;">
+                        <div class="crp-row" style="gap:6px;">
+                            <input class="crp-input" id="crp-lore-add-title" placeholder="Entry title (e.g. Nadia's Cafe)" style="flex:1;font-size:12px;" />
+                            <select class="crp-select" id="crp-lore-add-cat" style="width:115px;font-size:11.5px;">
+                                ${LOREBOOK_CATEGORIES.map((c) => `<option value="${c}">${c}</option>`).join('')}
+                            </select>
+                        </div>
+                        <input class="crp-input" id="crp-lore-add-keys" placeholder="Trigger keywords, comma-separated (e.g. nadia, cafe, kopitiam, shah alam)" style="font-size:12px;" />
+                        <textarea class="crp-textarea" id="crp-lore-add-content" rows="2" placeholder="Compact factual lore (1-3 sentences, no fluff)..." style="font-size:12px;"></textarea>
+                        <div class="crp-row-between" style="gap:8px;flex-wrap:wrap;">
+                            <div class="crp-row" style="gap:10px;font-size:11.5px;">
+                                <label class="crp-row" style="cursor:pointer;gap:4px;"><input type="checkbox" id="crp-lore-add-const" /> Constant</label>
+                                <label class="crp-row" style="cursor:pointer;gap:4px;"><input type="checkbox" id="crp-lore-add-spoiler" /> 🔒 Spoiler</label>
+                            </div>
+                            <button type="button" class="crp-btn crp-btn-sm crp-btn-primary" id="crp-lore-add-btn">Save Entry</button>
+                        </div>
+                    </div>
+                </details>
+
+                <div class="crp-lore-cat-chips">
+                    <button type="button" class="crp-lore-cat-chip ${catFilter === 'all' ? 'active' : ''}" data-lore-cat="all">All (${ig.lorebook.length})</button>
+                    <button type="button" class="crp-lore-cat-chip ${catFilter === 'active' ? 'active' : ''}" data-lore-cat="active">🎯 Active (${routed.loreItems.length})</button>
+                    <button type="button" class="crp-lore-cat-chip ${catFilter === 'pinned' ? 'active' : ''}" data-lore-cat="pinned">📌 Pinned</button>
+                    ${LOREBOOK_CATEGORIES.map((c) => `<button type="button" class="crp-lore-cat-chip ${catFilter === c ? 'active' : ''}" data-lore-cat="${escHtml(c)}">${escHtml(c.split(' ')[0])}</button>`).join('')}
+                </div>
+                <input class="crp-input" id="crp-lore-search" value="${escHtml(state.loreSearch || '')}" placeholder="Filter lore entries by title, keyword, or text..." style="font-size:12px;" />
+                <div id="crp-lore-list" style="display:flex;flex-direction:column;gap:8px;"></div>
+            </div>
+        </div>
+
+        <div class="crp-lore-pane ${subTab === 'recall' ? '' : 'is-hidden'}" data-lore-pane="recall">
+            <div class="crp-ig-card crp-lore-recall-card">
+                <div class="crp-ig-card-title">
+                    <span>🎯 Smart Selective Recall (Depth 2 · KV-Cache Safe)</span>
+                    <span class="crp-lore-badge ${routed.estimatedTokens === 0 ? 'idle' : 'active'}">
+                        ${routed.estimatedTokens === 0
+                            ? '0t injected (idle)'
+                            : `${routed.estimatedTokens}t active${routed.savedPercent > 0 ? ` · Saved ${routed.savedPercent}%` : ''}`}
+                    </span>
+                </div>
+                <div style="font-size:11px;color:#b4bcc8;line-height:1.45;">
+                    Pulls <b>only</b> Lorebook entries (with 1-hop linked recursion), WhatsApp chats, Notes &amp; IG posts matching your last <b>${routed.scanDepth}</b> RP turns or pinned to scene. Unrelated turns pay <b>0 extra tokens</b>.
+                </div>
+                <div class="crp-row" style="gap:8px;flex-wrap:wrap;align-items:center;">
+                    <label class="crp-row" style="font-size:12px;cursor:pointer;flex:1;min-width:170px;">
+                        <input type="checkbox" id="crp-lore-smart-toggle" ${settings.smartContextRouting !== false ? 'checked' : ''} />
+                        Smart Selective Recall (Recommended)
+                    </label>
+                    <label class="crp-row" style="font-size:11.5px;color:#a8a8a8;gap:5px;">
+                        Scan last
+                        <select class="crp-select" id="crp-lore-scan-depth" style="width:auto;padding:3px 7px;font-size:11.5px;">
+                            ${[1, 2, 3, 4, 5, 6].map((n) => `<option value="${n}" ${(Number(settings.smartRecallScanDepth) || 3) === n ? 'selected' : ''}>${n} turns</option>`).join('')}
+                        </select>
+                    </label>
+                </div>
+                <div class="crp-lore-active-list">
+                    ${routed.items.length
+                        ? routed.items.map((it) => `
+                            <div class="crp-lore-active-item">
+                                <span class="crp-lore-kind">${it.kind === 'lore' ? '📚' : it.kind === 'whatsapp' ? '💬' : it.kind === 'note' ? '🔒' : '📸'}</span>
+                                <span class="crp-lore-active-title">${escHtml(it.title)}</span>
+                                <span class="crp-lore-active-reason">${escHtml(it.reason)}</span>
+                            </div>
+                        `).join('')
+                        : `<div class="crp-muted" style="font-size:11px;">No phone/lore items triggered by recent RP messages — 0 extra tokens injected! Mention a keyword or tap 📌 Pin on any entry.</div>`}
+                </div>
+                <button type="button" class="crp-btn crp-btn-sm" id="crp-lore-preview-toggle">${state.loreShowPromptPreview ? 'Hide Injected RP Prompt' : '👁️ Inspect Exact Injected RP Prompt'}</button>
+                ${state.loreShowPromptPreview ? `<pre class="crp-lore-prompt-preview">${escHtml(routed.injectedText || '(Nothing currently injected — 0 tokens added to RP chat.)')}</pre>` : ''}
+            </div>
+            <div id="crp-lore-history-cards-slot"></div>
         </div>
     `;
+
+    wrap.querySelectorAll('[data-lore-sub]').forEach((btn) => {
+        btn.addEventListener('click', () => {
+            state.loreSubTab = btn.dataset.loreSub || 'chat';
+            renderIgApp();
+        });
+    });
+
+    wrap.querySelector('#crp-lore-setup-box')?.addEventListener('toggle', (e) => {
+        state.loreShowAdvancedSetup = Boolean(e.currentTarget?.open);
+    });
+
+    wrap.querySelector('#crp-lore-clear-focus')?.addEventListener('click', async () => {
+        ws.focusedEntryId = '';
+        persistWorkshopToIg(ig, ws);
+        await saveIgData(ig);
+        renderIgApp();
+    });
+
+    wrap.querySelector('#crp-lore-preview-toggle')?.addEventListener('click', () => {
+        state.loreShowPromptPreview = !state.loreShowPromptPreview;
+        renderIgApp();
+    });
+
+    wrap.querySelector('#crp-lore-sync-rp')?.addEventListener('click', async () => {
+        if (ws.busy) return;
+        ws.busy = true;
+        state.loreBusyMsg = 'Scanning recent back-and-forth RP chat for durable canon updates...';
+        renderIgApp();
+        try {
+            const res = await syncLorebookFromRpChatWithLLM(ig);
+            await saveIgData(ig);
+            syncExtensionPromptsToChat(ig);
+            state.loreBusyMsg = '';
+            window.toastr?.success?.(res.summary || `+${res.addedCount} new, ${res.updatedCount} updated!`, 'RP → Lorebook Sync');
+        } catch (err) {
+            state.loreBusyMsg = '';
+            window.toastr?.error?.(err?.message || String(err), 'RP → Lorebook Sync');
+        } finally {
+            ws.busy = false;
+        }
+        renderIgApp();
+    });
+
+    wrap.querySelector('#crp-lore-push-wi')?.addEventListener('click', async () => {
+        const res = await pushLorebookToTauriTavernWorldInfo(ig);
+        if (res.pushed) {
+            window.toastr?.success?.(`Pushed ${ig.lorebook.length} entries to "${res.bookName}" (${res.method})!`, 'Smart Lorebook');
+        } else {
+            window.toastr?.info?.(`${res.error}`, 'Push to TauriTavern WI');
+        }
+    });
 
     wrap.querySelector('#crp-lore-smart-toggle')?.addEventListener('change', (e) => {
         settings.smartContextRouting = e.target.checked;
@@ -14869,6 +15352,12 @@ function renderLorebookTab(main, ig, settings) {
             state.loreSources[cb.dataset.loreSrc] = cb.checked;
         });
     });
+    wrap.querySelectorAll('[data-lore-cat]').forEach((chip) => {
+        chip.addEventListener('click', () => {
+            state.loreCategoryFilter = chip.dataset.loreCat || 'all';
+            renderIgApp();
+        });
+    });
     wrap.querySelector('#crp-lore-search')?.addEventListener('input', (e) => {
         state.loreSearch = e.target.value;
         renderLoreEntriesList();
@@ -14883,8 +15372,9 @@ function renderLorebookTab(main, ig, settings) {
         if (state.loreWorkshop?.busy) return;
         if (!state.loreWorkshop) state.loreWorkshop = createEmptyLoreWorkshop();
         state.loreWorkshop.busy = true;
+        state.loreSubTab = 'chat';
         state.loreBusyMsg = reset
-            ? 'Reviewing your prompt & context to kick off the brainstorm chat (no entries created yet)...'
+            ? 'Reviewing your live lorebook & context to kick off brainstorm chat...'
             : 'Thinking...';
         renderIgApp();
         try {
@@ -14894,6 +15384,7 @@ function renderLorebookTab(main, ig, settings) {
                 focusHint: state.loreFocusDraft,
                 sources: state.loreSources,
             });
+            await saveIgData(ig);
             state.loreBusyMsg = '';
         } catch (err) {
             state.loreBusyMsg = '';
@@ -14905,6 +15396,10 @@ function renderLorebookTab(main, ig, settings) {
         const chatBox = document.getElementById('crp-lore-ws-chat');
         if (chatBox) chatBox.scrollTop = chatBox.scrollHeight;
     };
+
+    wrap.querySelectorAll('[data-ws-quick]').forEach((qbtn) => {
+        qbtn.addEventListener('click', () => triggerBrainstormChat(qbtn.dataset.wsQuick || '', false));
+    });
 
     wrap.querySelector('#crp-lore-gen-btn')?.addEventListener('click', () => {
         triggerBrainstormChat('', true);
@@ -14925,14 +15420,15 @@ function renderLorebookTab(main, ig, settings) {
     wrap.querySelector('#crp-lore-ws-send')?.addEventListener('click', () => {
         const txt = String(wsInput?.value || state.loreWorkshop?.feedbackDraft || '').trim();
         if (!txt) {
-            window.toastr?.info?.('Type a message to chat, or tap Start Back-and-Forth Brainstorm Chat above.', 'Lorebook Chat');
+            window.toastr?.info?.('Type a message or tap a starter chip above.', 'Lorebook Chat');
             return;
         }
         triggerBrainstormChat(txt, false);
     });
-    wrap.querySelector('#crp-lore-ws-discard')?.addEventListener('click', () => {
-        resetLorebookWorkshop();
+    wrap.querySelector('#crp-lore-ws-discard')?.addEventListener('click', async () => {
+        resetLorebookWorkshop(ig);
         state.loreBusyMsg = '';
+        await saveIgData(ig);
         window.toastr?.info?.('Brainstorm chat cleared — your active Lorebook was not changed.', 'Lorebook Chat');
         renderIgApp();
     });
@@ -14940,7 +15436,7 @@ function renderLorebookTab(main, ig, settings) {
         if (state.loreWorkshop?.busy) return;
         if (!state.loreWorkshop) state.loreWorkshop = createEmptyLoreWorkshop();
         state.loreWorkshop.busy = true;
-        state.loreBusyMsg = `Generating ${state.loreGenCount || 5} Smart Lorebook entries from your brainstorm chat...`;
+        state.loreBusyMsg = 'Applying brainstorm decisions into your Smart Lorebook...';
         renderIgApp();
         try {
             const res = await generateLorebookFromWorkshopChatWithLLM(ig, {
@@ -14948,31 +15444,24 @@ function renderLorebookTab(main, ig, settings) {
                 focusHint: state.loreFocusDraft,
                 count: state.loreGenCount || 5,
                 sources: state.loreSources,
+                keepChatOpen: true,
             });
             await saveIgData(ig);
             syncExtensionPromptsToChat(ig);
-            let hcCount = 0;
-            try {
-                state.loreBusyMsg = 'Building 10 Character History Cards for WhatsApp flood...';
-                renderIgApp();
-                const hc = await generateWhatsAppHistoryCardsWithLLM(ig, { count: 10, source: 'lorebook' });
-                hcCount = hc.count || 0;
-                state.waHistoryCardsOpen = true;
-                await saveIgData(ig);
-            } catch (_) {
-                // Non-fatal: Lorebook entries are already saved cleanly.
-            }
             state.loreBusyMsg = '';
             window.toastr?.success?.(
-                `Saved Smart Lorebook (+${res.addedCount} new${res.updatedCount ? `, ${res.updatedCount} updated` : ''})${hcCount ? ` + ${hcCount} WhatsApp History Cards ready!` : '!'}`,
+                `Saved Smart Lorebook (+${res.addedCount} new${res.updatedCount ? `, ${res.updatedCount} updated` : ''})!`,
                 'Smart Lorebook',
             );
         } catch (err) {
             state.loreBusyMsg = '';
-            if (state.loreWorkshop) state.loreWorkshop.busy = false;
             window.toastr?.error?.(err?.message || String(err), 'Lorebook Chat');
+        } finally {
+            if (state.loreWorkshop) state.loreWorkshop.busy = false;
         }
         renderIgApp();
+        const chatBox = document.getElementById('crp-lore-ws-chat');
+        if (chatBox) chatBox.scrollTop = chatBox.scrollHeight;
     });
 
     wrap.querySelector('#crp-lore-retry-btn')?.addEventListener('click', async () => {
@@ -14998,7 +15487,7 @@ function renderLorebookTab(main, ig, settings) {
 
     wrap.querySelector('#crp-lore-add-btn')?.addEventListener('click', async () => {
         const title = wrap.querySelector('#crp-lore-add-title')?.value.trim() || '';
-        const category = wrap.querySelector('#crp-lore-add-cat')?.value || 'Fact';
+        const category = wrap.querySelector('#crp-lore-add-cat')?.value || 'Rule / Fact';
         const keys = parseKeywordList(wrap.querySelector('#crp-lore-add-keys')?.value || '');
         const content = wrap.querySelector('#crp-lore-add-content')?.value.trim() || '';
         const constant = Boolean(wrap.querySelector('#crp-lore-add-const')?.checked);
@@ -15076,14 +15565,16 @@ function renderLorebookTab(main, ig, settings) {
     });
     wrap.querySelector('#crp-lore-sync-card')?.addEventListener('click', async () => {
         try {
-            const { entries, bookName } = extractCharacterCardLorebookEntries(getCtx());
-            if (!entries.length) {
-                window.toastr?.info?.('No embedded character_book found on this card — use "Import Original Lorebook (.json)" instead.', 'Smart Lorebook');
+            await hydrateNativeWorldInfoBooks(getCtx(), getCharInfo(), { force: true });
+            const allNative = collectAllActiveLorebookEntries({ lorebook: [] }, getCtx(), getCharInfo());
+            if (!allNative.length) {
+                window.toastr?.info?.('No embedded character_book or World Info books found — use "Import Original Lorebook (.json)" instead.', 'Smart Lorebook');
                 return;
             }
-            const res = syncOriginalLorebookIntoIg(ig, entries, {
+            const cardBook = extractCharacterCardLorebookEntries(getCtx());
+            const res = syncOriginalLorebookIntoIg(ig, allNative, {
                 mode: state.loreSyncMode || 'merge',
-                sourceName: bookName || 'Character Card Lorebook',
+                sourceName: cardBook.bookName || 'Character Card & World Info',
             });
             await saveIgData(ig);
             syncExtensionPromptsToChat(ig);
@@ -15101,12 +15592,15 @@ function renderLorebookTab(main, ig, settings) {
     const renderLoreEntriesList = () => {
         const q = String(state.loreSearch || '').trim().toLowerCase();
         const items = ig.lorebook.filter((e) => {
+            if (catFilter === 'active' && !triggeredSet.has(e.id)) return false;
+            if (catFilter === 'pinned' && !e.pinnedToScene) return false;
+            if (catFilter !== 'all' && catFilter !== 'active' && catFilter !== 'pinned' && e.category !== catFilter) return false;
             if (!q) return true;
             return `${e.title} ${e.category} ${e.keys.join(' ')} ${e.content}`.toLowerCase().includes(q);
         });
         listEl.innerHTML = '';
         if (!items.length) {
-            listEl.innerHTML = `<div class="crp-muted" style="text-align:center;padding:16px;font-size:12px;">${ig.lorebook.length ? 'No matching Lorebook entries.' : 'No Lorebook entries yet — paste your own knowledge above or tap ✨ Generate to build a token-lean Smart Lorebook!'}</div>`;
+            listEl.innerHTML = `<div class="crp-muted" style="text-align:center;padding:16px;font-size:12px;">${ig.lorebook.length ? 'No matching Lorebook entries.' : 'No Lorebook entries yet — tap <b>📡 Sync from RP Chat</b>, import your .json, or brainstorm in the Chat tab!'}</div>`;
             return;
         }
         items.forEach((entry) => {
@@ -15135,6 +15629,7 @@ function renderLorebookTab(main, ig, settings) {
                         </div>
                     </div>
                     <div class="crp-row" style="gap:3px;">
+                        <button type="button" class="crp-btn crp-btn-sm" data-act="discuss" title="Discuss &amp; update this entry in Brainstorm Chat">💬</button>
                         <button type="button" class="crp-btn crp-btn-sm ${entry.pinnedToScene ? 'crp-btn-primary' : ''}" data-act="pin" title="Pin to current scene (always inject until unpinned)">📌</button>
                         <button type="button" class="crp-btn crp-btn-sm" data-act="toggle" title="${entry.enabled ? 'Disable entry' : 'Enable entry'}">${entry.enabled ? 'On' : 'Off'}</button>
                         <button type="button" class="crp-btn crp-btn-sm" data-act="edit" title="Edit entry">✏️</button>
@@ -15172,6 +15667,14 @@ function renderLorebookTab(main, ig, settings) {
                 `}
             `;
 
+            card.querySelector('[data-act="discuss"]')?.addEventListener('click', async () => {
+                ws.focusedEntryId = entry.id;
+                ws.active = true;
+                state.loreSubTab = 'chat';
+                persistWorkshopToIg(ig, ws);
+                await saveIgData(ig);
+                renderIgApp();
+            });
             card.querySelector('[data-act="pin"]')?.addEventListener('click', async () => {
                 entry.pinnedToScene = !entry.pinnedToScene;
                 entry.updatedAt = Date.now();
@@ -15193,6 +15696,7 @@ function renderLorebookTab(main, ig, settings) {
             card.querySelector('[data-act="del"]')?.addEventListener('click', async () => {
                 ig.lorebook = ig.lorebook.filter((x) => x.id !== entry.id);
                 if (state.loreEditingId === entry.id) state.loreEditingId = '';
+                if (ws.focusedEntryId === entry.id) ws.focusedEntryId = '';
                 await saveIgData(ig);
                 syncExtensionPromptsToChat(ig);
                 renderIgApp();
@@ -18847,6 +19351,7 @@ function renderSettingsTab(main, ig, settings) {
         { key: 'charGram', label: 'CharGram Social', desc: 'Captions, IG comments, replies & status notes' },
         { key: 'whatsapp', label: 'WhatsApp (CharWA)', desc: 'DMs, group chats & history backfills' },
         { key: 'vision', label: 'Vision Inspector', desc: 'Reference & photo pixel inspection' },
+        { key: 'lorebook', label: 'Smart Lorebook', desc: 'Brainstorm chat, RP→Lorebook sync & updates (falls back to Plot Director)' },
     ];
 
     const renderSubsysProfiles = () => {
@@ -19517,6 +20022,7 @@ function registerChatHook() {
         state.waTypingChatId = '';
         state.phoneHasNewActivity = false;
         stopWaVoicePlayback();
+        hydrateNativeWorldInfoBooks(ctx, getCharInfo()).catch(() => {});
         loadIgData().then((ig) => syncExtensionPromptsToChat(ig)).catch(() => syncExtensionPromptsToChat(null));
         if (document.getElementById('crp-ig-backdrop')) renderIgApp();
     };
@@ -19532,6 +20038,9 @@ function registerChatHook() {
         ctx.event_types.MESSAGE_SENT,
         ctx.event_types.USER_MESSAGE_RENDERED,
         ctx.event_types.GENERATION_STARTED,
+        ctx.event_types.MESSAGE_EDITED,
+        ctx.event_types.MESSAGE_DELETED,
+        ctx.event_types.MESSAGE_SWIPED,
     ].filter(Boolean);
     [...new Set(preGenEvents)].forEach((preEvt) => {
         ctx.eventSource.on(preEvt, refreshSelectiveRecallNow);
@@ -19551,6 +20060,7 @@ function init() {
     addExtensionSettingsPanel();
     addWandMenuButtons();
     registerChatHook();
+    hydrateNativeWorldInfoBooks(getCtx(), getCharInfo()).catch(() => {});
     loadIgData().then((ig) => syncExtensionPromptsToChat(ig)).catch(() => syncExtensionPromptsToChat(null));
     const obs = new MutationObserver(() => {
         addExtensionSettingsPanel();
@@ -19558,7 +20068,7 @@ function init() {
         registerChatHook();
     });
     obs.observe(document.body, { childList: true, subtree: true });
-    console.log('[CharGram / ComfyUI Ref Picker] Loaded v3.28.0.');
+    console.log('[CharGram / ComfyUI Ref Picker] Loaded v3.29.0.');
 }
 
 if (document.readyState === 'loading') {

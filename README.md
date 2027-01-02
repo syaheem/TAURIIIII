@@ -2,6 +2,14 @@
 
 Turn your character's smartphone into a living **Instagram (`CharGram`) + WhatsApp (`CharWA`) + Private Notes + Plot Director** suite powered by **Gemma 4** (or any active TauriTavern LLM / per-subsystem Connection Profile) + **ComfyUI Qwen-Image-2.1**, with a persistent reference photo library and Lasso/Crop/Resize editor.
 
+## What's New in v3.29.0
+- **Fixed Back-and-Forth Lorebook Brainstorm Sync & Contradiction:**
+  - `chatLorebookWorkshopWithLLM` now reads a live, full-coverage digest (`6000` chars) merging `ig.lorebook`, embedded Character Card `character_book`, AND hydrated TauriTavern World Info books (`discoverNativeWorldBookNames` + `hydrateNativeWorldInfoBooks`) on every single turn — so back-and-forth talk always sees your current lorebook!
+  - Fixed the contradictory prompt bug between `generateLorebookFromWorkshopChatWithLLM` and `generateLorebookEntriesWithLLM` (`allowUpdates: true` + `existingId` matching in `mergeLorebookEntries`), so discussed updates merge cleanly **in place** instead of failing or duplicating.
+  - Persisted `ig.loreWorkshop` across reloads/character switches, and `✓ Apply to Lorebook` keeps the brainstorm chat open with a live confirmation bubble instead of wiping your conversation.
+- **Intuitive 3-Pane Lorebook Backbone Hub + 1-Tap `📡 Sync from RP Chat`:**
+  - Reorganized the Lorebook tab into 3 fast sub-tabs (**`💬 Brainstorm`**, **`📚 Entries`**, **`🎯 Recall`**) with category/status filter chips, quick brainstorm starter chips (`Audit gaps`, `Sharpen triggers`, `Secrets & hooks`, `Compare with RP`), per-entry **`💬` Talk** focus pill, live **`👁️ Inspect Exact Injected RP Prompt`** preview, **`☁️ Push WI`** to TauriTavern World Info, **1-hop keyword recursion** in `routeSelectiveContext`, `MESSAGE_EDITED`/`DELETED`/`SWIPED` recall hooks, and a dedicated `lorebook` Connection Profile slot (gracefully falling back to `plotDirector`).
+
 ## What's New in v3.28.0
 - **Universal 1-Click Retry Across WhatsApp, CharGram Comments, Stories, Smart Lorebook & Plot:**
   - Tap **`↻ Retry`** inside any WhatsApp chat (`retryLastWhatsAppGenerationWithLLM`) to cleanly undo and regenerate the last backfill, Continue (+8), Web Find, or Live Reply burst with a fresh angle.

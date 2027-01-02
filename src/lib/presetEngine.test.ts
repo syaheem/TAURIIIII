@@ -274,6 +274,14 @@ function loadPatchedExtensionFns(
     extractCharacterCardLorebookEntries,
     syncOriginalLorebookIntoIg,
     buildSyncedLorebookDigest,
+    SUBSYSTEM_DEFS,
+    collectAllActiveLorebookEntries,
+    syncLorebookFromRpChatWithLLM,
+    pushLorebookToTauriTavernWorldInfo,
+    discoverNativeWorldBookNames,
+    persistWorkshopToIg,
+    normalizeLoreWorkshopSnapshot,
+    registerChatHook,
     updateCharProfileCaption,
     updateIgPostCaption,
     normalizeWaHistoryCard,
@@ -3685,7 +3693,7 @@ test('v3.17.0 R2 Malaysian Prose Migration, Phone Awareness KV-Guard, Private No
   const css = fs.readFileSync(path.resolve(process.cwd(), 'style.css'), 'utf8');
   const idxSrc = fs.readFileSync(path.resolve(process.cwd(), 'index.js'), 'utf8');
   const manifest = JSON.parse(fs.readFileSync(path.resolve(process.cwd(), 'manifest.json'), 'utf8'));
-  assert.equal(manifest.version, '3.28.0');
+  assert.equal(manifest.version, '3.29.0');
   const pillCssMatch = css.match(/#crp-phone-pill\s*\{[\s\S]*?\}/);
   assert.ok(pillCssMatch && /top\s*:/i.test(pillCssMatch[0]) && /right\s*:/i.test(pillCssMatch[0]), 'Pill must be docked top-right clear of bottom #form_sheld composer');
   assert.ok(!/bottom\s*:/i.test(pillCssMatch[0]), 'Pill must not be docked at bottom over #form_sheld');
@@ -4392,7 +4400,7 @@ test('ACTUAL extension/index.js v3.20.0 delivers dynamic AI-generated context/me
   assert.ok(src.includes('data-act="dyn-comment-reply"') && src.includes('data-act="gen-comment-dyn-btns"'));
   assert.ok(src.includes('data-act="dyn-post-reply"') && src.includes('data-act="gen-post-dyn-btns"'));
   assert.ok(src.includes('data-sv-dyn-reply') && src.includes('data-sv-dyn-gen'));
-  assert.ok(src.includes('Loaded v3.28.0.'));
+  assert.ok(src.includes('Loaded v3.29.0.'));
   assert.ok(css.includes('.crp-dyn-chip') && css.includes('.crp-dyn-gen-btn') && css.includes('.crp-tone-fallback-details'));
 });
 
@@ -5762,6 +5770,137 @@ test('ACTUAL extension/index.js v3.28.0 provides Universal Retry (WhatsApp, Lore
   assert.ok(src.includes('data-act="ai-comments-retry"') && src.includes('id="crp-sv-retry-replies"'));
   assert.ok(src.includes('id="crp-lore-history-cards-slot"') && src.includes('id="crp-plot-history-cards-slot"'));
   assert.ok(css.includes('.crp-hc-deck') && css.includes('.crp-hc-grid') && css.includes('.crp-hc-card'));
+});
+
+test('ACTUAL extension/index.js v3.29.0 fixes back-and-forth Lorebook sync, eliminates update contradiction, persists workshop, adds 1-tap RP->Lorebook sync, 1-hop recursion & 3-pane UI', async () => {
+  const capturedCalls: Array<{ sys: string; user: string }> = [];
+  const boundEvents: string[] = [];
+  let savedWiPayload: any = null;
+
+  const mockCtx: any = {
+    mainApi: 'openai',
+    name1: 'Syaheem',
+    name2: 'Alin',
+    characterId: 0,
+    characters: [{
+      name: 'Alin',
+      data: {
+        description: 'Pharmacist in KL.',
+        extensions: { world: 'KL_World' },
+        character_book: {
+          name: 'Alin Card Book',
+          entries: [
+            { uid: 1, key: ['klinik'], comment: 'Klinik Bangsar', content: 'Alin works at Klinik Bangsar on Jalan Telawi.', disable: false },
+          ],
+        },
+      },
+    }],
+    chat: [
+      { is_user: true, is_system: false, name: 'Syaheem', mes: 'Jom jumpa Farah lepas shift?' },
+      { is_user: false, is_system: false, name: 'Alin', mes: 'Boleh, dia ada spare kunci pintu belakang klinik.' },
+    ],
+    extensionSettings: {},
+    saveSettingsDebounced: () => {},
+    saveWorldInfo: async (name: string, data: any) => { savedWiPayload = { name, data }; },
+    event_types: {
+      CHARACTER_MESSAGE_RENDERED: 'CHARACTER_MESSAGE_RENDERED',
+      MESSAGE_SENT: 'MESSAGE_SENT',
+      USER_MESSAGE_RENDERED: 'USER_MESSAGE_RENDERED',
+      GENERATION_STARTED: 'GENERATION_STARTED',
+      MESSAGE_EDITED: 'MESSAGE_EDITED',
+      MESSAGE_DELETED: 'MESSAGE_DELETED',
+      MESSAGE_SWIPED: 'MESSAGE_SWIPED',
+    },
+    eventSource: {
+      on: (evt: string) => { boundEvents.push(evt); },
+    },
+    chatCompletionSettings: {
+      prompt_order: [{ character_id: 100001, order: [{ identifier: 'main', enabled: true }] }],
+      prompts: [{ identifier: 'main', name: 'Main', role: 'system', content: 'Preset.' }],
+    },
+    generateQuietPrompt: async (opts: any) => {
+      const q = String(opts.quietPrompt || '');
+      capturedCalls.push({ sys: q, user: q });
+      if (q.includes('conversational brainstorming partner')) {
+        return 'Klinik Bangsar looks strong, and focusing on Farah lets us link her shift schedule directly to the clinic key.';
+      }
+      if (q.includes('Canon Lorebook Keeper')) {
+        return JSON.stringify({
+          summary: 'Updated Farah and added Clinic Spare Key.',
+          entries: [
+            { existingId: 'lore_farah', title: 'Farah', category: 'Character', keys: ['farah', 'kunci'], content: 'Farah is Alin\'s coworker who holds the spare backdoor key to Klinik Bangsar and often drops by Makcik Hana\'s cafe.' },
+            { title: 'Clinic Spare Key', category: 'Secret', keys: ['kunci', 'pintu belakang'], content: 'Spare key kept for after-hours entry at Klinik Bangsar.' },
+          ],
+        });
+      }
+      return JSON.stringify({
+        entries: [
+          { existingId: 'lore_farah', title: 'Farah', category: 'Character', keys: ['farah', 'evening shift'], content: 'Farah covers evening shifts and mentions Makcik Hana regularly.' },
+        ],
+      });
+    },
+  };
+
+  const ext = loadPatchedExtensionFns(mockCtx, { useActivePreset: true, smartContextRouting: true, tokenEconomyMode: 'balanced' });
+  const ig: any = ext.defaultIgData({ id: 'alin.png', name: 'Alin', handle: 'alin' });
+  ig.lorebook = [
+    { id: 'lore_farah', title: 'Farah', category: 'Character', keys: ['farah'], secondaryKeys: [], content: 'Alin\'s coworker who knows Makcik Hana.', constant: false, pinnedToScene: false, spoiler: false, enabled: true, source: 'manual' },
+    { id: 'lore_hana', title: 'Makcik Hana', category: 'Character', keys: ['makcik hana'], secondaryKeys: [], content: 'Cafe owner across the street.', constant: false, pinnedToScene: false, spoiler: false, enabled: true, source: 'manual' },
+  ];
+
+  // 1) Dedicated lorebook connection profile slot exists
+  assert.equal(ext.DEFAULT_SETTINGS.connectionProfiles.lorebook, '');
+  assert.ok(ext.SUBSYSTEM_DEFS.some((d: any) => d.key === 'lorebook'));
+
+  // 2) Full-coverage digest sees BOTH ig.lorebook AND native Character Book entries + highlights focused entry
+  const combined = ext.collectAllActiveLorebookEntries(ig, mockCtx, { name: 'Alin', charObj: mockCtx.characters[0] });
+  assert.ok(combined.some((e: any) => e.title === 'Farah') && combined.some((e: any) => e.title === 'Klinik Bangsar'));
+  const digest = ext.buildSyncedLorebookDigest(ig, 6000, { focusedEntryId: 'lore_farah' });
+  assert.ok(digest.includes('FOCUSED FOR DISCUSSION') && digest.includes('id:lore_farah') && digest.includes('Klinik Bangsar'));
+  assert.ok(ext.discoverNativeWorldBookNames(mockCtx, { name: 'Alin', charObj: mockCtx.characters[0] }).includes('KL_World'));
+
+  // 3) Back-and-forth chat reads focused entry + live lorebook AND persists workshop snapshot onto ig
+  ext.state.loreWorkshop.focusedEntryId = 'lore_farah';
+  const c1 = await ext.chatLorebookWorkshopWithLLM(ig, 'How should we sharpen Farah?', { reset: false });
+  assert.ok(c1.reply.includes('Klinik Bangsar'));
+  assert.ok(capturedCalls[0].user.includes('CURRENTLY FOCUSED LOREBOOK ENTRY') && capturedCalls[0].user.includes('Klinik Bangsar'));
+  assert.ok(ig.loreWorkshop && ig.loreWorkshop.messages.length === 2, 'Workshop chat must persist on ig.loreWorkshop');
+  assert.equal(ext.normalizeLoreWorkshopSnapshot(ig.loreWorkshop).focusedEntryId, 'lore_farah');
+
+  // 4) Apply to Lorebook updates existing entry in place (no contradictory "DO NOT duplicate") & keepChatOpen preserves conversation!
+  const applyRes = await ext.generateLorebookFromWorkshopChatWithLLM(ig, { keepChatOpen: true, count: 1 });
+  assert.equal(applyRes.updatedCount, 1);
+  assert.equal(applyRes.addedCount, 0);
+  assert.ok(capturedCalls[1].sys.includes('SYNC & UPDATE MODE'), 'Workshop apply must use SYNC & UPDATE MODE instead of forbidding updates');
+  assert.ok(!capturedCalls[1].sys.includes('Do NOT duplicate existing lorebook titles'));
+  assert.equal(ig.lorebook.filter((e: any) => e.title === 'Farah').length, 1, 'Existing entry must update in place without duplicating');
+  assert.ok(ig.lorebook.find((e: any) => e.id === 'lore_farah').content.includes('evening shifts'));
+  assert.ok(ext.state.loreWorkshop.messages.some((m: any) => m.role === 'system' && m.text.includes('Applied to Lorebook')), 'keepChatOpen must leave chat alive with confirmation bubble');
+
+  // 5) 1-tap RP Chat -> Lorebook sync extracts updates & new canonical facts cleanly
+  const rpSync = await ext.syncLorebookFromRpChatWithLLM(ig);
+  assert.equal(rpSync.updatedCount, 1);
+  assert.equal(rpSync.addedCount, 1);
+  assert.ok(ig.lorebook.some((e: any) => e.title === 'Clinic Spare Key'));
+
+  // 6) routeSelectiveContext 1-hop keyword recursion pulls Makcik Hana via Farah, while unrelated turn pays 0t
+  const hitRouted = ext.routeSelectiveContext(ig, mockCtx, { smartContextRouting: true, smartRecallScanDepth: 2 }, { name: 'Alin' });
+  assert.ok(hitRouted.loreItems.some((i: any) => i.title === 'Farah') && hitRouted.loreItems.some((i: any) => i.title === 'Makcik Hana'), '1-hop recursion must activate Makcik Hana via Farah');
+  const idleRouted = ext.routeSelectiveContext(ig, { chat: [{ is_user: true, mes: 'Nice weather today.' }] }, { smartContextRouting: true, smartRecallScanDepth: 2 }, { name: 'Alin' });
+  assert.equal(idleRouted.loreItems.length, 0, 'Unrelated chat must inject 0 lorebook tokens');
+
+  // 7) Push to TauriTavern World Info & extended edit/delete/swipe hooks
+  const pushed = await ext.pushLorebookToTauriTavernWorldInfo(ig, 'Alin_Living');
+  assert.equal(pushed.pushed, true);
+  assert.equal(savedWiPayload.name, 'Alin_Living');
+  ext.registerChatHook();
+  assert.ok(boundEvents.includes('MESSAGE_EDITED') && boundEvents.includes('MESSAGE_DELETED') && boundEvents.includes('MESSAGE_SWIPED'));
+
+  // 8) Static UI & CSS hooks for 3-pane Lorebook hub
+  const src = fs.readFileSync(path.resolve(process.cwd(), 'index.js'), 'utf8');
+  const css = fs.readFileSync(path.resolve(process.cwd(), 'style.css'), 'utf8');
+  assert.ok(src.includes('id="crp-lore-subtabs"') && src.includes('id="crp-lore-sync-rp"') && src.includes('id="crp-lore-push-wi"') && src.includes('data-act="discuss"') && src.includes('id="crp-lore-preview-toggle"'));
+  assert.ok(css.includes('.crp-lore-subtabs') && css.includes('.crp-lore-pane.is-hidden') && css.includes('.crp-lore-focus-pill') && css.includes('.crp-lore-prompt-preview'));
 });
 
 
