@@ -265,6 +265,8 @@ const NEGATIVE_TURBO_PROMPT =
     'different face, altered face, changed facial features, distorted face, deformed eyes, changed glasses shape, missing glasses, changed facial expression, altered expression, different smile, frowning, squinting, winking, pouting, grimacing, laughing, open mouth, shifted glasses, different hairstyle, teeth, showing teeth, visible teeth, open mouth showing teeth';
 const NEGATIVE_DETAIL_PROMPT =
     'different face, altered face, changed facial features, distorted face, deformed eyes, changed glasses shape, missing glasses, changed facial expression, altered expression, different smile, frowning, squinting, winking, pouting, grimacing, laughing, open mouth, shifted glasses, different hairstyle, teeth, showing teeth, visible teeth, open mouth showing teeth, blurry, low quality, extra fingers, deformed hands, bad anatomy, watermark, text overlay, logo';
+const NEGATIVE_T2I_PROMPT =
+    'blurry, low quality, deformed hands, extra fingers, bad anatomy, watermark, text overlay, logo';
 const STRICT_FACE_FREEZE_NEGATIVE_BOOST =
     'altered gaze, changed head angle, side profile, rear view, turned away face, closed eyes, parted lips, asymmetrical eyes, distorted glasses, any facial change, expression change, smiling differently, mouth open, widened eyes, narrowed eyes, raised eyebrows, tilted head change, morphed face, face drift, age change, lip shape change, eye shape change';
 
@@ -1083,6 +1085,120 @@ function sortNotesList(notes) {
     return arr;
 }
 
+function normalizeFollowerLogEntry(entry, idx = 0) {
+    const src = entry && typeof entry === 'object' ? entry : {};
+    const samples = Array.isArray(src.sampleFollowers)
+        ? src.sampleFollowers
+            .filter((s) => s && (s.handle || s.name))
+            .slice(0, 5)
+            .map((s) => ({
+                handle: String(s.handle || s.name || '').trim().replace(/^@/, '').slice(0, 40),
+                note: String(s.note || '').trim().slice(0, 120),
+            }))
+        : [];
+    return {
+        id: String(src.id || uid(`flw${idx}`)),
+        delta: Math.round(Number(src.delta) || 0),
+        newTotal: Math.max(0, Math.round(Number(src.newTotal) || 0)),
+        reason: String(src.reason || 'Profile activity').trim().slice(0, 220),
+        source: String(src.source || 'organic').trim().slice(0, 32),
+        sampleFollowers: samples,
+        createdAt: Number(src.createdAt) || Date.now(),
+    };
+}
+
+function normalizeFollowingPost(p, idx = 0) {
+    const src = p && typeof p === 'object' ? p : {};
+    return {
+        id: String(src.id || uid(`flp${idx}`)),
+        dataUrl: String(src.dataUrl || ''),
+        caption: String(src.caption || '').trim().slice(0, 600),
+        location: String(src.location || '').trim().slice(0, 80),
+        prompt: String(src.prompt || '').trim().slice(0, 900),
+        likes: Math.max(0, Math.round(Number(src.likes) || 0)),
+        liked: Boolean(src.liked),
+        createdAt: Number(src.createdAt) || Date.now(),
+    };
+}
+
+function normalizeFollowingAccount(acc, idx = 0) {
+    const src = acc && typeof acc === 'object' ? acc : {};
+    const rawHandle = String(src.handle || src.displayName || `account_${idx + 1}`).trim().replace(/^@/, '').toLowerCase().replace(/[^a-z0-9._-]+/g, '').slice(0, 32) || `account_${idx + 1}`;
+    const displayName = String(src.displayName || src.name || rawHandle).trim().slice(0, 60) || rawHandle;
+    const posts = (Array.isArray(src.posts) ? src.posts : []).map((p, i) => normalizeFollowingPost(p, i));
+    return {
+        id: String(src.id || uid(`flacc${idx}`)),
+        handle: rawHandle,
+        displayName,
+        category: String(src.category || 'Friend').trim().slice(0, 48),
+        relationship: String(src.relationship || src.category || 'Mutual').trim().slice(0, 80),
+        bio: String(src.bio || '').trim().slice(0, 280),
+        followersCount: Math.max(10, Math.round(Number(src.followersCount) || (250 + Math.floor(Math.random() * 4800)))),
+        followingCount: Math.max(5, Math.round(Number(src.followingCount) || (120 + Math.floor(Math.random() * 680)))),
+        avatarEmoji: String(src.avatarEmoji || '👤').trim().slice(0, 8) || '👤',
+        avatarBg: String(src.avatarBg || '').trim() || pickWaGradient(rawHandle || String(idx)),
+        avatarDataUrl: String(src.avatarDataUrl || ''),
+        visualPrompt: String(src.visualPrompt || '').trim().slice(0, 500),
+        isFollowing: src.isFollowing !== false,
+        posts,
+        createdAt: Number(src.createdAt) || Date.now(),
+    };
+}
+
+const SAMPLE_FOLLOWER_PREFIXES = ['amirul', 'farah', 'haziq', 'nabila', 'syafiq', 'ainsya', 'daniel', 'izzah', 'harith', 'alya', 'firdaus', 'liyana', 'khairul', 'myra', 'zack'];
+const SAMPLE_FOLLOWER_SUFFIXES = ['.kl', '_my', '98', '.rx', '_official', '02', '.co', '_jkt', '99', '.sg', '_fit', '24'];
+
+function generateSampleFollowers(source = 'organic', count = 2) {
+    const noteMap = {
+        post: 'Liked your new post & hit follow',
+        story: 'Saw your story & followed',
+        argument: 'Came from that viral comment fight',
+        comments: 'Clicked over from your comments section',
+        rp: 'Found your profile through mutuals',
+        organic: 'Followed from Explore feed',
+    };
+    const out = [];
+    const used = new Set();
+    for (let i = 0; i < count; i++) {
+        let handle = '';
+        for (let t = 0; t < 10; t++) {
+            const p = SAMPLE_FOLLOWER_PREFIXES[Math.floor(Math.random() * SAMPLE_FOLLOWER_PREFIXES.length)];
+            const s = SAMPLE_FOLLOWER_SUFFIXES[Math.floor(Math.random() * SAMPLE_FOLLOWER_SUFFIXES.length)];
+            const cand = `${p}${s}`;
+            if (!used.has(cand)) { handle = cand; used.add(cand); break; }
+        }
+        if (handle) out.push({ handle, note: noteMap[source] || noteMap.organic });
+    }
+    return out;
+}
+
+function recordFollowerGrowth(ig, delta, reason, opts = {}) {
+    if (!ig || typeof ig !== 'object') return null;
+    if (!ig.profile || typeof ig.profile !== 'object') ig.profile = { followers: 5420, following: 196, profileVersion: 2 };
+    const cur = Number.isFinite(Number(ig.profile.followers)) ? Number(ig.profile.followers) : 5420;
+    const roundedDelta = Math.round(Number(delta) || 0);
+    const nextTotal = Math.max(0, Math.round(opts.exactTotal !== undefined ? Number(opts.exactTotal) : (cur + roundedDelta)));
+    const actualDelta = nextTotal - cur;
+    ig.profile.followers = nextTotal;
+
+    const source = String(opts.source || 'organic').trim() || 'organic';
+    const samples = Array.isArray(opts.sampleFollowers)
+        ? opts.sampleFollowers
+        : (actualDelta > 0 && source !== 'manual' ? generateSampleFollowers(source, actualDelta >= 20 ? 2 : 1) : []);
+
+    const entry = normalizeFollowerLogEntry({
+        id: uid('flw'),
+        delta: actualDelta,
+        newTotal: nextTotal,
+        reason: String(reason || (actualDelta >= 0 ? 'New followers from profile activity' : 'Follower count adjusted')).trim(),
+        source,
+        sampleFollowers: samples,
+        createdAt: Date.now(),
+    });
+    ig.followerLog = [entry, ...(Array.isArray(ig.followerLog) ? ig.followerLog : [])].slice(0, 40);
+    return entry;
+}
+
 function defaultIgData(info) {
     return {
         charId: info.id,
@@ -1091,7 +1207,7 @@ function defaultIgData(info) {
             displayName: info.name,
             handle: info.handle,
             bio: 'Living in the moment.',
-            followers: 8000,
+            followers: 5420,
             following: 196,
             statusNote: '',
             statusUpdatedAt: 0,
@@ -1101,6 +1217,8 @@ function defaultIgData(info) {
         stories: [], // [{ id, dataUrl, caption, prompt, createdAt }]
         drafts: [], // [{ id, dataUrl, caption, location, prompt, format, createdAt }]
         notes: [], // [{ id, title, body, mood, pinned, source, createdAt, updatedAt }]
+        followerLog: [], // [{ id, delta, newTotal, reason, source, sampleFollowers, createdAt }]
+        followingList: [], // [{ id, handle, displayName, category, relationship, bio, followersCount, followingCount, avatarEmoji, avatarBg, avatarDataUrl, visualPrompt, isFollowing, posts, createdAt }]
         plot: defaultPlotData(),
         whatsapp: defaultWaData(),
     };
@@ -1126,6 +1244,8 @@ async function loadIgData() {
                     stories: Array.isArray(found.stories) ? found.stories : [],
                     drafts: Array.isArray(found.drafts) ? found.drafts : [],
                     notes: sortNotesList(found.notes),
+                    followerLog: (Array.isArray(found.followerLog) ? found.followerLog : []).map((e, i) => normalizeFollowerLogEntry(e, i)).slice(0, 40),
+                    followingList: (Array.isArray(found.followingList) ? found.followingList : []).map((a, i) => normalizeFollowingAccount(a, i)),
                     plot: normalizePlotData(found.plot),
                     whatsapp: normalizeWaData(found.whatsapp, info),
                 }
@@ -1133,10 +1253,10 @@ async function loadIgData() {
             // Migrate legacy default follower counts (428 / 829,000) ONLY once for pre-v2 profiles so intentional manual edits (e.g. 428) persist
             if (found && foundProfileVer < 2) {
                 if (merged.profile.followers === 428 || merged.profile.followers === 829000 || !Number.isFinite(Number(merged.profile.followers))) {
-                    merged.profile.followers = 8000;
+                    merged.profile.followers = 5420;
                 }
             } else if (!Number.isFinite(Number(merged.profile.followers))) {
-                merged.profile.followers = 8000;
+                merged.profile.followers = 5420;
             }
             merged.profile.profileVersion = 2;
             state.igCharId = info.id;
@@ -1382,21 +1502,30 @@ function buildWorkflow(uploadedNames, promptText, settings, dims, overrides = {}
     const outH = dims?.height || res;
     const steps = resolveGenerationSteps(settings, overrides);
     const cfg = isDetail ? 3.5 : (Number(settings.cfg) || 1.0);
-    const strictFaceFreeze = overrides.strictFaceFreeze !== undefined
+    const isT2i = Boolean(overrides.textToImage) && (!Array.isArray(uploadedNames) || uploadedNames.length === 0);
+    const strictFaceFreeze = !isT2i && (overrides.strictFaceFreeze !== undefined
         ? Boolean(overrides.strictFaceFreeze)
-        : (settings?.strictFaceFreeze !== false);
-    const baseNeg = isDetail ? NEGATIVE_DETAIL_PROMPT : NEGATIVE_TURBO_PROMPT;
+        : (settings?.strictFaceFreeze !== false));
+    const baseNeg = isT2i ? NEGATIVE_T2I_PROMPT : (isDetail ? NEGATIVE_DETAIL_PROMPT : NEGATIVE_TURBO_PROMPT);
     const negPrompt = strictFaceFreeze ? `${baseNeg}, ${STRICT_FACE_FREEZE_NEGATIVE_BOOST}` : baseNeg;
 
-    // Always connect `vae` to `TextEncodeQwenImage21` (identical to local ImageEdit.json)
+    // For reference-based edits, always connect `vae` to `TextEncodeQwenImage21` (identical to local ImageEdit.json)
     // so `reference_latents` are ALWAYS spliced into the DiT to preserve her exact face, expression & glasses.
-    const teInputs = {
-        clip: ['3', 0],
-        vae: ['4', 0],
-        prompt: promptText,
-        negative_prompt: negPrompt,
-        resolution: res,
-    };
+    // For fresh text-to-image (e.g. followed accounts' profiles/posts), omit `vae` so Maklang's face is never injected.
+    const teInputs = isT2i
+        ? {
+            clip: ['3', 0],
+            prompt: promptText,
+            negative_prompt: negPrompt,
+            resolution: res,
+        }
+        : {
+            clip: ['3', 0],
+            vae: ['4', 0],
+            prompt: promptText,
+            negative_prompt: negPrompt,
+            resolution: res,
+        };
 
     const wf = {
         '3': {
@@ -7097,11 +7226,10 @@ async function handleChatReplyHook() {
 
     state.replyCounter += 1;
 
-    // 0) Organically grow follower count while chatting (even if auto-post is off) & auto-track Plot Director if enabled
+    // 0) Organically grow follower count while chatting (apply ONCE on freshIg to prevent double-increment) & auto-track Plot Director if enabled
     try {
         const igGrow = await loadIgData();
         const delta = 2 + Math.floor(Math.random() * 14); // +2 to +15 followers per chat turn
-        igGrow.profile.followers = (Number(igGrow.profile.followers) || 8000) + delta;
         let evalRes = null;
         if (igGrow.plot?.autoTrackProgress && igGrow.plot.beats?.length && state.replyCounter % 2 === 0) {
             try {
@@ -7111,7 +7239,13 @@ async function handleChatReplyHook() {
         // Prevent cross-character clobbering or overwriting concurrent user edits made during await
         if (getCharInfo().id !== expectedCharId) return;
         const freshIg = await loadIgData();
-        freshIg.profile.followers = (Number(freshIg.profile.followers) || 8000) + delta;
+        const rpReasons = [
+            'Tagged in mutuals\' stories & Explore impressions',
+            'Profile visits from recent activity & likes',
+            'Friends shared your profile on Instagram',
+            'Suggested account boost from active engagement',
+        ];
+        recordFollowerGrowth(freshIg, delta, rpReasons[state.replyCounter % rpReasons.length], { source: 'rp' });
         if (evalRes?.updated) {
             const evalBeats = Array.isArray(evalRes.plot?.beats) ? evalRes.plot.beats : [];
             if (Array.isArray(freshIg.plot?.beats) && evalBeats.length) {
@@ -7200,7 +7334,7 @@ async function handleChatReplyHook() {
             const ig = await loadIgData();
             if (settings.autoPostBehavior === 'publish_story') {
                 ig.stories.unshift({ id: uid('story'), dataUrl: outDataUrl, caption: bundle.caption, prompt, createdAt: Date.now() });
-                ig.profile.followers = (Number(ig.profile.followers) || 8000) + (8 + Math.floor(Math.random() * 28));
+                recordFollowerGrowth(ig, 8 + Math.floor(Math.random() * 28), `Story views & shares${bundle.caption ? `: "${bundle.caption.slice(0, 48)}"` : ''}`, { source: 'story' });
                 window.toastr?.success?.(`${info.name} added a new Story!`, 'CharGram');
                 pushPhoneNotification({ title: `${info.name} added a Story`, body: bundle.caption || 'New photo story', tab: 'feed' });
             } else if (settings.autoPostBehavior === 'publish_post') {
@@ -7215,7 +7349,7 @@ async function handleChatReplyHook() {
                     createdAt: Date.now(),
                     comments: [],
                 });
-                ig.profile.followers = (Number(ig.profile.followers) || 8000) + (20 + Math.floor(Math.random() * 56));
+                recordFollowerGrowth(ig, 20 + Math.floor(Math.random() * 56), `New post reached Explore${bundle.caption ? `: "${bundle.caption.slice(0, 48)}"` : ''}`, { source: 'post' });
                 window.toastr?.success?.(`${info.name} published a new Post!`, 'CharGram');
                 pushPhoneNotification({ title: `${info.name} posted on CharGram`, body: bundle.caption || 'New photo post', tab: 'feed' });
             } else {
@@ -8530,6 +8664,523 @@ function openPostDetailModal(ig, postId) {
     }));
 }
 
+async function executeFollowingComfyImage({ promptText, formatPreset = 'square', fallbackText = '', themeIdx = 0, onStatus = () => {} }) {
+    const settings = getSettings();
+    const baseUrl = normalizeBaseUrl(settings.comfyUrl);
+    const preset = FORMAT_PRESETS[formatPreset] || FORMAT_PRESETS.square;
+    const dims = { width: preset.width, height: preset.height };
+    const cleanPrompt = String(promptText || '').trim();
+    if (!baseUrl || !cleanPrompt) {
+        return {
+            dataUrl: createTextCardDataUrl(fallbackText || cleanPrompt || 'New post', themeIdx, formatPreset === 'story' ? 'story' : 'post'),
+            usedComfy: false,
+            fallbackReason: !baseUrl ? 'ComfyUI URL not configured' : 'Empty image prompt',
+        };
+    }
+    try {
+        onStatus('Generating image via ComfyUI (text-to-image)...');
+        const workflow = buildWorkflow([], cleanPrompt, settings, dims, {
+            textToImage: true,
+            strictFaceFreeze: false,
+            qualityMode: settings.qualityMode || 'turbo',
+        });
+        const outBlob = await queueAndWait(baseUrl, workflow, onStatus);
+        const rawUrl = await blobToDataUrl(outBlob);
+        const compressed = await compressMediaDataUrl(rawUrl, 1024, 0.84);
+        return { dataUrl: compressed || rawUrl, usedComfy: true };
+    } catch (err) {
+        return {
+            dataUrl: createTextCardDataUrl(fallbackText || cleanPrompt || 'New post', themeIdx, formatPreset === 'story' ? 'story' : 'post'),
+            usedComfy: false,
+            fallbackReason: String(err?.message || err),
+        };
+    }
+}
+
+async function generateFollowerGrowthInsightsWithLLM(ig = state.igCache) {
+    const info = getCharInfo();
+    const loreCtx = getCharacterLoreContext(1400);
+    const curCount = Number.isFinite(Number(ig?.profile?.followers)) ? Number(ig.profile.followers) : 5420;
+    const recentPosts = (ig?.posts || []).slice(0, 4).map((p) => `- "${(p.caption || '').slice(0, 90)}" (${Number(p.likes) || 0} likes, ${(p.comments || []).length} comments)`).join('\n');
+    const recentLog = (ig?.followerLog || []).slice(0, 5).map((e) => `- ${e.delta >= 0 ? '+' : ''}${e.delta}: ${e.reason}`).join('\n');
+
+    const sys = `You are explaining WHY ${info.name}'s Instagram followers count (${curCount.toLocaleString()}) just grew in a realistic Malaysian/in-world social media feed.
+Return ONLY valid JSON:
+{"summary":"1-2 crisp sentences explaining the growth momentum","delta":18,"reason":"Specific short reason why followers grew (max 110 chars)","newFollowers":[{"handle":"realistic_handle","note":"why they followed (max 65 chars)"}]}
+Keep handles realistic lowercase IG handles, delta between 8 and 95, and include 2-3 newFollowers. Zero bot praise or clichés.`;
+
+    const user = [
+        loreCtx ? `Character:\n${loreCtx}` : `Character: ${info.name}`,
+        `Current Followers: ${curCount.toLocaleString()}`,
+        recentPosts ? `Recent Posts:\n${recentPosts}` : 'No posts yet — growth from mutuals, Explore, and everyday activity.',
+        recentLog ? `Recent Growth Events:\n${recentLog}` : '',
+        'Explain the latest realistic surge in followers and list 2-3 new accounts who followed her.',
+    ].filter(Boolean).join('\n\n');
+
+    const raw = await callLLM(sys, user, 360, {
+        subsystem: 'charGram',
+        preferPresetSandwich: true,
+        strictJson: true,
+        includeRecentChat: false,
+        continuationPrefill: '{"summary": "',
+    });
+    const obj = cleanJsonBlock(raw);
+    const delta = Math.max(5, Math.min(250, Math.round(Number(obj?.delta) || (12 + Math.floor(Math.random() * 42)))));
+    const reason = String(obj?.reason || obj?.summary || 'Recent activity boosted profile visits on Explore').trim().slice(0, 180);
+    const newFollowers = Array.isArray(obj?.newFollowers)
+        ? obj.newFollowers.slice(0, 4).map((f) => ({
+            handle: String(f?.handle || 'new_follower').trim().replace(/^@/, ''),
+            note: String(f?.note || 'Followed from Explore').trim(),
+        }))
+        : generateSampleFollowers('organic', 2);
+    const entry = recordFollowerGrowth(ig, delta, reason, { source: 'insights', sampleFollowers: newFollowers });
+    return { summary: String(obj?.summary || reason).trim(), entry };
+}
+
+async function generateFollowingAccountsWithLLM(ig = state.igCache, promptHint = '', count = 4) {
+    const info = getCharInfo();
+    const loreCtx = getCharacterLoreContext(1800);
+    const plotCtx = buildPlotContextSnippet(ig);
+    const existingHandles = (ig?.followingList || []).map((a) => `@${a.handle}`).join(', ');
+    const n = Math.max(1, Math.min(6, Math.round(Number(count) || 4)));
+
+    const sys = `Generate ${n} realistic Instagram accounts that ${info.name} FOLLOWS (her friends, coworkers, mutuals, local cafes/shops, creators, or rivals from her world).
+Return ONLY valid JSON:
+{"accounts":[{"handle":"lowercase_handle","displayName":"Real Name or Brand","category":"Friend / Coworker / Cafe / Creator / Family","relationship":"Short link to ${info.name}","bio":"Short natural IG bio matching their vibe","followersCount":1240,"followingCount":430,"avatarEmoji":"☕","visualPrompt":"Concise English photo description for their own portrait/profile picture (NOT ${info.name})"}]}
+Keep handles unique, lowercase, realistic (Malaysian/Manglish flavor if natural for ${info.name}'s world), and NEVER duplicate existing handles.`;
+
+    const user = [
+        loreCtx ? `Character Card & World:\n${loreCtx}` : `Character: ${info.name}`,
+        plotCtx ? `Active Plot Context:\n${plotCtx}` : '',
+        existingHandles ? `Already following (DO NOT repeat): ${existingHandles}` : '',
+        promptHint ? `User Direction for who she follows:\n${promptHint}` : `Invent ${n} believable people/pages ${info.name} naturally follows.`,
+    ].filter(Boolean).join('\n\n');
+
+    const raw = await callLLM(sys, user, 1200, {
+        subsystem: 'charGram',
+        preferPresetSandwich: true,
+        strictJson: true,
+        includeRecentChat: false,
+        continuationPrefill: '{"accounts": [{"handle": "',
+    });
+    const obj = cleanJsonBlock(raw);
+    const list = Array.isArray(obj?.accounts) ? obj.accounts : (Array.isArray(obj) ? obj : []);
+    if (!list.length) throw new Error('Model returned no accounts to follow.');
+
+    const existingSet = new Set((ig.followingList || []).map((a) => a.handle.toLowerCase()));
+    const added = [];
+    list.forEach((rawAcc, i) => {
+        const acc = normalizeFollowingAccount(rawAcc, (ig.followingList || []).length + i);
+        if (existingSet.has(acc.handle.toLowerCase())) return;
+        existingSet.add(acc.handle.toLowerCase());
+        added.push(acc);
+    });
+    ig.followingList = [...added, ...(Array.isArray(ig.followingList) ? ig.followingList : [])];
+    const activeCount = ig.followingList.filter((a) => a.isFollowing !== false).length;
+    ig.profile.following = Math.max(Number(ig.profile.following) || 0, activeCount);
+    return added;
+}
+
+async function generateFollowingAvatarWithComfy(ig, account, onStatus = () => {}) {
+    if (!account) throw new Error('No followed account selected.');
+    const prompt = String(account.visualPrompt || '').trim()
+        || `Candid natural profile photo representing ${account.displayName} (${account.category || 'everyday person'}), ${account.bio || 'warm natural lighting'}, shot on 35mm lens, photorealistic, high quality`;
+    const res = await executeFollowingComfyImage({
+        promptText: prompt,
+        formatPreset: 'square',
+        fallbackText: `${account.displayName}\n@${account.handle}`,
+        onStatus,
+    });
+    account.avatarDataUrl = res.dataUrl;
+    return res;
+}
+
+async function generateFollowingAccountPostWithLLM(ig, account, ideaHint = '', onStatus = () => {}) {
+    if (!account) throw new Error('No followed account selected.');
+    const info = getCharInfo();
+    const sys = `Create ONE authentic Instagram post for @${account.handle} (${account.displayName}, ${account.relationship || account.category}) — an account that ${info.name} follows.
+Return ONLY valid JSON:
+{"imagePrompt":"Vivid concrete English photo description depicting @${account.handle}'s post (NOT ${info.name})","caption":"1-2 natural sentences in @${account.handle}'s voice (casual Malaysian/Manglish/English fitting their persona)","location":"Short 2-4 word location","likes":84}`;
+    const user = [
+        `Account: @${account.handle} — ${account.displayName}`,
+        account.bio ? `Bio: ${account.bio}` : '',
+        account.visualPrompt ? `Account Visual Vibe: ${account.visualPrompt}` : '',
+        ideaHint ? `Post Direction: ${ideaHint}` : 'Post something candid and everyday matching this account.',
+    ].filter(Boolean).join('\n\n');
+
+    const raw = await callLLM(sys, user, 420, {
+        subsystem: 'charGram',
+        preferPresetSandwich: true,
+        strictJson: true,
+        includeRecentChat: false,
+        continuationPrefill: '{"imagePrompt": "',
+    });
+    const obj = cleanJsonBlock(raw);
+    const imagePrompt = String(obj?.imagePrompt || ideaHint || account.visualPrompt || `${account.displayName} candid photo`).trim();
+    const caption = String(obj?.caption || '').trim();
+    const location = String(obj?.location || '').trim();
+    const likes = Math.max(5, Math.round(Number(obj?.likes) || (18 + Math.floor(Math.random() * 240))));
+
+    const imgRes = await executeFollowingComfyImage({
+        promptText: imagePrompt,
+        formatPreset: 'post',
+        fallbackText: caption || `@${account.handle}`,
+        themeIdx: (account.posts || []).length,
+        onStatus,
+    });
+    const post = normalizeFollowingPost({
+        id: uid('flp'),
+        dataUrl: imgRes.dataUrl,
+        caption,
+        location,
+        prompt: imagePrompt,
+        likes,
+        liked: false,
+        createdAt: Date.now(),
+    });
+    account.posts = [post, ...(Array.isArray(account.posts) ? account.posts : [])];
+    return { post, usedComfy: imgRes.usedComfy, fallbackReason: imgRes.fallbackReason || '' };
+}
+
+function openFollowersInsightsModal(ig) {
+    document.getElementById('crp-modal-backdrop')?.remove();
+    const backdrop = document.createElement('div');
+    backdrop.id = 'crp-modal-backdrop';
+    backdrop.innerHTML = `
+        <div id="crp-modal">
+            <div class="crp-header">
+                <h3>Followers &amp; Growth Insights</h3>
+                <button class="crp-close" id="crp-flw-close">&times;</button>
+            </div>
+            <div class="crp-body" id="crp-flw-body"></div>
+        </div>
+    `;
+    document.body.appendChild(backdrop);
+    backdrop.querySelector('#crp-flw-close').addEventListener('click', () => backdrop.remove());
+    backdrop.addEventListener('click', (e) => { if (e.target === backdrop) backdrop.remove(); });
+
+    const body = backdrop.querySelector('#crp-flw-body');
+    const renderBody = (statusMsg = '', statusCls = '') => {
+        const cur = Number.isFinite(Number(ig.profile.followers)) ? Number(ig.profile.followers) : 5420;
+        const log = Array.isArray(ig.followerLog) ? ig.followerLog : [];
+        const recentSum = log.slice(0, 10).reduce((acc, e) => acc + (Number(e.delta) > 0 ? Number(e.delta) : 0), 0);
+
+        body.innerHTML = `
+            <div class="crp-flw-hero">
+                <div>
+                    <div style="font-size:11px;color:#cbd5e1;text-transform:uppercase;letter-spacing:0.5px;">Current Followers</div>
+                    <div class="crp-flw-count">${cur.toLocaleString()}</div>
+                </div>
+                <div style="text-align:right;display:flex;flex-direction:column;align-items:flex-end;gap:4px;">
+                    <span class="crp-flw-delta">+${recentSum.toLocaleString()} recent</span>
+                    <button type="button" class="crp-btn crp-btn-sm crp-btn-ig" id="crp-flw-ai-btn">✨ Why Followers Grew</button>
+                </div>
+            </div>
+            <div style="display:flex;flex-direction:column;gap:6px;">
+                <span class="crp-label" style="font-size:11.5px;">Select / Set Followers Count (5,000++ supported)</span>
+                <div class="crp-flw-presets">
+                    ${[5500, 10000, 25000, 50000].map((v) => `<button type="button" class="crp-btn crp-btn-sm" data-preset="${v}">${v.toLocaleString()}</button>`).join('')}
+                </div>
+                <div class="crp-row">
+                    <input class="crp-input" id="crp-flw-custom" type="number" min="0" value="${cur}" style="flex:1;" />
+                    <button type="button" class="crp-btn crp-btn-primary crp-btn-sm" id="crp-flw-apply">Apply</button>
+                </div>
+            </div>
+            ${statusMsg ? `<div class="crp-status ${statusCls}">${escHtml(statusMsg)}</div>` : ''}
+            <div style="font-size:11px;color:#94a3b8;text-transform:uppercase;letter-spacing:0.5px;border-top:1px solid #26262e;padding-top:8px;">
+                Why Followers Are Increasing (${log.length})
+            </div>
+            <div style="display:flex;flex-direction:column;gap:7px;">
+                ${!log.length ? `<div class="crp-muted" style="font-size:12px;">No growth events logged yet. Keep chatting, publish a post/story, or tap <b>✨ Why Followers Grew</b> above.</div>` : log.map((e) => `
+                    <div class="crp-flw-log-item">
+                        <div class="crp-row-between">
+                            <span class="crp-flw-delta ${e.delta < 0 ? 'neg' : ''}">${e.delta >= 0 ? '+' : ''}${e.delta.toLocaleString()}</span>
+                            <span style="font-size:10.5px;color:#8e8e8e;">${timeAgo(e.createdAt)} · ${Number(e.newTotal).toLocaleString()} total</span>
+                        </div>
+                        <div style="font-size:12px;color:#e5e7eb;">${escHtml(e.reason)}</div>
+                        ${Array.isArray(e.sampleFollowers) && e.sampleFollowers.length ? `
+                            <div class="crp-flw-sample">
+                                ${e.sampleFollowers.map((s) => `<b>@${escHtml(s.handle)}</b>${s.note ? ` — ${escHtml(s.note)}` : ''}`).join(' · ')}
+                            </div>
+                        ` : ''}
+                    </div>
+                `).join('')}
+            </div>
+        `;
+
+        body.querySelectorAll('[data-preset]').forEach((b) => {
+            b.addEventListener('click', async () => {
+                const target = Number(b.dataset.preset) || 5500;
+                recordFollowerGrowth(ig, target - cur, `Updated follower count to ${target.toLocaleString()}`, { source: 'manual', exactTotal: target });
+                await saveIgData(ig);
+                renderBody(`Followers set to ${target.toLocaleString()}.`, 'ok');
+                renderIgApp();
+            });
+        });
+        body.querySelector('#crp-flw-apply').addEventListener('click', async () => {
+            const val = Math.max(0, Math.round(Number(body.querySelector('#crp-flw-custom').value) || 0));
+            recordFollowerGrowth(ig, val - cur, `Set follower count to ${val.toLocaleString()}`, { source: 'manual', exactTotal: val });
+            await saveIgData(ig);
+            renderBody(`Followers updated to ${val.toLocaleString()}.`, 'ok');
+            renderIgApp();
+        });
+        body.querySelector('#crp-flw-ai-btn').addEventListener('click', async (e) => {
+            const btn = e.currentTarget;
+            btn.disabled = true;
+            btn.textContent = 'Analyzing...';
+            try {
+                const res = await generateFollowerGrowthInsightsWithLLM(ig);
+                await saveIgData(ig);
+                renderBody(res.summary, 'ok');
+                renderIgApp();
+            } catch (err) {
+                renderBody(String(err?.message || err), 'err');
+            }
+        });
+    };
+    renderBody();
+}
+
+function openFollowingModal(ig, initialAccountId = '') {
+    document.getElementById('crp-modal-backdrop')?.remove();
+    ig.followingList = (Array.isArray(ig.followingList) ? ig.followingList : []).map((a, i) => normalizeFollowingAccount(a, i));
+
+    const backdrop = document.createElement('div');
+    backdrop.id = 'crp-modal-backdrop';
+    backdrop.innerHTML = `
+        <div id="crp-modal">
+            <div class="crp-header">
+                <h3 id="crp-fl-title">Following</h3>
+                <button class="crp-close" id="crp-fl-close">&times;</button>
+            </div>
+            <div class="crp-body" id="crp-fl-body"></div>
+        </div>
+    `;
+    document.body.appendChild(backdrop);
+    backdrop.querySelector('#crp-fl-close').addEventListener('click', () => backdrop.remove());
+    backdrop.addEventListener('click', (e) => { if (e.target === backdrop) backdrop.remove(); });
+
+    const titleEl = backdrop.querySelector('#crp-fl-title');
+    const body = backdrop.querySelector('#crp-fl-body');
+    let activeAccId = initialAccountId || '';
+    let showAddForm = false;
+
+    const avatarInner = (acc) => acc.avatarDataUrl
+        ? `<img src="${acc.avatarDataUrl}" alt="${escHtml(acc.displayName)}" />`
+        : `<span>${escHtml(acc.avatarEmoji || '👤')}</span>`;
+
+    const renderView = (statusMsg = '', statusCls = '') => {
+        const activeAcc = activeAccId ? ig.followingList.find((a) => a.id === activeAccId) : null;
+        if (!activeAcc) {
+            activeAccId = '';
+            titleEl.textContent = `Following (${Number(ig.profile.following) || ig.followingList.length})`;
+            body.innerHTML = `
+                <div class="crp-row" style="gap:6px;">
+                    <input class="crp-input" id="crp-fl-prompt" placeholder="Who does she follow? (e.g. clinic friends, KL cafes, fashion)" style="flex:1;" />
+                    <button type="button" class="crp-btn crp-btn-ig crp-btn-sm" id="crp-fl-gen">✨ Generate</button>
+                </div>
+                <div class="crp-row-between">
+                    <span class="crp-muted" style="font-size:11.5px;">Tap any account to view profile, generate images &amp; like posts.</span>
+                    <button type="button" class="crp-btn crp-btn-sm" id="crp-fl-toggle-add">${showAddForm ? 'Cancel' : '+ Add'}</button>
+                </div>
+                ${showAddForm ? `
+                    <div class="crp-flw-log-item" style="gap:6px;">
+                        <div class="crp-row" style="gap:6px;">
+                            <input class="crp-input" id="crp-fl-add-handle" placeholder="@handle" style="flex:1;" />
+                            <input class="crp-input" id="crp-fl-add-name" placeholder="Display name" style="flex:1;" />
+                        </div>
+                        <input class="crp-input" id="crp-fl-add-rel" placeholder="Relationship / Category (e.g. Bestie, Local Cafe)" />
+                        <input class="crp-input" id="crp-fl-add-bio" placeholder="Short bio" />
+                        <button type="button" class="crp-btn crp-btn-primary crp-btn-sm" id="crp-fl-add-save">Add Followed Account</button>
+                    </div>
+                ` : ''}
+                ${statusMsg ? `<div class="crp-status ${statusCls}">${escHtml(statusMsg)}</div>` : ''}
+                <div style="display:flex;flex-direction:column;gap:8px;">
+                    ${!ig.followingList.length ? `<div class="crp-empty" style="padding:18px 8px;">No followed profiles generated yet. Tap <b>✨ Generate</b> above to discover who she follows!</div>` : ig.followingList.map((acc) => `
+                        <div class="crp-following-row" data-acc-id="${escHtml(acc.id)}">
+                            <div class="crp-following-avatar" style="background:${escHtml(acc.avatarBg)};">${avatarInner(acc)}</div>
+                            <div style="flex:1;min-width:0;">
+                                <div style="font-size:13px;font-weight:700;color:#fff;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;">@${escHtml(acc.handle)} <span style="font-weight:400;color:#94a3b8;">· ${escHtml(acc.displayName)}</span></div>
+                                <div style="font-size:11px;color:#9ca3af;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;">${escHtml(acc.relationship || acc.category)} · ${(acc.posts || []).length} posts</div>
+                            </div>
+                            <button type="button" class="crp-btn crp-btn-sm ${acc.isFollowing !== false ? '' : 'crp-btn-primary'}" data-toggle-follow="${escHtml(acc.id)}">${acc.isFollowing !== false ? 'Following' : 'Follow'}</button>
+                        </div>
+                    `).join('')}
+                </div>
+            `;
+
+            body.querySelector('#crp-fl-toggle-add').addEventListener('click', () => { showAddForm = !showAddForm; renderView(); });
+            body.querySelector('#crp-fl-add-save')?.addEventListener('click', async () => {
+                const handle = body.querySelector('#crp-fl-add-handle').value.trim();
+                const displayName = body.querySelector('#crp-fl-add-name').value.trim() || handle;
+                if (!handle) { renderView('Enter a handle first.', 'err'); return; }
+                const acc = normalizeFollowingAccount({
+                    handle,
+                    displayName,
+                    relationship: body.querySelector('#crp-fl-add-rel').value.trim() || 'Mutual',
+                    bio: body.querySelector('#crp-fl-add-bio').value.trim(),
+                });
+                ig.followingList.unshift(acc);
+                ig.profile.following = Math.max(Number(ig.profile.following) || 0, ig.followingList.filter((a) => a.isFollowing !== false).length);
+                showAddForm = false;
+                await saveIgData(ig);
+                renderView(`Added @${acc.handle}!`, 'ok');
+                renderIgApp();
+            });
+            body.querySelector('#crp-fl-gen').addEventListener('click', async (e) => {
+                const btn = e.currentTarget;
+                const hint = body.querySelector('#crp-fl-prompt').value.trim();
+                btn.disabled = true;
+                btn.textContent = 'Generating...';
+                try {
+                    const added = await generateFollowingAccountsWithLLM(ig, hint, 4);
+                    await saveIgData(ig);
+                    renderView(`Added ${added.length} followed accounts!`, 'ok');
+                    renderIgApp();
+                } catch (err) {
+                    renderView(String(err?.message || err), 'err');
+                }
+            });
+            body.querySelectorAll('[data-toggle-follow]').forEach((btn) => {
+                btn.addEventListener('click', async (e) => {
+                    e.stopPropagation();
+                    const acc = ig.followingList.find((a) => a.id === btn.dataset.toggleFollow);
+                    if (!acc) return;
+                    acc.isFollowing = acc.isFollowing === false;
+                    ig.profile.following = Math.max(0, (Number(ig.profile.following) || 0) + (acc.isFollowing ? 1 : -1));
+                    btn.textContent = acc.isFollowing ? 'Following' : 'Follow';
+                    btn.classList.toggle('crp-btn-primary', !acc.isFollowing);
+                    await saveIgData(ig);
+                    renderIgApp();
+                });
+            });
+            body.querySelectorAll('.crp-following-row').forEach((row) => {
+                row.addEventListener('click', () => { activeAccId = row.dataset.accId || ''; renderView(); });
+            });
+            return;
+        }
+
+        // Individual Followed Account Profile View
+        titleEl.textContent = `@${activeAcc.handle}`;
+        const posts = Array.isArray(activeAcc.posts) ? activeAcc.posts : [];
+        body.innerHTML = `
+            <div class="crp-row-between">
+                <button type="button" class="crp-btn crp-btn-sm" id="crp-fa-back">← Following</button>
+                <div class="crp-row" style="gap:6px;">
+                    <button type="button" class="crp-btn crp-btn-sm ${activeAcc.isFollowing !== false ? '' : 'crp-btn-primary'}" id="crp-fa-follow">${activeAcc.isFollowing !== false ? 'Following' : 'Follow'}</button>
+                    <button type="button" class="crp-btn crp-btn-danger crp-btn-sm" id="crp-fa-del" title="Remove account">Remove</button>
+                </div>
+            </div>
+            <div class="crp-row" style="gap:12px;align-items:center;">
+                <div class="crp-following-avatar lg" style="background:${escHtml(activeAcc.avatarBg)};">${avatarInner(activeAcc)}</div>
+                <div style="flex:1;min-width:0;display:flex;flex-direction:column;gap:4px;">
+                    <div style="font-size:15px;font-weight:700;color:#fff;">${escHtml(activeAcc.displayName)}</div>
+                    <div style="font-size:12px;color:#93c5fd;">@${escHtml(activeAcc.handle)} · ${escHtml(activeAcc.relationship || activeAcc.category)}</div>
+                    <div style="font-size:11.5px;color:#cbd5e1;"><b>${posts.length}</b> posts · <b>${Number(activeAcc.followersCount || 0).toLocaleString()}</b> followers · <b>${Number(activeAcc.followingCount || 0).toLocaleString()}</b> following</div>
+                </div>
+            </div>
+            ${activeAcc.bio ? `<div style="font-size:12.5px;color:#e5e7eb;white-space:pre-wrap;">${escHtml(activeAcc.bio)}</div>` : ''}
+            <div class="crp-row" style="gap:6px;flex-wrap:wrap;">
+                <button type="button" class="crp-btn crp-btn-sm crp-btn-primary" id="crp-fa-gen-av">🎨 Gen Profile Image</button>
+                <label class="crp-btn crp-btn-sm" style="cursor:pointer;">📷 Upload Avatar<input type="file" id="crp-fa-up-av" accept="image/*" style="display:none;" /></label>
+            </div>
+            <div class="crp-row" style="gap:6px;">
+                <input class="crp-input" id="crp-fa-post-idea" placeholder="Optional post idea for @${escHtml(activeAcc.handle)}..." style="flex:1;" />
+                <button type="button" class="crp-btn crp-btn-sm crp-btn-ig" id="crp-fa-gen-post">✨ Generate Post &amp; Image</button>
+            </div>
+            ${statusMsg ? `<div class="crp-status ${statusCls}">${escHtml(statusMsg)}</div>` : ''}
+            <div style="display:flex;flex-direction:column;gap:10px;border-top:1px solid #26262e;padding-top:10px;">
+                ${!posts.length ? `<div class="crp-empty" style="padding:16px 8px;">No posts yet for @${escHtml(activeAcc.handle)}. Tap <b>✨ Generate Post &amp; Image</b> above!</div>` : posts.map((p) => `
+                    <div class="crp-following-post" data-fpid="${escHtml(p.id)}">
+                        ${p.dataUrl ? `<img src="${p.dataUrl}" alt="post" />` : ''}
+                        <div class="crp-following-post-body">
+                            <div class="crp-row-between">
+                                <button type="button" class="crp-ig-icon-btn crp-ig-like ${p.liked ? 'liked' : ''}" data-fl-like="${escHtml(p.id)}" title="Like" style="padding:2px 6px;">
+                                    <i class="fa-${p.liked ? 'solid' : 'regular'} fa-heart"></i>
+                                    <span data-fl-likes-count style="font-size:12px;margin-left:4px;font-variant-numeric:tabular-nums;">${Number(p.likes) || 0}</span>
+                                </button>
+                                <button type="button" class="crp-ig-comment-del" data-fl-del-post="${escHtml(p.id)}" title="Delete post">&times;</button>
+                            </div>
+                            ${p.caption ? `<div><b>@${escHtml(activeAcc.handle)}</b> ${escHtml(p.caption)}</div>` : ''}
+                            <div style="font-size:10.5px;color:#8e8e8e;">${p.location ? `${escHtml(p.location)} · ` : ''}${timeAgo(p.createdAt)}</div>
+                        </div>
+                    </div>
+                `).join('')}
+            </div>
+        `;
+
+        body.querySelector('#crp-fa-back').addEventListener('click', () => { activeAccId = ''; renderView(); });
+        body.querySelector('#crp-fa-follow').addEventListener('click', async () => {
+            activeAcc.isFollowing = activeAcc.isFollowing === false;
+            ig.profile.following = Math.max(0, (Number(ig.profile.following) || 0) + (activeAcc.isFollowing ? 1 : -1));
+            await saveIgData(ig);
+            renderView();
+            renderIgApp();
+        });
+        body.querySelector('#crp-fa-del').addEventListener('click', async () => {
+            ig.followingList = ig.followingList.filter((a) => a.id !== activeAcc.id);
+            activeAccId = '';
+            await saveIgData(ig);
+            renderView(`Removed @${activeAcc.handle}.`, 'ok');
+            renderIgApp();
+        });
+        body.querySelector('#crp-fa-gen-av').addEventListener('click', async (e) => {
+            const btn = e.currentTarget;
+            btn.disabled = true; btn.textContent = 'Generating...';
+            try {
+                const res = await generateFollowingAvatarWithComfy(ig, activeAcc, (s) => renderView(s, ''));
+                await saveIgData(ig);
+                renderView(res.usedComfy ? 'Generated profile image via ComfyUI!' : `Fallback card used (${res.fallbackReason || 'ComfyUI offline'}).`, res.usedComfy ? 'ok' : '');
+            } catch (err) {
+                renderView(String(err?.message || err), 'err');
+            }
+        });
+        body.querySelector('#crp-fa-up-av').addEventListener('change', async (e) => {
+            const file = e.target.files?.[0];
+            if (!file) return;
+            const raw = await fileToDataUrl(file);
+            activeAcc.avatarDataUrl = await compressMediaDataUrl(raw, 720, 0.86);
+            await saveIgData(ig);
+            renderView('Updated profile avatar!', 'ok');
+        });
+        body.querySelector('#crp-fa-gen-post').addEventListener('click', async (e) => {
+            const btn = e.currentTarget;
+            const idea = body.querySelector('#crp-fa-post-idea').value.trim();
+            btn.disabled = true; btn.textContent = 'Generating...';
+            try {
+                const res = await generateFollowingAccountPostWithLLM(ig, activeAcc, idea);
+                await saveIgData(ig);
+                renderView(res.usedComfy ? 'Generated new post & image via ComfyUI!' : `Post added (fallback card: ${res.fallbackReason || 'ComfyUI offline'}).`, res.usedComfy ? 'ok' : '');
+            } catch (err) {
+                renderView(String(err?.message || err), 'err');
+            }
+        });
+        body.querySelectorAll('[data-fl-like]').forEach((btn) => {
+            btn.addEventListener('click', async () => {
+                const p = (activeAcc.posts || []).find((x) => x.id === btn.dataset.flLike);
+                if (!p) return;
+                p.liked = !p.liked;
+                p.likes = Math.max(0, (Number(p.likes) || 0) + (p.liked ? 1 : -1));
+                btn.classList.toggle('liked', p.liked);
+                const icon = btn.querySelector('i');
+                if (icon) icon.className = `fa-${p.liked ? 'solid' : 'regular'} fa-heart`;
+                const cnt = btn.querySelector('[data-fl-likes-count]');
+                if (cnt) cnt.textContent = String(p.likes);
+                await saveIgData(ig);
+            });
+        });
+        body.querySelectorAll('[data-fl-del-post]').forEach((btn) => {
+            btn.addEventListener('click', async () => {
+                activeAcc.posts = (activeAcc.posts || []).filter((x) => x.id !== btn.dataset.flDelPost);
+                await saveIgData(ig);
+                renderView();
+            });
+        });
+    };
+
+    renderView();
+}
+
 // --- Edit Profile Modal ---
 function openEditProfileModal(ig) {
     document.getElementById('crp-modal-backdrop')?.remove();
@@ -8601,8 +9252,14 @@ function openEditProfileModal(ig) {
         ig.profile.statusNote = backdrop.querySelector('#crp-ep-note').value.trim();
         ig.profile.statusUpdatedAt = Date.now();
         ig.profile.bio = backdrop.querySelector('#crp-ep-bio').value.trim();
-        ig.profile.followers = Number(backdrop.querySelector('#crp-ep-followers').value) || 0;
-        ig.profile.following = Number(backdrop.querySelector('#crp-ep-following').value) || 0;
+        const prevFollowers = Number.isFinite(Number(ig.profile.followers)) ? Number(ig.profile.followers) : 5420;
+        const nextFollowers = Math.max(0, Math.round(Number(backdrop.querySelector('#crp-ep-followers').value) || 0));
+        if (nextFollowers !== prevFollowers) {
+            recordFollowerGrowth(ig, nextFollowers - prevFollowers, `Manually set followers to ${nextFollowers.toLocaleString()}`, { source: 'manual', exactTotal: nextFollowers });
+        } else {
+            ig.profile.followers = nextFollowers;
+        }
+        ig.profile.following = Math.max(0, Math.round(Number(backdrop.querySelector('#crp-ep-following').value) || 0));
         ig.profile.avatarRefId = chosenAvatar;
         await saveIgData(ig);
         backdrop.remove();
@@ -8946,6 +9603,7 @@ function buildPostCardElement(ig, post, onUpdate) {
             post.comments = post.comments || [];
             post.comments.push(...turns);
             if (!isCommentByChar(anchorComment, ig.profile, info)) anchorComment.repliedByChar = true;
+            recordFollowerGrowth(ig, 6 + Math.floor(Math.random() * 19), 'Heated comment argument drove curious profile visits', { source: 'argument' });
             await saveIgData(ig);
             window.toastr?.success?.(`Added ${turns.length} escalating argument replies! Tap 🔥 Argue again to keep going.`, 'CharGram');
             refreshSelfInPlace('comments');
@@ -9126,6 +9784,8 @@ async function openInstagramApp(initialTab) {
 
 function closeInstagramApp() {
     stopWaVoicePlayback();
+    document.getElementById('crp-wa-modal-bd')?.remove();
+    document.getElementById('crp-modal-backdrop')?.remove();
     document.getElementById('crp-ig-backdrop')?.remove();
     syncFloatingPhonePill(state.igCache);
 }
@@ -9439,6 +10099,13 @@ function openWaCreateModal(ig, initialMode = 'group') {
     const bd = document.createElement('div');
     bd.id = 'crp-wa-modal-bd';
     bd.className = 'crp-ig-modal-bd';
+    const onEscKey = (e) => {
+        if (e.key === 'Escape') closeModal();
+    };
+    const closeModal = () => {
+        document.removeEventListener('keydown', onEscKey);
+        bd.remove();
+    };
     let mode = initialMode === 'dm' ? 'dm' : 'group';
 
     const renderModal = () => {
@@ -9525,7 +10192,7 @@ function openWaCreateModal(ig, initialMode = 'group') {
             </div>
         `;
 
-        bd.querySelector('#crp-wa-m-close').addEventListener('click', () => bd.remove());
+        bd.querySelector('#crp-wa-m-close').addEventListener('click', closeModal);
         bd.querySelector('#crp-wa-m-tab-g').addEventListener('click', () => { mode = 'group'; renderModal(); });
         bd.querySelector('#crp-wa-m-tab-d').addEventListener('click', () => { mode = 'dm'; renderModal(); });
 
@@ -9594,7 +10261,7 @@ function openWaCreateModal(ig, initialMode = 'group') {
                 state.waShowMembers = false;
             }
             await saveIgData(ig);
-            bd.remove();
+            closeModal();
             renderIgApp();
         });
 
@@ -9640,7 +10307,7 @@ function openWaCreateModal(ig, initialMode = 'group') {
                     window.toastr?.success?.(`Created DM with "${res.chat.name}" (${res.chat.messages.length} messages)!`, 'WhatsApp');
                 }
                 await saveIgData(ig);
-                bd.remove();
+                closeModal();
                 renderIgApp();
             } catch (err) {
                 btn.disabled = false;
@@ -9650,7 +10317,8 @@ function openWaCreateModal(ig, initialMode = 'group') {
         });
     };
 
-    bd.addEventListener('click', (e) => { if (e.target === bd) bd.remove(); });
+    document.addEventListener('keydown', onEscKey);
+    bd.addEventListener('click', (e) => { if (e.target === bd) closeModal(); });
     document.body.appendChild(bd);
     renderModal();
 }
@@ -10685,8 +11353,8 @@ function renderProfileTab(main, ig, avatarSrc) {
             </div>
             <div class="crp-ig-stats">
                 <div class="crp-ig-stat"><b>${charPosts.length.toLocaleString()}</b><span>Posts</span></div>
-                <div class="crp-ig-stat"><b>${(Number(ig.profile.followers) || 0).toLocaleString()}</b><span>Followers</span></div>
-                <div class="crp-ig-stat"><b>${(Number(ig.profile.following) || 0).toLocaleString()}</b><span>Following</span></div>
+                <div class="crp-ig-stat is-clickable" id="crp-pf-followers-stat" title="View growth reasons & set follower count"><b>${(Number(ig.profile.followers) || 0).toLocaleString()}</b><span>Followers</span></div>
+                <div class="crp-ig-stat is-clickable" id="crp-pf-following-stat" title="Browse & generate accounts she follows"><b>${(Number(ig.profile.following) || 0).toLocaleString()}</b><span>Following</span></div>
             </div>
         </div>
         <div class="crp-ig-bio">
@@ -10719,6 +11387,8 @@ function renderProfileTab(main, ig, avatarSrc) {
         else openEditProfileModal(ig);
     });
     wrap.querySelector('#crp-pf-edit').addEventListener('click', () => openEditProfileModal(ig));
+    wrap.querySelector('#crp-pf-followers-stat')?.addEventListener('click', () => openFollowersInsightsModal(ig));
+    wrap.querySelector('#crp-pf-following-stat')?.addEventListener('click', () => openFollowingModal(ig));
     wrap.querySelector('#crp-pf-upload-char').addEventListener('click', () => openUserPostModal(ig, 'post', 'char'));
     wrap.querySelector('#crp-pf-new').addEventListener('click', () => { state.activeTab = 'studio'; renderIgApp(); });
     wrap.querySelector('#crp-pf-my-post').addEventListener('click', () => openUserPostModal(ig, 'post', 'user'));
@@ -11241,6 +11911,7 @@ function buildDraftCardElement(ig, draft, isLatest) {
         });
         ig.drafts = ig.drafts.filter((d) => d.id !== draft.id);
         if (state.studioPreview?.id === draft.id) state.studioPreview = null;
+        recordFollowerGrowth(ig, 18 + Math.floor(Math.random() * 48), `Published new post${draft.caption ? `: "${draft.caption.slice(0, 48)}"` : ''}`, { source: 'post' });
         await saveIgData(ig);
         window.toastr?.success?.('Published to Instagram Feed!', 'CharGram');
         state.activeTab = 'feed';
@@ -11251,6 +11922,7 @@ function buildDraftCardElement(ig, draft, isLatest) {
         ig.stories.unshift({ id: uid('story'), dataUrl: draft.dataUrl, caption: draft.caption, location: draft.location || '', prompt: draft.prompt, visionDesc: draft.visionDesc || '', replies: [], createdAt: Date.now() });
         ig.drafts = ig.drafts.filter((d) => d.id !== draft.id);
         if (state.studioPreview?.id === draft.id) state.studioPreview = null;
+        recordFollowerGrowth(ig, 7 + Math.floor(Math.random() * 24), `New Story pushed to followers${draft.caption ? `: "${draft.caption.slice(0, 48)}"` : ''}`, { source: 'story' });
         await saveIgData(ig);
         window.toastr?.success?.('Published to Stories!', 'CharGram');
         state.activeTab = 'feed';

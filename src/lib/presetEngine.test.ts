@@ -204,7 +204,16 @@ function loadPatchedExtensionFns(
     DEFAULT_SETTINGS,
     NEGATIVE_TURBO_PROMPT,
     NEGATIVE_DETAIL_PROMPT,
+    NEGATIVE_T2I_PROMPT,
     STRICT_FACE_FREEZE_NEGATIVE_BOOST,
+    recordFollowerGrowth,
+    normalizeFollowerLogEntry,
+    normalizeFollowingAccount,
+    normalizeFollowingPost,
+    generateFollowerGrowthInsightsWithLLM,
+    generateFollowingAccountsWithLLM,
+    generateFollowingAccountPostWithLLM,
+    defaultIgData,
     clampSteps,
     resolveGenerationSteps,
     buildWorkflow,
@@ -3590,7 +3599,7 @@ test('v3.17.0 R2 Malaysian Prose Migration, Phone Awareness KV-Guard, Private No
   const css = fs.readFileSync(path.resolve(process.cwd(), 'style.css'), 'utf8');
   const idxSrc = fs.readFileSync(path.resolve(process.cwd(), 'index.js'), 'utf8');
   const manifest = JSON.parse(fs.readFileSync(path.resolve(process.cwd(), 'manifest.json'), 'utf8'));
-  assert.equal(manifest.version, '3.17.0');
+  assert.equal(manifest.version, '3.18.0');
   const pillCssMatch = css.match(/#crp-phone-pill\s*\{[\s\S]*?\}/);
   assert.ok(pillCssMatch && /top\s*:/i.test(pillCssMatch[0]) && /right\s*:/i.test(pillCssMatch[0]), 'Pill must be docked top-right clear of bottom #form_sheld composer');
   assert.ok(!/bottom\s*:/i.test(pillCssMatch[0]), 'Pill must not be docked at bottom over #form_sheld');
@@ -3858,6 +3867,106 @@ test('v3.17.0 Gate 2 regressions: subsys error/fallback/missingNotice DOM teleme
   ]);
   assert.doesNotMatch(compat.forbiddenAngles, /direct front-facing gaze/i);
   assert.match(compat.forbiddenAngles, /extreme high angle/i);
+});
+
+test('ACTUAL extension/index.js v3.18.0 fixes WhatsApp modal CSS/z-index, adds 5000++ followers growth insights & fixes double-increment, and adds interactive Following profiles with text-to-image & likes', async () => {
+  const src = fs.readFileSync(path.resolve(process.cwd(), 'index.js'), 'utf8');
+  const css = fs.readFileSync(path.resolve(process.cwd(), 'style.css'), 'utf8');
+
+  // 1) WhatsApp modal CSS overlay fix sits above #crp-ig-backdrop (99990)
+  assert.ok(css.includes('.crp-ig-modal-bd') && css.includes('#crp-wa-modal-bd'), 'style.css must style .crp-ig-modal-bd and #crp-wa-modal-bd');
+  assert.ok(css.includes('z-index: 99996;'), 'WhatsApp modal overlay must sit above #crp-ig-backdrop (99990)');
+  assert.ok(css.includes('.crp-ig-modal {') && css.includes('.crp-ig-modal-head {') && css.includes('.crp-ig-modal-body {'));
+  assert.ok(src.includes("document.getElementById('crp-wa-modal-bd')?.remove();") && src.includes("e.key === 'Escape'"), 'Modal must clean up on closeInstagramApp and Escape key');
+
+  // 2) Followers default 5,000++, manual selection preserved, no double-increment, growth insights log
+  const mockCtx: any = {
+    mainApi: 'openai',
+    name1: 'Syaheem',
+    name2: 'Alin',
+    characterId: 0,
+    characters: [{ name: 'Alin', data: { description: 'Pharmacist in KL.', personality: 'Sharp and candid.' } }],
+    chat: [],
+    extensionSettings: {},
+    saveSettingsDebounced: () => {},
+    chatCompletionSettings: {
+      prompt_order: [{ character_id: 100001, order: [{ identifier: 'main', enabled: true }] }],
+      prompts: [{ identifier: 'main', name: 'Main', role: 'system', content: 'Preset.' }],
+    },
+    generateQuietPrompt: async (opts: any) => {
+      const q = String(opts.quietPrompt || '');
+      if (q.includes('WHY') && q.includes('followers count')) {
+        return JSON.stringify({
+          summary: 'Her latest post and comment fight pushed her onto Explore.',
+          delta: 34,
+          reason: 'Comment argument sparked curious profile clicks',
+          newFollowers: [{ handle: 'hana_kl', note: 'Saw the drama on Explore' }],
+        });
+      }
+      if (q.includes('FOLLOWS')) {
+        return JSON.stringify({
+          accounts: [
+            {
+              handle: 'kopi.bangsar',
+              displayName: 'Kopi Bangsar',
+              category: 'Cafe',
+              relationship: 'Favorite coffee spot',
+              bio: 'Iced latte & late-night pastries.',
+              followersCount: 14200,
+              followingCount: 180,
+              avatarEmoji: '☕',
+              visualPrompt: 'Aesthetic minimalist Malaysian cafe storefront with warm afternoon light',
+            },
+          ],
+        });
+      }
+      if (q.includes('ONE authentic Instagram post')) {
+        return JSON.stringify({
+          imagePrompt: 'Iced latte on a wooden cafe table in warm Kuala Lumpur sunlight',
+          caption: 'Hujan kat luar, iced latte tetap jalan.',
+          location: 'Bangsar, KL',
+          likes: 120,
+        });
+      }
+      return '{}';
+    },
+  };
+
+  const ext = loadPatchedExtensionFns(mockCtx, { useActivePreset: true, comfyUrl: '' });
+  const ig = ext.defaultIgData({ id: 'alin.png', name: 'Alin', handle: 'alin' });
+  assert.ok(ig.profile.followers >= 5000, 'Default followers count must be 5,000++');
+  assert.equal(ig.profile.followers, 5420);
+
+  // Confirm double-increment bug in handleChatReplyHook is gone
+  const hookBlock = src.slice(src.indexOf('async function handleChatReplyHook()'), src.indexOf('if (!settings.autoOnReply'));
+  assert.equal((hookBlock.match(/\.profile\.followers\s*=\s*\(/g) || []).length, 0, 'handleChatReplyHook must use recordFollowerGrowth once on freshIg instead of double incrementing');
+
+  const logEntry = ext.recordFollowerGrowth(ig, 25, 'New post reached Explore', { source: 'post' });
+  assert.equal(ig.profile.followers, 5445);
+  assert.equal(logEntry.delta, 25);
+  assert.equal(logEntry.newTotal, 5445);
+  assert.ok(logEntry.sampleFollowers.length >= 1);
+
+  const insight = await ext.generateFollowerGrowthInsightsWithLLM(ig);
+  assert.equal(insight.entry.delta, 34);
+  assert.equal(ig.profile.followers, 5479);
+  assert.equal(ig.followerLog[0].reason, 'Comment argument sparked curious profile clicks');
+
+  // 3) Following profiles, text-to-image workflow (omits VAE so Maklang face is never injected), fallback post gen & likes
+  const addedAccs = await ext.generateFollowingAccountsWithLLM(ig, 'local cafes she loves', 1);
+  assert.equal(addedAccs.length, 1);
+  assert.equal(addedAccs[0].handle, 'kopi.bangsar');
+  const postRes = await ext.generateFollowingAccountPostWithLLM(ig, addedAccs[0], 'rainy day coffee');
+  assert.equal(postRes.usedComfy, false, 'Without comfyUrl, must gracefully fall back to text card');
+  assert.ok(postRes.post.dataUrl.startsWith('data:image/'));
+  assert.equal(addedAccs[0].posts.length, 1);
+
+  const t2iWf = ext.buildWorkflow([], 'A sunlit cafe latte', ext.getSettings(), { width: 896, height: 1120 }, { textToImage: true });
+  assert.equal(t2iWf['5'].inputs.vae, undefined, 'T2I workflow for followed accounts must NOT wire reference VAE');
+  assert.equal(t2iWf['5'].inputs.negative_prompt, ext.NEGATIVE_T2I_PROMPT, 'T2I workflow must use NEGATIVE_T2I_PROMPT');
+
+  assert.ok(src.includes('id="crp-pf-followers-stat"') && src.includes('id="crp-pf-following-stat"'), 'Profile stats must be clickable for Followers Insights and Following list');
+  assert.ok(src.includes('data-fl-like=') && src.includes('id="crp-fa-gen-av"') && src.includes('id="crp-fa-gen-post"'), 'Following profile modal must expose avatar gen, post gen, and like buttons');
 });
 
 

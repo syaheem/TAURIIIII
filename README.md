@@ -2,6 +2,15 @@
 
 Turn your character's smartphone into a living **Instagram (`CharGram`) + WhatsApp (`CharWA`) + Private Notes + Plot Director** suite powered by **Gemma 4** (or any active TauriTavern LLM / per-subsystem Connection Profile) + **ComfyUI Qwen-Image-2.1**, with a persistent reference photo library and Lasso/Crop/Resize editor.
 
+## What's New in v3.18.0
+- **Fixed WhatsApp Create Group / DM Modal Bug (Hidden Behind RP Text):**
+  - Added missing fixed-overlay CSS for `.crp-ig-modal-bd`, `#crp-wa-modal-bd`, `.crp-ig-modal`, `.crp-ig-modal-head`, and `.crp-ig-modal-body` at `z-index: 99996` (above `#crp-ig-backdrop` at `99990`) so **+ New Group** and **+ New DM** pop cleanly on top of the phone UI instead of rendering behind roleplay text. Added `Escape`-key close with listener cleanup and full modal cleanup inside `closeInstagramApp()`.
+- **Immersive Followers System (5,000++ Default + Exact Selection + Growth Activity Log):**
+  - Set default starting followers to **5,420** (5,000++), preserved manual follower counts cleanly, and fixed a double-increment bug inside `handleChatReplyHook`.
+  - Tap the **Followers** stat on Profile to open **Followers & Growth Insights** (`openFollowersInsightsModal`): pick quick presets (`5,500`, `10,000`, `25,000`, `50,000`) or enter any exact number, read the live **Growth Activity Log** showing **WHY** followers increased after chats, posts, stories, and comment arguments (with sample new follower handles), or tap **✨ Why Followers Grew** for AI-generated surge insights (`charGram` profile).
+- **Interactive `Following` List — Profiles, ComfyUI Image Generation & Likes:**
+  - Tap the **Following** stat on Profile to open **Following** (`openFollowingModal`): generate realistic accounts she follows (`generateFollowingAccountsWithLLM`), add/remove/follow-unfollow accounts, open any followed account's profile, generate or upload their **profile image** (`generateFollowingAvatarWithComfy`) and **posts + images** (`generateFollowingAccountPostWithLLM`) via ComfyUI text-to-image (omitting reference `vae` so Maklang's face is never injected onto other people; graceful card fallback if ComfyUI is offline), and **like** their posts in-place with persistence.
+
 ## What's New in v3.17.0
 - **Live Smartphone Pulse Pill, Lock-Screen Notifications & Cross-App RP Awareness:**
   - **Floating Phone Pulse Pill (`#crp-phone-pill`):** Unobtrusive top-right floating pill (clear of `#form_sheld` and `#send_form`, auto-hidden whenever the Phone Overlay is open) showing live WhatsApp unread count, activity pulse dot, and Plot % completion.
