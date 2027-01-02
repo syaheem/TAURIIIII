@@ -3036,3 +3036,159 @@
     padding-top: 6px;
 }
 
+/* --- v3.24.0: Smart Lorebook, Selective Recall Inspector & Pin-to-Scene --- */
+.crp-wa-pin-active {
+    color: #25d366 !important;
+    background: rgba(37, 211, 102, 0.16) !important;
+    border-radius: 8px;
+}
+
+.crp-lore-recall-card {
+    border-color: rgba(139, 92, 246, 0.35);
+    background: linear-gradient(180deg, rgba(24, 20, 36, 0.96), rgba(16, 16, 22, 0.96));
+}
+
+.crp-lore-badge {
+    display: inline-flex;
+    align-items: center;
+    gap: 4px;
+    font-size: 10px;
+    font-weight: 700;
+    padding: 2px 7px;
+    border-radius: 999px;
+    border: 1px solid rgba(255, 255, 255, 0.14);
+    background: rgba(255, 255, 255, 0.06);
+    color: #cbd5e1;
+    white-space: nowrap;
+}
+
+.crp-lore-badge.active {
+    border-color: rgba(34, 197, 94, 0.45);
+    background: rgba(34, 197, 94, 0.15);
+    color: #86efac;
+}
+
+.crp-lore-badge.pin {
+    border-color: rgba(250, 204, 21, 0.45);
+    background: rgba(250, 204, 21, 0.15);
+    color: #fde047;
+}
+
+.crp-lore-badge.spoiler {
+    border-color: rgba(244, 63, 94, 0.45);
+    background: rgba(244, 63, 94, 0.14);
+    color: #fda4af;
+}
+
+.crp-lore-badge.idle {
+    color: #94a3b8;
+}
+
+.crp-lore-badge.off {
+    color: #71717a;
+    opacity: 0.75;
+}
+
+.crp-lore-active-list {
+    display: flex;
+    flex-direction: column;
+    gap: 5px;
+    background: rgba(0, 0, 0, 0.25);
+    border: 1px solid rgba(255, 255, 255, 0.08);
+    border-radius: 8px;
+    padding: 7px 9px;
+}
+
+.crp-lore-active-item {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    font-size: 11.5px;
+    color: #e2e8f0;
+}
+
+.crp-lore-active-title {
+    font-weight: 700;
+    color: #f8fafc;
+}
+
+.crp-lore-active-reason {
+    margin-left: auto;
+    font-size: 10.5px;
+    color: #a78bfa;
+    text-align: right;
+}
+
+.crp-lore-sources-row {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 5px;
+}
+
+.crp-lore-src-chip {
+    display: inline-flex;
+    align-items: center;
+    gap: 4px;
+    font-size: 11px;
+    color: #d4d4d8;
+    background: #18181f;
+    border: 1px solid #2b2b36;
+    border-radius: 999px;
+    padding: 3px 8px;
+    cursor: pointer;
+}
+
+.crp-lore-entry-card {
+    background: #141419;
+    border: 1px solid #272732;
+    border-radius: 10px;
+    padding: 9px 10px;
+    display: flex;
+    flex-direction: column;
+    gap: 4px;
+    transition: border-color 0.14s ease, opacity 0.14s ease;
+}
+
+.crp-lore-entry-card.is-triggered {
+    border-color: rgba(34, 197, 94, 0.48);
+    background: rgba(20, 32, 26, 0.55);
+}
+
+.crp-lore-entry-card.is-disabled {
+    opacity: 0.58;
+}
+
+.crp-lore-cat-tag {
+    font-size: 10px;
+    font-weight: 600;
+    padding: 1px 6px;
+    border-radius: 6px;
+    background: rgba(167, 139, 250, 0.14);
+    color: #c4b5fd;
+    border: 1px solid rgba(167, 139, 250, 0.25);
+}
+
+.crp-lore-cat-tag.is-const {
+    background: rgba(56, 189, 248, 0.14);
+    color: #7dd3fc;
+    border-color: rgba(56, 189, 248, 0.28);
+}
+
+.crp-lore-keys-row {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 4px;
+    margin-top: 4px;
+}
+
+.crp-lore-key-pill {
+    font-size: 10px;
+    color: #9ca3af;
+    background: #1d1d26;
+    border: 1px solid #2d2d3a;
+    border-radius: 6px;
+    padding: 1px 6px;
+}
+
+

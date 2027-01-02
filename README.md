@@ -2,6 +2,15 @@
 
 Turn your character's smartphone into a living **Instagram (`CharGram`) + WhatsApp (`CharWA`) + Private Notes + Plot Director** suite powered by **Gemma 4** (or any active TauriTavern LLM / per-subsystem Connection Profile) + **ComfyUI Qwen-Image-2.1**, with a persistent reference photo library and Lasso/Crop/Resize editor.
 
+## What's New in v3.24.0
+- **Zero-Cost Smart Selective Context Router (`routeSelectiveContext`):**
+  - Instead of dumping every WhatsApp chat, CharGram post, Private Note, and Lorebook fact into every small roleplay reply, the extension now runs a zero-latency local keyword & entity matcher across your last **1–6 RP turns** (default: **3**) right before generation (`MESSAGE_SENT` / `GENERATION_STARTED`).
+  - **0 tokens on unrelated casual turns**, keeping KV prefix caching warm and prose razor-sharp while automatically pulling in ONLY the relevant Lorebook entries, WhatsApp chats (by contact/group name or topic), Private Notes, or CharGram posts when mentioned.
+  - Tap **`📌`** (**Pin to Scene**) on any WhatsApp chat or Smart Lorebook entry to force-include it for the current scene, and inspect live triggered items & `% tokens saved` in **`📚 Smart Lorebook`** or **Settings**.
+- **AI Smart Lorebook Generator + Custom User Knowledge (`📚` Tab):**
+  - Generate compact, keyword-triggered Lorebook entries (`generateLorebookEntriesWithLLM`) from any combination of your current **RP Chat, Character Card, WhatsApp, CharGram, Plot, and Private Notes** — **plus a dedicated Custom Knowledge box** where you can inject your own worldbuilding, locations, relationships, secrets, or rules directly.
+  - Full inline editing, keyword tags, **Constant** / **🔒 Spoiler** / **📌 Pin to Scene** toggles, and 1-click **TauriTavern / SillyTavern World Info `.json` Export & Import** (defaulting to Depth-2 in-chat injection so new triggers never break static system KV caching).
+
 ## What's New in v3.23.0
 - **WhatsApp (`CharWA`) Single-Message & Multi-Select AI Rewrite:**
   - Tap **`✨ AI`** on any single message bubble (or tap **`☑ Select`** in the chat header to select any subset of messages) and click **`✨ AI Rewrite`** (`rewriteWaMessagesWithLLM`) with an optional direction to surgically rewrite only those messages in-place while preserving surrounding context, sender voices, and timeline relevance — plus batch **`📖 RP`** share and **`🗑️`** delete.

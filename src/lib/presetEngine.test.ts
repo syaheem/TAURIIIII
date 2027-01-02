@@ -252,6 +252,15 @@ function loadPatchedExtensionFns(
     buildWaStickerCatalogHint,
     rewriteWaMessagesWithLLM,
     triggerWaLiveReply,
+    LOREBOOK_CATEGORIES,
+    parseKeywordList,
+    normalizeLorebookEntry,
+    normalizeLorebookList,
+    mergeLorebookEntries,
+    exportLorebookToTauriTavernJson,
+    importTauriTavernLorebookJson,
+    routeSelectiveContext,
+    generateLorebookEntriesWithLLM,
     clampSteps,
     resolveGenerationSteps,
     buildWorkflow,
@@ -3645,7 +3654,7 @@ test('v3.17.0 R2 Malaysian Prose Migration, Phone Awareness KV-Guard, Private No
   const css = fs.readFileSync(path.resolve(process.cwd(), 'style.css'), 'utf8');
   const idxSrc = fs.readFileSync(path.resolve(process.cwd(), 'index.js'), 'utf8');
   const manifest = JSON.parse(fs.readFileSync(path.resolve(process.cwd(), 'manifest.json'), 'utf8'));
-  assert.equal(manifest.version, '3.23.0');
+  assert.equal(manifest.version, '3.24.0');
   const pillCssMatch = css.match(/#crp-phone-pill\s*\{[\s\S]*?\}/);
   assert.ok(pillCssMatch && /top\s*:/i.test(pillCssMatch[0]) && /right\s*:/i.test(pillCssMatch[0]), 'Pill must be docked top-right clear of bottom #form_sheld composer');
   assert.ok(!/bottom\s*:/i.test(pillCssMatch[0]), 'Pill must not be docked at bottom over #form_sheld');
@@ -4352,7 +4361,7 @@ test('ACTUAL extension/index.js v3.20.0 delivers dynamic AI-generated context/me
   assert.ok(src.includes('data-act="dyn-comment-reply"') && src.includes('data-act="gen-comment-dyn-btns"'));
   assert.ok(src.includes('data-act="dyn-post-reply"') && src.includes('data-act="gen-post-dyn-btns"'));
   assert.ok(src.includes('data-sv-dyn-reply') && src.includes('data-sv-dyn-gen'));
-  assert.ok(src.includes('Loaded v3.23.0.'));
+  assert.ok(src.includes('Loaded v3.24.0.'));
   assert.ok(css.includes('.crp-dyn-chip') && css.includes('.crp-dyn-gen-btn') && css.includes('.crp-tone-fallback-details'));
 });
 
@@ -4938,6 +4947,136 @@ test('ACTUAL extension/index.js v3.23.0 adds Malaysian/TikTok WhatsApp stickers,
   assert.ok(src.includes('id="crp-wa-auto-reply-toggle"') && src.includes('id="crp-ig-s-pricing-preset"') && src.includes('id="crp-ig-rp-cost-box"'));
   assert.ok(css.includes('.crp-wa-sticker-card') && css.includes('.crp-wa-select-bar') && css.includes('.crp-cost-estimate-box'));
 });
+
+test('ACTUAL extension/index.js v3.24.0 delivers Smart Selective Context Router, AI Lorebook Generator + Custom Knowledge, and World Info JSON Export/Import', async () => {
+  const capturedCalls: Array<{ sys: string; user: string }> = [];
+  const mockCtx: any = {
+    characterId: 0,
+    characters: [{
+      name: 'Alin',
+      description: 'Warm, witty Malaysian clinic nurse living in Shah Alam.',
+      personality: 'Dry humor, affectionate privately',
+    }],
+    name1: 'Syaheem',
+    name2: 'Alin',
+    chat: [
+      { is_user: true, mes: 'Jom minum teh tarik sekejap kat depan.' },
+      { is_user: false, mes: 'Boleh je, aku pun haus ni.' },
+    ],
+    extensionSettings: {
+      comfy_ref_picker: {
+        smartContextRouting: true,
+        smartRecallScanDepth: 3,
+        injectPhoneAwareness: true,
+        plotHideSpoilers: true,
+        tokenEconomyMode: 'balanced',
+      },
+    },
+    setExtensionPrompt: () => {},
+    saveSettingsDebounced: () => {},
+    generateRaw: async (opts: any) => {
+      const promptPart = typeof opts?.prompt === 'string' ? opts.prompt : JSON.stringify(opts?.prompt || '');
+      const promptStr = typeof opts === 'string' ? opts : `${String(opts?.systemPrompt || '')}\n${promptPart}`;
+      capturedCalls.push({ sys: String(opts?.systemPrompt || ''), user: promptStr });
+      return JSON.stringify({
+        entries: [
+          {
+            title: 'Kopitiam Section 13',
+            category: 'Location',
+            keys: ['kopitiam', 'section 13', 'shah alam', 'ayah'],
+            content: 'Alin’s father runs a busy corner kopitiam in Section 13 Shah Alam where locals gather for roti bakar and kopi O.',
+            constant: false,
+            spoiler: false,
+          },
+          {
+            title: 'Secret Transfer Letter',
+            category: 'Secret',
+            keys: ['transfer', 'penang', 'hospital'],
+            content: 'Alin quietly received a hospital transfer offer to Penang next month and has not told anyone yet.',
+            constant: false,
+            spoiler: true,
+          },
+        ],
+      });
+    },
+  };
+
+  const ext = loadPatchedExtensionFns(mockCtx, mockCtx.extensionSettings.comfy_ref_picker);
+  const ig: any = ext.defaultIgData(ext.getCharInfo());
+  ig.profile.statusNote = 'Ngantuk after night shift';
+  ig.posts = [{ id: 'p_1', caption: 'Matcha latte at Pavilion KL with Nadia', location: 'Pavilion KL' }];
+  ig.notes = [{ id: 'n_1', title: 'Car Service', body: 'Need to service Myvi brake pads before Friday.', pinned: false }];
+  ig.whatsapp.chats = [
+    {
+      id: 'wa_nadia',
+      type: 'dm',
+      name: 'Nadia',
+      members: [{ id: '__char__', name: 'Alin', isChar: true }, { id: 'm_nadia', name: 'Nadia', isChar: false, isUser: false }],
+      messages: [{ id: 'wm1', senderName: 'Nadia', text: 'Weh nanti jumpa kat Pavilion tau!' }],
+      pinnedToScene: false,
+    },
+  ];
+
+  // 1) AI Lorebook Generator ingesting current context + user Custom Knowledge
+  const genRes = await ext.generateLorebookEntriesWithLLM(ig, {
+    customKnowledge: 'Her father runs a corner kopitiam in Section 13 Shah Alam. She secretly got a Penang hospital transfer offer.',
+    focusHint: 'Locations and secrets',
+    count: 2,
+    sources: { chat: true, card: true, whatsapp: true, ig: true, plot: false, notes: true },
+  });
+  assert.equal(genRes.addedCount, 2);
+  assert.equal(ig.lorebook.length, 2);
+  assert.ok(capturedCalls.length === 1 && capturedCalls[0].user.includes('USER-INJECTED CUSTOM KNOWLEDGE'), 'Custom knowledge must be injected at highest priority');
+  assert.ok(capturedCalls[0].user.includes('Section 13 Shah Alam') && capturedCalls[0].user.includes('Nadia'));
+
+  // 2) Zero-Cost Smart Selective Recall on UNRELATED casual RP chat -> 0 tokens injected!
+  const casualRoute = ext.routeSelectiveContext(ig, mockCtx, mockCtx.extensionSettings.comfy_ref_picker, { name: 'Alin' });
+  assert.equal(casualRoute.estimatedTokens, 0, 'Unrelated casual RP chat must inject 0 extra tokens');
+  assert.equal(casualRoute.injectedText, '');
+  assert.ok(casualRoute.fullDumpTokens > 0 && casualRoute.savedPercent === 100, 'Must report 100% token savings vs full dump when idle');
+
+  // 3) Targeted recall when a keyword + WhatsApp contact appear in recent turns (while Spoiler entry stays held!)
+  mockCtx.chat.push({ is_user: true, mes: 'Eh Nadia ada message pasal kopitiam Section 13 dengan transfer Penang ke?' });
+  const targetedRoute = ext.routeSelectiveContext(ig, mockCtx, mockCtx.extensionSettings.comfy_ref_picker, { name: 'Alin' });
+  assert.ok(targetedRoute.loreItems.some((x: any) => x.title === 'Kopitiam Section 13'), 'Keyword match must recall Kopitiam lore entry');
+  assert.ok(!targetedRoute.loreItems.some((x: any) => x.title === 'Secret Transfer Letter'), 'Spoiler lore entry must stay hidden when plotHideSpoilers is ON');
+  assert.ok(targetedRoute.phoneItems.some((x: any) => x.kind === 'whatsapp' && x.title === 'Nadia'), 'Mentioning Nadia must pull ONLY Nadia WhatsApp chat');
+  assert.ok(!targetedRoute.phoneItems.some((x: any) => x.kind === 'note'), 'Unrelated Myvi brake pad note must NOT be pulled');
+  assert.ok(targetedRoute.injectedText.includes('Kopitiam Section 13') && targetedRoute.injectedText.includes('WhatsApp (Nadia)'));
+
+  // 4) Manual Pin-to-Scene overrides automatic recall even on casual unrelated turns (and unlocks a pinned spoiler intentionally)
+  mockCtx.chat.push(
+    { is_user: false, mes: 'Haha biasa je.' },
+    { is_user: true, mes: 'Okay jom makan.' },
+    { is_user: false, mes: 'Jom.' },
+  );
+  const spoilerEntry = ig.lorebook.find((e: any) => e.title === 'Secret Transfer Letter');
+  spoilerEntry.pinnedToScene = true;
+  ig.whatsapp.chats[0].pinnedToScene = true;
+  const pinnedRoute = ext.routeSelectiveContext(ig, mockCtx, mockCtx.extensionSettings.comfy_ref_picker, { name: 'Alin' });
+  assert.ok(pinnedRoute.loreItems.some((x: any) => x.title === 'Secret Transfer Letter'), 'Pinned Lorebook entry must inject for active scene');
+  assert.ok(pinnedRoute.phoneItems.some((x: any) => x.title === 'Nadia'), 'Pinned WhatsApp chat must inject for active scene');
+
+  // 5) Round-trip TauriTavern / SillyTavern World Info JSON Export & Import (Depth 2 for KV cache safety)
+  const exported = ext.exportLorebookToTauriTavernJson(ig.lorebook, 'Alin Smart Lorebook');
+  assert.equal(Object.keys(exported.entries).length, 2);
+  assert.equal(exported.entries['0'].position, 4, 'Exported World Info entries must default to in-chat depth injection (KV-cache friendly)');
+  assert.equal(exported.entries['0'].depth, 2);
+  const reimported = ext.importTauriTavernLorebookJson(exported);
+  assert.equal(reimported.length, 2);
+  assert.ok(reimported.some((e: any) => e.title === 'Kopitiam Section 13' && e.keys.includes('kopitiam')));
+  const deduped = ext.mergeLorebookEntries(ig.lorebook, reimported);
+  assert.equal(deduped.entries.length, 2, 'Re-importing identical titles must deduplicate cleanly');
+
+  // 6) Static UI, Pre-Gen Hook & CSS check
+  const src = fs.readFileSync(path.resolve(process.cwd(), 'index.js'), 'utf8');
+  const css = fs.readFileSync(path.resolve(process.cwd(), 'style.css'), 'utf8');
+  assert.ok(src.includes('id="crp-ig-top-lore"') && src.includes('id="crp-lore-custom-knowledge"') && src.includes('id="crp-lore-gen-btn"'));
+  assert.ok(src.includes('id="crp-lore-export-btn"') && src.includes('id="crp-wa-pin-scene"') && src.includes('id="crp-ig-s-smart-routing"'));
+  assert.ok(src.includes('GENERATION_STARTED') && src.includes('MESSAGE_SENT'));
+  assert.ok(css.includes('.crp-lore-recall-card') && css.includes('.crp-lore-entry-card') && css.includes('.crp-wa-pin-active'));
+});
+
 
 
 
