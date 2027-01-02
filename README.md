@@ -2,6 +2,22 @@
 
 Turn your character's smartphone into a living **Instagram (`CharGram`) + WhatsApp (`CharWA`) + Plot Director** suite powered by **Gemma 4** (or any active TauriTavern LLM) + **ComfyUI Qwen-Image-2.1**, with a persistent reference photo library and Lasso/Crop/Resize editor.
 
+## What's New in v3.16.0
+- **WhatsApp (`CharWA`) — Generate One Curated Group at a Time + Prompt Group Type & Members First:**
+  - Replaced the bulk 6-chat **Populate Her Phone** action with a focused single-group workflow (**+ New Group** / **+ New DM**).
+  - Before generating a group, choose or type the **Group Type** (quick chips: *Work / Colleagues*, *Besties / Gossip*, *Family*, *Uni / Alumni*, *Neighbors / Taman*, *Hobby / Club*, *Secret / Drama*, or custom), specify **Members, Names, Roles & Personalities** (faithfully honored without dropping or renaming requested members), optionally set the topic/drama, emoji, group name, and history length (`10`, `15`, or `20` messages), while avoiding duplicates of existing chats on her phone.
+- **Fixed CharGram UI Scroll-Reset Bug:**
+  - Liking a post now updates the heart and like count **directly in the DOM** with zero re-render.
+  - Commenting, deleting, replying, and generating AI comments/arguments now replace only the single post card via `replacePostCardInPlace` (preserving typed drafts, expanded prompt details, and exact scroll position).
+  - `renderIgApp` now preserves scroll position and suppresses fade-slide re-animations (`crp-no-anim`) on same-view updates, and WhatsApp chats only jump to bottom when opening a chat, sending a message, or finishing **Continue (+8)**.
+- **Upgraded Chat Image Prompting & Reference Picture Suitability:**
+  - Chat image prompts now mirror Post Generation craft: concise character world/wardrobe lore context, single cohesive photographic framing, and an optional scene/framing steering input inside the Chat Image Modal.
+  - Added `inspectReferenceFraming` (cached per reference photo with graceful fallback) plus a strict **Reference Picture Suitability** rule across chat & post generation so close-up selfie/portrait references never get forced into broken rear views, extreme side profiles, bird's-eye/worm's-eye angles, or tiny distant full-body shots.
+- **Random User Replies to Maklang & Long Back-and-Forth Comment Arguments:**
+  - Character comments now expose **Random Reply** (`generateRandomReplyToCharComment`) so random followers or the same opponent fire back at her, plus **🔥 Argue** (`generateCommentArgumentThread`) on every comment and in the post toolbar to generate escalating 4-turn alternating arguments (tap again to keep escalating endlessly) with chain context (`collectCommentChainContext`), visual thread indentation, and strict kinship sanitization.
+- **Improved Roleplay & Chat Prompting (Auto-Migrated from v3.15.2):**
+  - Upgraded `DEFAULT_NATURAL_PROSE_PROMPT` with **Emotional Inertia & Earned Shifts**, **Physical/Spatial/Wardrobe Continuity**, **Active Scene Ownership & Zero Godmoding**, **Pacing Calibration**, and sharper spoken rhythm—plus upgraded WhatsApp split-texting/timing realism and clean auto-migration from v3.15.2 defaults while keeping custom user prompts untouched.
+
 ## What's New in v3.15.2
 - **Killed AI Positivity & Flattery Bias across Comments, Replies, Stories, WhatsApp & Main RP:**
   - **Removed hidden `"ALWAYS reply warmly"` override:** Fixed `buildAudienceAddressingRule`, which was silently forcing warm/polite replies even toward creepy or rude strangers. She can now respond with genuine disgust, cold dismissal, annoyance, defensiveness, or dry exhaustion depending on who commented.

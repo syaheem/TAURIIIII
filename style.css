@@ -338,6 +338,9 @@
 .crp-ig-main > * {
     animation: crpFadeSlide 0.18s cubic-bezier(0.16, 1, 0.3, 1);
 }
+.crp-ig-main.crp-no-anim > * {
+    animation: none !important;
+}
 
 .crp-ig-nav {
     height: 58px;
@@ -1064,6 +1067,40 @@
     padding-left: 8px;
     border-left: 2px solid #3b82f6;
 }
+.crp-ig-comment.is-thread-reply {
+    margin-left: 14px;
+    padding-left: 8px;
+    border-left: 2px solid rgba(148, 163, 184, 0.35);
+    font-size: 12.5px;
+}
+.crp-ig-comment.is-thread-reply.is-char-reply {
+    border-left-color: #3b82f6;
+}
+.crp-ig-argue-btn {
+    background: rgba(249, 115, 22, 0.12);
+    border: 1px solid rgba(251, 146, 60, 0.35);
+    color: #fdba74;
+    font-size: 10.5px;
+    font-weight: 600;
+    cursor: pointer;
+    padding: 1px 5px;
+    border-radius: 4px;
+    white-space: nowrap;
+}
+.crp-ig-argue-btn:hover {
+    color: #fff;
+    background: rgba(234, 88, 12, 0.42);
+    border-color: rgba(251, 146, 60, 0.7);
+}
+.crp-btn-argue {
+    background: rgba(234, 88, 12, 0.18) !important;
+    border-color: rgba(251, 146, 60, 0.45) !important;
+    color: #fdba74 !important;
+}
+.crp-btn-argue:hover {
+    background: rgba(234, 88, 12, 0.38) !important;
+    color: #fff !important;
+}
 .crp-ig-you-badge {
     display: inline-block;
     margin-left: 5px;
@@ -1734,6 +1771,31 @@
     align-items: center;
     justify-content: center;
     font-size: 28px;
+}
+.crp-wa-type-chips {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 5px;
+}
+.crp-wa-type-chip {
+    background: #182229;
+    border: 1px solid #2a3942;
+    color: #aebac1;
+    border-radius: 999px;
+    padding: 4px 10px;
+    font-size: 11px;
+    font-weight: 600;
+    cursor: pointer;
+    transition: background 0.12s ease, border-color 0.12s ease, color 0.12s ease;
+}
+.crp-wa-type-chip:hover {
+    background: #223039;
+    color: #e9edef;
+}
+.crp-wa-type-chip.active {
+    background: rgba(0, 168, 132, 0.24);
+    border-color: #00a884;
+    color: #5ef2c1;
 }
 
 

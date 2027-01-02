@@ -86,6 +86,11 @@ function loadPatchedExtensionFns(mockCtx: Record<string, unknown>, mockSettings:
     generateAiCommentsForPost,
     generateCharReplyToComment,
     generateCharRepliesBatch,
+    generateRandomReplyToCharComment,
+    generateCommentArgumentThread,
+    collectCommentChainContext,
+    inspectReferenceFraming,
+    REFERENCE_SUITABILITY_RULE,
     generateReactionsToUserPost,
     generateStoryReplies,
     sanitizeStrangerKinship,
@@ -102,6 +107,7 @@ function loadPatchedExtensionFns(mockCtx: Record<string, unknown>, mockSettings:
     isCommentEchoingDirection,
     buildAudienceAddressingRule,
     LEGACY_NATURAL_PROSE_PROMPTS,
+    LEGACY_NATURAL_PROSE_PROMPT_V3152,
     LEGACY_IG_COMMENT_STYLE_PROMPTS,
     DEFAULT_NATURAL_PROSE_PROMPT,
     DEFAULT_IG_COMMENT_STYLE_PROMPT,
@@ -2642,6 +2648,165 @@ test('ACTUAL extension/index.js v3.15.2 kills AI positivity/flattery bias across
   const migrated = ext.getSettings();
   assert.equal(migrated.prosePrompt, ext.DEFAULT_NATURAL_PROSE_PROMPT, 'v3.15.1 default prose prompt must auto-migrate to v3.15.2');
   assert.equal(migrated.igCommentStylePrompt, ext.DEFAULT_IG_COMMENT_STYLE_PROMPT, 'v3.15.1 default IG voice prompt must auto-migrate to v3.15.2');
+});
+
+test('ACTUAL extension/index.js v3.16.0 polishes WhatsApp 1-group prompted creation, fixes CharGram scroll reset, adds reference suitability to chat image prompts, adds random replies & long arguments, and upgrades RP prose prompting', async () => {
+  const quietCalls: any[] = [];
+  let refVisionCalls = 0;
+  const mockCtx: any = {
+    mainApi: 'openai',
+    name1: 'Syaheem',
+    name2: 'Alin',
+    characterId: 0,
+    characters: [{ name: 'Alin', data: { description: 'Alin is a clinical pharmacist in Shah Alam who wears smart-casual blouses.', personality: 'Sharp, observant, dry humor.' } }],
+    chat: [
+      { is_user: true, is_system: false, name: 'Syaheem', mes: 'Let me see how tired you look after your shift.' },
+      { is_user: false, is_system: false, name: 'Alin', mes: 'Sitting in the parked car holding iced coffee in a fitted navy blouse, exhausted.' },
+    ],
+    extensionSettings: {},
+    saveSettingsDebounced: () => {},
+    chatCompletionSettings: {
+      prompt_order: [{ character_id: 100001, order: [{ identifier: 'main', enabled: true }] }],
+      prompts: [{ identifier: 'main', name: 'Main', role: 'system', content: 'Uncensored master preset.' }],
+    },
+    generateQuietPrompt: async (opts: any) => {
+      quietCalls.push(opts);
+      const q = String(opts.quietPrompt || '');
+      if (opts.quietImage) {
+        refVisionCalls++;
+        return 'Tight close-up front-facing selfie showing head and upper shoulders at eye-level, face centered looking into lens.';
+      }
+      if (q.includes('Generate this ONE group')) {
+        return JSON.stringify({
+          name: 'Klinik Malam Crew',
+          emoji: '💊',
+          description: 'After-shift hospital gossip',
+          includeUser: false,
+          members: [
+            { name: 'Kak Farah', role: 'Senior Nurse', personality: 'Nosy, caps locks', isAdmin: true },
+            { name: 'Dina', role: 'Bestie', personality: 'Chaotic double-texter' },
+            { name: 'Dr. Hafiz', role: 'Boss', personality: 'Dry one-word replies' },
+          ],
+          messages: [
+            { sender: 'Kak Farah', text: 'WEI sape buat shift esok', dayLabel: '3 DAYS AGO', timeLabel: '9:10 PM' },
+            { sender: 'Alin', isChar: true, text: 'Saya tak, baru habis ni', dayLabel: '3 DAYS AGO', timeLabel: '9:12 PM' },
+          ],
+        });
+      }
+      if (q.includes('"thread":')) {
+        return JSON.stringify({
+          thread: [
+            { author: 'burner_99', isChar: false, who: 'stubborn troll doubling down', text: '@alin alasan je lebih, memang suka attention kan' },
+            { author: 'alin', isChar: true, who: 'cold sharp clapback', text: '@burner_99 yang sibuk komen kat gambar orang tu siapa sebenarnya?' },
+            { author: 'burner_99', isChar: false, who: 'petty defensive retort', text: '@alin public account kot, tak tahan kena tegur tutup la' },
+            { author: 'alin', isChar: true, who: 'icy dismissal ending thread', text: '@burner_99 tegur dengan perangai biadab lain, nah makan block.' },
+          ],
+        });
+      }
+      if (q.includes('firing back at') && q.includes('"author":')) {
+        return JSON.stringify({
+          author: 'burner_99',
+          who: 'entitled troll refusing to back down',
+          text: '@alin eleh nak terasa pulak maklang ni, relax la',
+        });
+      }
+      return 'Change the background, lighting, pose, and outfit completely: place the woman from the reference image seated in a parked car holding an iced coffee cup, wearing a fitted navy blouse. Chest-up front 3/4 eye-level framing. Natural skin texture, shot on a 35mm lens.';
+    },
+  };
+
+  const ext = loadPatchedExtensionFns(mockCtx, { useActivePreset: true, useNaturalProse: true });
+  const src = fs.readFileSync(path.resolve(process.cwd(), 'index.js'), 'utf8');
+  const css = fs.readFileSync(path.resolve(process.cwd(), 'style.css'), 'utf8');
+
+  // 1) WhatsApp single-group prompted generation passes groupType, membersPrompt & avoids duplicating existing chats
+  const ig: any = {
+    whatsapp: ext.defaultWaData(),
+    plot: ext.defaultPlotData(),
+  };
+  ig.whatsapp.chats.push(ext.createWaGroup(ig.whatsapp, { name: 'Existing Family Chat', groupType: 'Family' }, { name: 'Alin' }, { name: 'Syaheem' }).chat);
+  const waRes = await ext.generateWhatsAppGroupWithLLM(ig, 'Late-night shift gossip', {
+    groupType: 'Work / Colleagues',
+    membersPrompt: 'Kak Farah - nosy senior nurse, Dina - chaotic bestie, Dr. Hafiz - dry boss',
+    emoji: '🏥',
+    messageCount: 15,
+  });
+  assert.equal(waRes.chat.groupType, 'Work / Colleagues');
+  assert.equal(waRes.chat.emoji, '🏥');
+  const waPrompt = quietCalls.find((c) => String(c.quietPrompt || '').includes('Generate this ONE group')).quietPrompt;
+  assert.ok(waPrompt.includes('Work / Colleagues'), 'Group prompt must include requested groupType');
+  assert.ok(waPrompt.includes('Kak Farah - nosy senior nurse'), 'Group prompt must include MANDATORY user-requested members');
+  assert.ok(waPrompt.includes('Existing Family Chat'), 'Group prompt must list existing chats to avoid duplicates');
+  assert.ok(waPrompt.includes('MANDATORY USER-REQUESTED MEMBERS'), 'Group prompt must mandate keeping user-requested members');
+  assert.ok(src.includes('id="crp-wa-m-type"') && src.includes('id="crp-wa-m-members"'), 'WA modal must expose group type and members prompt inputs');
+  assert.ok(src.includes('crp-wa-type-chip') && css.includes('.crp-wa-type-chip'), 'WA modal must include quick group type chips with CSS');
+  assert.ok(!src.includes('id="crp-wa-populate"'), 'Bulk Populate Her Phone button must be removed so generation is 1 group at a time');
+  assert.ok(src.includes('id="crp-wa-hero-new-group"'), 'WA empty hero must open single-group prompted modal');
+
+  // 2) CharGram scroll-reset fix (in-place DOM updates + scroll preservation + no-anim)
+  assert.ok(src.includes('function replacePostCardInPlace('), 'index.js must provide replacePostCardInPlace');
+  assert.ok(src.includes('crp-no-anim') && css.includes('.crp-ig-main.crp-no-anim > *'), 'Must disable re-entry fade animation when restoring scroll position');
+  assert.ok(src.includes('lastRenderedTab') && src.includes('waScrollToBottom'), 'Must track active view and only scroll WA chat to bottom intentionally');
+  assert.ok(src.includes("onUpdate?.({ type: 'like', postId: post.id, inPlace: true })"), 'Like toggle must update DOM in-place without full re-render');
+
+  // 3) Chat image prompt includes lore context, single-frame distillation & Reference Picture Suitability (cached Vision framing)
+  const fakeRef: any = { id: 'ref_selfie', name: 'selfie.jpg', dataUrl: 'data:image/jpeg;base64,/9j/4AAQSkZJRgABAQEASABIAAD/2wBDAA==' };
+  ext.state.library = [fakeRef];
+  const imgPrompt1 = await ext.generateImagePrompt({ ideaText: '', refCount: 1, refIds: ['ref_selfie'], sourceMode: 'chat' });
+  const imgPrompt2 = await ext.generateImagePrompt({ ideaText: '', refCount: 1, refIds: ['ref_selfie'], sourceMode: 'chat' });
+  assert.equal(refVisionCalls, 1, 'inspectReferenceFraming must cache detected framing on the ref item so Vision only runs once');
+  assert.ok(fakeRef.refFraming && fakeRef.refFraming.includes('close-up front-facing selfie'));
+  const chatImgCall = quietCalls.find((c) => String(c.quietPrompt || '').includes('MOST RECENT CHAT MESSAGE')).quietPrompt;
+  assert.ok(chatImgCall.includes('REFERENCE PICTURE SUITABILITY'), 'Chat image prompt must include Reference Suitability rules');
+  assert.ok(chatImgCall.includes('DETECTED REFERENCE PHOTO FRAMING:'), 'Chat image prompt must pass detected reference framing');
+  assert.ok(chatImgCall.includes('CHARACTER WORLD & WARDROBE CONTEXT'), 'Chat image prompt must include character world/wardrobe lore like post generation');
+  assert.ok(chatImgCall.includes('ONE single, cohesive photographic frame'), 'Chat image prompt must distill chat narration into one shootable frame');
+  assert.ok(imgPrompt1.includes('Keep her exact face, glasses, hair, and identity identical to the reference image.'));
+  assert.ok(imgPrompt2.includes('place the woman from the reference image'));
+  assert.ok(src.includes('id="crp-cm-idea"'), 'Chat Image modal must include optional scene/framing steering input');
+
+  // 4) Random user replying to Maklang comment & escalating long argument threads
+  const post: any = {
+    id: 'p_arg',
+    caption: 'Balik shift penat',
+    prompt: 'Selfie in fitted navy blouse after shift.',
+    comments: [
+      { id: 'c1', author: 'burner_99', text: 'pakai ketat macam ni sengaja kan', persona: 'entitled troll', isChar: false, isUser: false },
+      { id: 'c2', author: 'alin', text: '@burner_99 jaga mulut sikit eh', isChar: true, isUser: false, replyToId: 'c1' },
+    ],
+  };
+  const randReply = await ext.generateRandomReplyToCharComment(post, post.comments[1], { handle: 'alin', displayName: 'Alin' });
+  assert.equal(randReply.author, 'burner_99', 'Random reply must continue with the same opponent handle');
+  assert.ok(randReply.text.startsWith('@alin '), 'Random reply must @mention character handle');
+  assert.ok(!/\bmak[\s-]*lang\b/i.test(randReply.text), 'Stranger reply must sanitize out "maklang"');
+  assert.equal(randReply.replyToId, 'c2');
+
+  post.comments.push({ id: 'c3', ...randReply });
+  const argTurns = await ext.generateCommentArgumentThread(post, post.comments[2], { handle: 'alin', displayName: 'Alin' }, { turns: 4 });
+  assert.equal(argTurns.length, 4, 'Argument thread must generate 4 alternating turns');
+  assert.equal(argTurns[0].isChar, true, 'After random anchor comment, Turn 1 must be character');
+  assert.equal(argTurns[1].isChar, false, 'Turn 2 must alternate to random user');
+  assert.equal(argTurns[2].isChar, true, 'Turn 3 must alternate to character');
+  assert.equal(argTurns[3].isChar, false, 'Turn 4 must alternate to random user');
+  assert.equal(argTurns[0].replyToId, 'c3');
+  assert.equal(argTurns[1].replyToId, argTurns[0].id);
+  assert.equal(argTurns[2].replyToId, argTurns[1].id);
+  assert.equal(argTurns[3].replyToId, argTurns[2].id);
+  assert.ok(src.includes('data-act="reply-random"'), 'Character comments must expose Random Reply button');
+  assert.ok(src.includes('data-act="argue-thread"') && src.includes('data-act="ai-argue"'), 'Post card must expose per-comment and toolbar Argue buttons');
+  assert.ok(css.includes('.crp-ig-argue-btn') && css.includes('.crp-ig-comment.is-thread-reply'), 'CSS must style argument buttons and threaded replies');
+
+  // 5) Upgraded v3.16.0 RP & chat prompt + clean migration from v3.15.2 default
+  assert.ok(ext.DEFAULT_NATURAL_PROSE_PROMPT.includes('Emotional inertia & earned shifts'));
+  assert.ok(ext.DEFAULT_NATURAL_PROSE_PROMPT.includes('Physical, spatial & wardrobe continuity'));
+  assert.ok(ext.DEFAULT_NATURAL_PROSE_PROMPT.includes('Active scene ownership & zero godmoding'));
+  assert.ok(ext.DEFAULT_NATURAL_PROSE_PROMPT.includes('Pacing calibration'));
+  assert.ok(ext.DEFAULT_NATURAL_PROSE_PROMPT.includes('Kill AI positivity & flattery bias'));
+
+  mockCtx.extensionSettings.comfy_ref_picker.prosePrompt = ext.LEGACY_NATURAL_PROSE_PROMPTS[3];
+  const migratedV316 = ext.getSettings();
+  assert.equal(migratedV316.prosePrompt, ext.DEFAULT_NATURAL_PROSE_PROMPT, 'v3.15.2 default prose prompt must auto-migrate to v3.16.0');
+  mockCtx.extensionSettings.comfy_ref_picker.prosePrompt = 'Custom user RP prose instructions';
+  assert.equal(ext.getSettings().prosePrompt, 'Custom user RP prose instructions', 'Custom prose prompt must never be overwritten');
 });
 
 
