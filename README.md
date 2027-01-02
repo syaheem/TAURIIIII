@@ -2,6 +2,17 @@
 
 Turn your character's smartphone into a living **Instagram (`CharGram`) + WhatsApp (`CharWA`) + Private Notes + Plot Director** suite powered by **Gemma 4** (or any active TauriTavern LLM / per-subsystem Connection Profile) + **ComfyUI Qwen-Image-2.1**, with a persistent reference photo library and Lasso/Crop/Resize editor.
 
+## What's New in v3.20.0
+- **Dynamic AI-Generated Contextual Reply Buttons (No More Rigid Presets!):**
+  - Every non-character comment on a CharGram post or Story now arrives with **fresh, AI-generated contextual reply action buttons** (`replyOptions`) tailored specifically to THAT comment, the commenter's motive, the photo (`visionDesc`), her persona/lorebook, and her synced cross-app memory (recent RP chat, Plot beats, Private Notes, WhatsApp drama, and CharGram feed).
+  - Tap **`✨ AI`** / **`↻`** on any individual comment (or **`✨ AI Reply Buttons`** / **`↻ New AI Buttons`** on the post card) anytime to conjure **brand-new, never-repeated** contextual reply buttons (`generateDynamicReplyButtonsForComment`, `generateDynamicReplyButtonsForPost`, `generateDynamicReplyButtonsForStoryReply`) that adapt immediately as the conversation and memory evolve.
+  - Clicking any AI-generated chip executes that exact nuanced tactical reaction via `buildReplyToneDirective` (with legacy manual tone presets tucked cleanly inside a collapsible `Presets` disclosure).
+- **Cruder, Rawer, Unfiltered Instagram Comments & Full Cross-App Memory Sync:**
+  - Upgraded `DEFAULT_IG_COMMENT_STYLE_PROMPT` (with automatic migration from v3.17–v3.19 defaults while keeping custom user prompts intact) and all IG comment/reply/argument/story prompts so anonymous horny burners, trolls, and hostile commenters write genuinely raw, crude, unfiltered real-world internet speech with zero PG softening or bot praise—always deferring to your active TauriTavern preset as #1 authority.
+  - Enriched `buildCanonicalTimelineContext` with synced cross-app memory (pinned/recent Private Notes, recent WhatsApp highlights, and recent CharGram posts/status) guarded by strict `publicSafe` kinship sanitization, and wired it across **every** Instagram generator (`generatePostBundleWithGemma`, `generateCaptionForScene`, `generateStatusNoteWithGemma`, `generateBioWithGemma`, `generateAiCommentsForPost`, `generateCharReplyToComment`, `generateRandomReplyToCharComment`, `generateCommentArgumentThread`, `generateCharRepliesBatch`, `generateReactionsToUserPost`, and `generateStoryReplies`).
+- **Polish Fixes:**
+  - Fixed `generateAiCommentsForPost` anti-echo retry to preserve the user's selected comment count and scaled token budget, scoped `<details>` state preservation inside `replacePostCardInPlace` to `details[data-act="prompt-details"]`, persisted `replyOptions` across uploads/stories/random replies/arguments, and updated startup version log to `v3.20.0`.
+
 ## What's New in v3.19.0
 - **Canonical Timeline, Persona, Lorebook & Preset Context Everywhere:**
   - Added `buildCanonicalTimelineContext` combining Character Card/persona, lorebooks, active Plot Director timeline (completed & active beats), user persona (when non-public), and recent RP history—always deferring to your active TauriTavern preset as #1 authority and wired across WhatsApp, CharGram comments/replies, follower growth insights, and followed accounts (with strict public kinship guard so `"Maklang"` never leaks to strangers).

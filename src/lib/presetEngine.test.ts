@@ -152,8 +152,13 @@ function loadPatchedExtensionFns(
     LEGACY_NATURAL_PROSE_PROMPT_V316,
     LEGACY_IG_COMMENT_STYLE_PROMPTS,
     LEGACY_IG_COMMENT_STYLE_PROMPT_V316,
+    LEGACY_IG_COMMENT_STYLE_PROMPT_V319,
     DEFAULT_NATURAL_PROSE_PROMPT,
     DEFAULT_IG_COMMENT_STYLE_PROMPT,
+    normalizeDynamicReplyButtons,
+    generateDynamicReplyButtonsForComment,
+    generateDynamicReplyButtonsForPost,
+    generateDynamicReplyButtonsForStoryReply,
     getNaturalProseGuide,
     getIgCommentStyleGuide,
     defaultPlotData,
@@ -3606,7 +3611,7 @@ test('v3.17.0 R2 Malaysian Prose Migration, Phone Awareness KV-Guard, Private No
   const css = fs.readFileSync(path.resolve(process.cwd(), 'style.css'), 'utf8');
   const idxSrc = fs.readFileSync(path.resolve(process.cwd(), 'index.js'), 'utf8');
   const manifest = JSON.parse(fs.readFileSync(path.resolve(process.cwd(), 'manifest.json'), 'utf8'));
-  assert.equal(manifest.version, '3.19.0');
+  assert.equal(manifest.version, '3.20.0');
   const pillCssMatch = css.match(/#crp-phone-pill\s*\{[\s\S]*?\}/);
   assert.ok(pillCssMatch && /top\s*:/i.test(pillCssMatch[0]) && /right\s*:/i.test(pillCssMatch[0]), 'Pill must be docked top-right clear of bottom #form_sheld composer');
   assert.ok(!/bottom\s*:/i.test(pillCssMatch[0]), 'Pill must not be docked at bottom over #form_sheld');
@@ -4107,6 +4112,216 @@ test('ACTUAL extension/index.js v3.19.0 anchors all AI generations to canonical 
   assert.ok(src.includes('id="crp-wa-web-drop"') && src.includes('crp-wa-link-card') && src.includes('waWebSearchEnabled'));
   assert.ok(css.includes('.crp-wa-link-card') && css.includes('.crp-wa-img-wrap'));
 });
+
+test('ACTUAL extension/index.js v3.20.0 delivers dynamic AI-generated context/memory reply buttons, genuinely crude unfiltered IG comments with v3.19 migration, and full IG cross-app memory sync', async () => {
+  const quietCalls: any[] = [];
+  const mockCtx: any = {
+    mainApi: 'openai',
+    name1: 'Syaheem',
+    name2: 'Alin',
+    characterId: 0,
+    characters: [{ name: 'Alin', data: { description: 'Pharmacist in KL who works night shifts.', personality: 'Sharp, guarded, proud, sarcastic.' } }],
+    chat: [
+      { is_user: true, is_system: false, name: 'Syaheem', mes: 'Maklang balik lambat lagi ke malam ni?' },
+      { is_user: false, is_system: false, name: 'Alin', mes: 'Ye la, patient klinik ramai gila hari ni.' },
+    ],
+    extensionSettings: {},
+    saveSettingsDebounced: () => {},
+    chatCompletionSettings: {
+      prompt_order: [{ character_id: 100001, order: [{ identifier: 'main', enabled: true }] }],
+      prompts: [{ identifier: 'main', name: 'Main', role: 'system', content: 'Uncensored Malaysian RP preset.' }],
+    },
+    generateQuietPrompt: async (opts: any) => {
+      quietCalls.push(opts);
+      const q = String(opts.quietPrompt || '');
+      if (q.includes('brand-new, memory-aware, deeply specific AI reply action buttons')) {
+        return JSON.stringify({
+          buttons: [
+            { label: '🧊 Threaten clinic block', intent: 'Coldly warn him she will block his burner and expose him to her shift group' },
+            { label: '🔪 Drag his empty profile', intent: 'Mock him for hiding behind a zero-post burner account while talking filth' },
+            { label: '😏 Bait him into confessing', intent: 'Dare him to say it from his real face instead of hiding' },
+          ],
+        });
+      }
+      if (q.includes('brand-new, memory-aware AI reply buttons for Alin on this post')) {
+        return JSON.stringify({
+          buttons: [
+            { label: '💊 Blame exhausted night shift', intent: 'Snap back that she just finished a brutal clinic shift and has zero patience' },
+            { label: '📸 Screenshot for Geng Klinik', intent: 'Threaten to drop his gross comment straight into the clinic WhatsApp group' },
+            { label: '🧊 Ice out the burners', intent: 'Drop a deadpan 5-word dismissal showing pure disgust' },
+            { label: '👀 Wonder if Syaheem saw', intent: 'Act irritated and defensive because she does not want drama on her feed' },
+          ],
+        });
+      }
+      if (q.includes('"angle"') && q.includes('"reply"')) {
+        return JSON.stringify({ angle: 'Disgusted clapback', reply: '@burner_miang berani pakai fake acc je ke, geli sial.' });
+      }
+      if (q.includes('"replies"') && q.includes('"to"')) {
+        return JSON.stringify({ replies: [{ to: 'burner_miang', angle: 'Expose to clinic chat', text: '@burner_miang kejap lagi muka kau masuk group klinik.' }] });
+      }
+      if (q.includes('"thread"')) {
+        return JSON.stringify({
+          thread: [
+            { author: 'alin', isChar: true, who: 'snaps back', text: '@burner_miang otak kau memang kotor eh' },
+            {
+              author: 'burner_miang',
+              isChar: false,
+              who: 'crude double down',
+              text: '@alin pakai ketat mcm tu sendiri cari pasal la',
+              replyButtons: [{ label: '🚫 Report & humiliate', intent: 'Call out his predatory victim-blaming harshly' }],
+            },
+          ],
+        });
+      }
+      if (q.includes('firing back at Alin')) {
+        return JSON.stringify({
+          author: 'burner_miang',
+          who: 'shameless horny troll doubling down',
+          text: '@alin jgn acah suci la ketat mcm tu mmg bg org geram',
+          replyButtons: [
+            { label: '🤮 Roast his desperation', intent: 'Humiliate his thirsty burner energy coldly' },
+            { label: '🔒 Threaten mass block', intent: 'Tell him to get out of her comments immediately' },
+          ],
+        });
+      }
+      if (q.includes('Story')) {
+        return JSON.stringify({
+          replies: [
+            {
+              author: 'troll_malam',
+              isChar: false,
+              who: 'creepy burner sliding into story',
+              text: 'ketat gila baju tu kak mlm ni free tak',
+              replyButtons: [{ label: '🧊 Shut down his creepiness', intent: 'Cut him off coldly without giving him attention' }],
+            },
+          ],
+        });
+      }
+      return JSON.stringify({
+        comments: [
+          {
+            author: 'burner_miang',
+            who: 'shameless crude burner ogling her tight fit',
+            text: 'baju ketat mcm ni mmg sengaja nak bagi org stim ke',
+            replyButtons: [
+              { label: '🔪 Humiliate his burner', intent: 'Tear into him for hiding behind a fake account' },
+              { label: '🧊 Disgusted block warning', intent: 'Shut down his filth in 5 icy words' },
+            ],
+          },
+        ],
+      });
+    },
+  };
+
+  const ext = loadPatchedExtensionFns(mockCtx, { useActivePreset: true });
+
+  // 1) Legacy v3.19 -> v3.20 auto-migration & genuinely crude unfiltered comment prompt
+  mockCtx.extensionSettings.comfy_ref_picker.igCommentStylePrompt = ext.LEGACY_IG_COMMENT_STYLE_PROMPT_V319;
+  const migrated = ext.getSettings();
+  assert.equal(migrated.igCommentStylePrompt, ext.DEFAULT_IG_COMMENT_STYLE_PROMPT);
+  assert.match(migrated.igCommentStylePrompt, /GENUINELY CRUDE, RAW & UNSANITIZED/i);
+  assert.match(migrated.igCommentStylePrompt, /NATURAL MALAYSIAN MOBILE TYPING/i);
+  mockCtx.extensionSettings.comfy_ref_picker.igCommentStylePrompt = 'My custom comment style';
+  assert.equal(ext.getSettings().igCommentStylePrompt, 'My custom comment style');
+  mockCtx.extensionSettings.comfy_ref_picker.igCommentStylePrompt = ext.DEFAULT_IG_COMMENT_STYLE_PROMPT;
+
+  // 2) Cross-app synced memory inside buildCanonicalTimelineContext (Private Notes + WhatsApp + CharGram + kinship guard)
+  const ig: any = ext.defaultIgData({ id: 'alin.png', name: 'Alin', handle: 'alin' });
+  ig.profile.statusNote = 'Baru habis shift, kepala nak pecah';
+  ig.notes = [ext.normalizeNoteEntry({ id: 'n1', title: 'Geram', mood: 'annoyed', body: 'Maklang penat gila tengok komen gatal kat IG harini.', pinned: true })];
+  ig.whatsapp = {
+    chats: [
+      {
+        id: 'c_klinik',
+        name: 'Geng Klinik',
+        messages: [{ id: 'm1', senderName: 'Farah', text: 'Weh ada fake acc komen lucah kat post kau tu', createdAt: Date.now() }],
+      },
+    ],
+  };
+  ig.posts = [{ id: 'p_prev', caption: 'Balik shift malam', comments: [{ id: 'pc1', author: 'farah_rx', text: 'jgn lupa makan' }] }];
+  ext.state.igCache = ig;
+
+  const syncedPublic = ext.buildCanonicalTimelineContext(ig, { publicSafe: true, includeRecentChat: true });
+  assert.ok(syncedPublic.includes('Synced Cross-App Phone Memory'));
+  assert.ok(syncedPublic.includes('Geng Klinik'));
+  assert.ok(syncedPublic.includes('Baru habis shift'));
+  assert.ok(!syncedPublic.includes('Maklang penat gila'), 'Public-safe memory must sanitize private Maklang self-reference');
+
+  // 3) normalizeDynamicReplyButtons deduplication & cap
+  const normBtns = ext.normalizeDynamicReplyButtons([
+    { emoji: '🔥', label: 'Drag his hypocrisy', intent: 'Call out his double standard' },
+    { label: '🔥 drag his hypocrisy', intent: 'Duplicate' },
+    { label: '🧊 Threaten block', intent: 'Cold shutdown' },
+    '',
+    { label: '😏 Bait ego', intent: 'Challenge him' },
+  ], 3);
+  assert.equal(normBtns.length, 3);
+  assert.equal(normBtns[0].label, '🔥 Drag his hypocrisy');
+
+  // 4) buildReplyToneDirective supports dynamic AI action objects while preserving legacy modes
+  const dynDir = ext.buildReplyToneDirective('auto', 'Alin', { label: '📸 Expose to clinic chat', intent: 'Warn him she is screenshotting his comment for her coworkers' });
+  assert.ok(dynDir.includes('DYNAMIC AI-GENERATED REPLY ACTION') && dynDir.includes('Expose to clinic chat'));
+  assert.ok(ext.buildReplyToneDirective('seduce', 'Alin').includes('SEDUCE'));
+
+  // 5) Piggybacked dynamic replyOptions on comments, random replies, arguments & stories
+  const post: any = { id: 'p_dyn', caption: 'Habis shift', comments: [] };
+  const genComs = await ext.generateAiCommentsForPost(post, '', '', { count: 1 });
+  assert.equal(genComs.length, 1);
+  assert.ok(Array.isArray(genComs[0].replyOptions) && genComs[0].replyOptions.length === 2, 'Generated comments must piggyback dynamic AI replyOptions');
+  post.comments.push({ id: 'c_burn', author: genComs[0].author, text: genComs[0].text, isChar: false, replyOptions: genComs[0].replyOptions });
+
+  // 6) On-demand dynamic AI button generators read synced memory + avoidLabels
+  const freshComBtns = await ext.generateDynamicReplyButtonsForComment(post, post.comments[0], ig.profile, {
+    count: 3,
+    avoidLabels: ['🔪 Humiliate his burner'],
+  });
+  assert.equal(freshComBtns.length, 3);
+  const comBtnPrompt = String(quietCalls[quietCalls.length - 1].quietPrompt || '');
+  assert.ok(comBtnPrompt.includes('BANNED GENERIC LABELS') && comBtnPrompt.includes('Geng Klinik') && comBtnPrompt.includes('Humiliate his burner'));
+
+  const freshPostBtns = await ext.generateDynamicReplyButtonsForPost(post, ig.profile, { count: 4, avoidLabels: ['Old Button'] });
+  assert.equal(freshPostBtns.length, 4);
+  const postBtnPrompt = String(quietCalls[quietCalls.length - 1].quietPrompt || '');
+  assert.ok(postBtnPrompt.includes('Synced Cross-App Phone Memory') && postBtnPrompt.includes('Old Button'));
+
+  // 7) Executing a dynamic AI action button injects its directive into single & batch replies
+  const dynSingleReply = await ext.generateCharReplyToComment(post, post.comments[0], ig.profile, { customReplyAction: freshComBtns[0] });
+  assert.ok(dynSingleReply.includes('@burner_miang'));
+  assert.ok(String(quietCalls[quietCalls.length - 1].quietPrompt || '').includes('Threaten clinic block'));
+
+  const dynBatch = await ext.generateCharRepliesBatch(post, ig.profile, 2, '', { customReplyAction: freshPostBtns[1] });
+  assert.equal(dynBatch.length, 1);
+  const batchPrompt = String(quietCalls[quietCalls.length - 1].quietPrompt || '');
+  assert.ok(batchPrompt.includes('Screenshot for Geng Klinik') && batchPrompt.includes('Synced Cross-App Phone Memory'));
+
+  // 8) Random reply, argument thread & story replies all sync canonical timeline & piggyback replyOptions
+  const charCom = { id: 'c_char', author: 'alin', text: '@burner_miang diam la', isChar: true, replyToId: 'c_burn' };
+  post.comments.push(charCom);
+  const randBack = await ext.generateRandomReplyToCharComment(post, charCom, ig.profile);
+  assert.ok(randBack && Array.isArray(randBack.replyOptions) && randBack.replyOptions.length === 2);
+  assert.ok(String(quietCalls[quietCalls.length - 1].quietPrompt || '').includes('Synced Cross-App Phone Memory'));
+
+  const argTurns = await ext.generateCommentArgumentThread(post, post.comments[0], ig.profile, { turns: 2 });
+  assert.equal(argTurns.length, 2);
+  assert.ok(Array.isArray(argTurns[1].replyOptions) && argTurns[1].replyOptions.length === 1);
+  assert.ok(String(quietCalls[quietCalls.length - 1].quietPrompt || '').includes('Synced Cross-App Phone Memory'));
+
+  const storyObj: any = { id: 'st_1', caption: 'Penat', replies: [] };
+  const stReps = await ext.generateStoryReplies(storyObj, ig.profile);
+  assert.equal(stReps.length, 1);
+  assert.ok(Array.isArray(stReps[0].replyOptions) && stReps[0].replyOptions.length === 1);
+  assert.ok(String(quietCalls[quietCalls.length - 1].quietPrompt || '').includes('Synced Cross-App Phone Memory'));
+
+  // 9) Static checks on UI hooks, CSS styles & zero stale getCharacterLoreContext calls inside IG generators
+  const src = fs.readFileSync(path.resolve(process.cwd(), 'index.js'), 'utf8');
+  const css = fs.readFileSync(path.resolve(process.cwd(), 'style.css'), 'utf8');
+  assert.ok(src.includes('data-act="dyn-comment-reply"') && src.includes('data-act="gen-comment-dyn-btns"'));
+  assert.ok(src.includes('data-act="dyn-post-reply"') && src.includes('data-act="gen-post-dyn-btns"'));
+  assert.ok(src.includes('data-sv-dyn-reply') && src.includes('data-sv-dyn-gen'));
+  assert.ok(src.includes('Loaded v3.20.0.'));
+  assert.ok(css.includes('.crp-dyn-chip') && css.includes('.crp-dyn-gen-btn') && css.includes('.crp-tone-fallback-details'));
+});
+
 
 
 
