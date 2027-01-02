@@ -2636,4 +2636,40 @@
     padding-top: 2px;
 }
 
+/* --- v3.21.0: Token Economy & Session KV Cache Readout --- */
+.crp-token-stats-bar {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 5px;
+    margin-top: 4px;
+    padding: 7px 8px;
+    border-radius: 8px;
+    background: #101218;
+    border: 1px solid #242938;
+}
 
+.crp-token-chip {
+    font-size: 10.5px;
+    color: #b4bccb;
+    background: #181c26;
+    border: 1px solid #2a3142;
+    border-radius: 6px;
+    padding: 2px 7px;
+    font-variant-numeric: tabular-nums;
+    white-space: nowrap;
+}
+
+.crp-token-chip b {
+    color: #f1f5f9;
+    font-weight: 700;
+}
+
+.crp-token-chip.ok {
+    background: rgba(16, 185, 129, 0.12);
+    border-color: rgba(52, 211, 153, 0.35);
+    color: #a7f3d0;
+}
+
+.crp-token-chip.ok b {
+    color: #6ee7b7;
+}

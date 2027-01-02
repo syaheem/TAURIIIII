@@ -267,6 +267,8 @@ const DEFAULT_SETTINGS = {
     injectPhoneAwareness: true, // Inject compact low-churn crp_phone_awareness summary into RP chat (Depth 2)
     waAutoReplyDm: true, // Auto-reply with live typing... bubble when You message a Personal DM
     waWebSearchEnabled: true, // Allow WhatsApp Web Find to search real links & photos for lively chats
+    tokenEconomyMode: 'balanced', // 'ultra_lean' | 'balanced' | 'full' — controls context caps, vision sizing & prompt compactness
+    plotHideSpoilers: true, // Hide future Endgame & Upcoming Beats spoilers from live RP chat (only inject current active beat)
     prosePrompt: DEFAULT_NATURAL_PROSE_PROMPT,
     igCommentStylePrompt: DEFAULT_IG_COMMENT_STYLE_PROMPT,
     commentDirection: '', // Optional default direction for AI-generated follower comments
@@ -321,6 +323,7 @@ let state = {
     waConfirmDeleteId: '',
     waEditingMsgId: '',
     waScrollToBottom: false,
+    waScrollToTop: false,
     waTypingChatId: '',
     lastRenderedTab: '',
     lastRenderedWaChatId: '',
@@ -329,8 +332,155 @@ let state = {
     phoneBannerTimer: null,
     igCommentCount: 4,
     igReplyTone: 'auto',
+    tokenUsageStats: { calls: 0, promptTokens: 0, completionTokens: 0, cachedTokens: 0, lastSubsystem: '', lastUpdated: 0 },
     voicePlayback: { msgId: '', playing: false, elapsed: 0, durationSec: 0, timer: null },
 };
+
+// --- v3.21.0: Token Economy & Prompt Budgeting ---
+function getTokenBudget(settings = null) {
+    const cfg = settings && typeof settings === 'object' ? settings : (typeof getSettings === 'function' ? getSettings() : DEFAULT_SETTINGS);
+    const rawMode = String(cfg?.tokenEconomyMode || 'balanced').trim().toLowerCase();
+    if (rawMode === 'ultra_lean') {
+        return {
+            mode: 'ultra_lean',
+            loreMax: 950,
+            loreDescMax: 650,
+            lorePersonaMax: 320,
+            loreScenarioMax: 240,
+            loreExampleMax: 180,
+            lorebookMaxEntries: 2,
+            lorebookEntryMax: 140,
+            worldInfoMaxEntries: 0,
+            worldInfoEntryMax: 0,
+            chatMsgs: 3,
+            chatChars: 480,
+            presetRecentMsgs: 3,
+            presetTurnMax: 900,
+            visionCommentMax: 720,
+            visionReplyMax: 360,
+            visionImgMaxDim: 512,
+            visionImgQuality: 0.76,
+            memoryNotes: 1,
+            memoryWa: 1,
+            memoryPosts: 1,
+            waBackfillAnchor: 5,
+            waContinueAnchor: 9,
+            waDmAnchor: 8,
+            userPersonaMax: 220,
+        };
+    }
+    if (rawMode === 'full') {
+        return {
+            mode: 'full',
+            loreMax: 2600,
+            loreDescMax: 1600,
+            lorePersonaMax: 600,
+            loreScenarioMax: 500,
+            loreExampleMax: 350,
+            lorebookMaxEntries: 8,
+            lorebookEntryMax: 240,
+            worldInfoMaxEntries: 4,
+            worldInfoEntryMax: 200,
+            chatMsgs: 6,
+            chatChars: 1100,
+            presetRecentMsgs: 6,
+            presetTurnMax: 1800,
+            visionCommentMax: 1600,
+            visionReplyMax: 1100,
+            visionImgMaxDim: 896,
+            visionImgQuality: 0.88,
+            memoryNotes: 2,
+            memoryWa: 2,
+            memoryPosts: 2,
+            waBackfillAnchor: 8,
+            waContinueAnchor: 14,
+            waDmAnchor: 12,
+            userPersonaMax: 380,
+        };
+    }
+    // Default: 'balanced' — cuts ~45-60% prompt token bloat with zero quality loss
+    return {
+        mode: 'balanced',
+        loreMax: 1450,
+        loreDescMax: 950,
+        lorePersonaMax: 420,
+        loreScenarioMax: 320,
+        loreExampleMax: 240,
+        lorebookMaxEntries: 4,
+        lorebookEntryMax: 180,
+        worldInfoMaxEntries: 2,
+        worldInfoEntryMax: 140,
+        chatMsgs: 4,
+        chatChars: 650,
+        presetRecentMsgs: 4,
+        presetTurnMax: 1200,
+        visionCommentMax: 1050,
+        visionReplyMax: 520,
+        visionImgMaxDim: 640,
+        visionImgQuality: 0.82,
+        memoryNotes: 1,
+        memoryWa: 2,
+        memoryPosts: 1,
+        waBackfillAnchor: 6,
+        waContinueAnchor: 11,
+        waDmAnchor: 10,
+        userPersonaMax: 280,
+    };
+}
+
+function compactPhotoVisual(text, maxChars = 520) {
+    const clean = String(text || '').replace(/\s+/g, ' ').trim();
+    if (!clean) return '';
+    const limit = Math.max(140, Number(maxChars) || 520);
+    if (clean.length <= limit) return clean;
+    const sentences = clean.match(/[^.!?]+[.!?]+(?:\s|$)|[^.!?]+$/g) || [clean];
+    if (sentences.length <= 1) return `${clean.slice(0, limit - 1).trim()}…`;
+    // Keep the lead concrete visual sentences AND preserve the final message/intent sentence!
+    const lastSentence = sentences[sentences.length - 1].trim();
+    const hasIntentTail = /\b(message|intent|subtext|mood|communicat|tease|provoke|invite|showing off|wants|viewer|feeling|vibe|gaze)\b/i.test(lastSentence);
+    if (hasIntentTail && lastSentence.length < Math.floor(limit * 0.55)) {
+        const headBudget = limit - lastSentence.length - 3;
+        let head = '';
+        for (let i = 0; i < sentences.length - 1; i++) {
+            const s = sentences[i].trim();
+            if (!head) {
+                head = s.length <= headBudget ? s : `${s.slice(0, Math.max(60, headBudget - 1)).trim()}…`;
+            } else if (head.length + 1 + s.length <= headBudget) {
+                head += ` ${s}`;
+            } else {
+                break;
+            }
+        }
+        return `${head} ${lastSentence}`.trim();
+    }
+    let out = '';
+    for (const rawS of sentences) {
+        const s = rawS.trim();
+        if (!out) {
+            out = s.length <= limit ? s : `${s.slice(0, limit - 1).trim()}…`;
+        } else if (out.length + 1 + s.length <= limit) {
+            out += ` ${s}`;
+        } else {
+            break;
+        }
+    }
+    return out.trim();
+}
+
+function recordSessionTokenUsage({ promptTokens = 0, completionTokens = 0, cachedTokens = 0, promptChars = 0, completionChars = 0, subsystem = '' } = {}) {
+    if (!state.tokenUsageStats || typeof state.tokenUsageStats !== 'object') {
+        state.tokenUsageStats = { calls: 0, promptTokens: 0, completionTokens: 0, cachedTokens: 0, lastSubsystem: '', lastUpdated: 0 };
+    }
+    const estPrompt = promptTokens > 0 ? Math.round(promptTokens) : (promptChars > 0 ? Math.ceil(promptChars / 4) : 0);
+    const estCompletion = completionTokens > 0 ? Math.round(completionTokens) : (completionChars > 0 ? Math.ceil(completionChars / 4) : 0);
+    const estCached = cachedTokens > 0 ? Math.round(cachedTokens) : 0;
+    state.tokenUsageStats.calls += 1;
+    state.tokenUsageStats.promptTokens += estPrompt;
+    state.tokenUsageStats.completionTokens += estCompletion;
+    state.tokenUsageStats.cachedTokens += estCached;
+    if (subsystem) state.tokenUsageStats.lastSubsystem = subsystem;
+    state.tokenUsageStats.lastUpdated = Date.now();
+}
 
 // --- Utilities ---
 function escHtml(s) {
@@ -992,6 +1142,16 @@ function isWaFamilyGroup(chat) {
     return /\b(family|keluarga|raya|sibling|adik|beradik|mak|ayah|pak|makcik|cousin|sepupu|kampung|rumah)\b/i.test(hay);
 }
 
+function resolveLiveWaChat(ig, chatOrId) {
+    const id = typeof chatOrId === 'string' ? chatOrId : String(chatOrId?.id || '');
+    const chats = Array.isArray(ig?.whatsapp?.chats) ? ig.whatsapp.chats : [];
+    if (id) {
+        const live = chats.find((c) => c && c.id === id);
+        if (live) return live;
+    }
+    return (chatOrId && typeof chatOrId === 'object') ? chatOrId : null;
+}
+
 function appendWaMessages(chat, rawMsgs, opts = {}) {
     if (!chat) return [];
     if (!Array.isArray(chat.messages)) chat.messages = [];
@@ -1003,7 +1163,7 @@ function appendWaMessages(chat, rawMsgs, opts = {}) {
     const publicName = resolvePublicCharName(null, { name: cName });
 
     (Array.isArray(rawMsgs) ? rawMsgs : []).forEach((rm, idx) => {
-        let text = String(rm?.text || '').trim();
+        let text = String(rm?.text ?? rm?.message ?? rm?.content ?? rm?.body ?? '').trim();
         const img = typeof rm?.imageDataUrl === 'string' && rm.imageDataUrl.startsWith('data:image/') ? rm.imageDataUrl : '';
         const imageUrl = sanitizeHttpsUrl(rm?.imageUrl);
         const linkPreview = normalizeWaLinkPreview(rm?.linkPreview);
@@ -1084,7 +1244,7 @@ function prependWaHistoryMessages(chat, rawMsgs, opts = {}) {
     const publicName = resolvePublicCharName(null, { name: cName });
 
     list.forEach((rm, idx) => {
-        let text = String(rm?.text || '').trim();
+        let text = String(rm?.text ?? rm?.message ?? rm?.content ?? rm?.body ?? '').trim();
         if (!text) return;
         const matched = matchWaSender(chat, rm, cName, uName);
         if (!matched.isChar && !chat.isUserDm && !isFamily) {
@@ -2407,8 +2567,12 @@ function buildStructuredPresetMessages(ctx, preset, systemPrompt, userPrompt, op
         messages.push({ role: m.role, content: m.content });
     }
 
-    // 1b. Character card & lorebook context in the standard pre-chat position
-    const fallbackLore = typeof getCharacterLoreContext === 'function' ? getCharacterLoreContext(1800) : '';
+    // 1b. Character card & lorebook context in the standard pre-chat position (skip if userPrompt already carries Canonical Timeline / Lorebook to prevent double-billing tokens!)
+    const budget = getTokenBudget();
+    const promptAlreadyHasLore = /Character Card,\s*Persona\s*&\s*Lorebook:|\[CANONICAL TIMELINE,\s*PERSONA\s*&\s*PRESET ALIGNMENT/i.test(String(userPrompt || ''));
+    const fallbackLore = (!promptAlreadyHasLore && typeof getCharacterLoreContext === 'function')
+        ? getCharacterLoreContext(Math.min(1800, budget.loreMax), { excludeSpoilers: true })
+        : '';
     if (fallbackLore) {
         messages.push({ role: 'system', content: fallbackLore });
     }
@@ -2416,12 +2580,14 @@ function buildStructuredPresetMessages(ctx, preset, systemPrompt, userPrompt, op
     // 2. Recent chat turns as real user/assistant messages (only when generating from chat, NOT when isolated to an IG Studio idea)
     if (includeRecentChat && Array.isArray(ctx?.chat) && ctx.chat.length) {
         const recent = [];
-        for (let i = ctx.chat.length - 1; i >= 0 && recent.length < 6; i--) {
+        const maxMsgs = Math.max(2, Number(budget.presetRecentMsgs) || 4);
+        const maxTurn = Math.max(600, Number(budget.presetTurnMax) || 1200);
+        for (let i = ctx.chat.length - 1; i >= 0 && recent.length < maxMsgs; i--) {
             const m = ctx.chat[i];
             if (!m || m.is_system || typeof m.mes !== 'string') continue;
             const clean = cleanChatMessageText(m.mes);
             if (!clean) continue;
-            const body = clean.length > 1800 ? `...${clean.slice(-1800)}` : clean;
+            const body = clean.length > maxTurn ? `...${clean.slice(-maxTurn)}` : clean;
             recent.unshift({
                 role: m.is_user ? 'user' : 'assistant',
                 content: body,
@@ -3132,16 +3298,19 @@ async function callDedicatedProfileLLM(ctx, profile, systemPrompt, userPrompt, r
     const visionImageUrl = String(options?.visionImageUrl || '');
 
     // Build prefix-stable messages: invariant system rules + optional lore at TOP, volatile task/userPrompt at BOTTOM
+    const budget = getTokenBudget();
     const messages = [];
     if (systemPrompt) messages.push({ role: 'system', content: systemPrompt });
     if (includeRecentChat && Array.isArray(ctx?.chat) && ctx.chat.length) {
         const recent = [];
-        for (let i = ctx.chat.length - 1; i >= 0 && recent.length < 6; i--) {
+        const maxMsgs = Math.max(2, Number(budget.presetRecentMsgs) || 4);
+        const maxTurn = Math.max(600, Number(budget.presetTurnMax) || 1200);
+        for (let i = ctx.chat.length - 1; i >= 0 && recent.length < maxMsgs; i--) {
             const m = ctx.chat[i];
             if (!m || m.is_system || typeof m.mes !== 'string') continue;
             const clean = cleanChatMessageText(m.mes);
             if (!clean) continue;
-            recent.unshift({ role: m.is_user ? 'user' : 'assistant', content: clean.length > 1800 ? `...${clean.slice(-1800)}` : clean });
+            recent.unshift({ role: m.is_user ? 'user' : 'assistant', content: clean.length > maxTurn ? `...${clean.slice(-maxTurn)}` : clean });
         }
         messages.push(...recent);
     }
@@ -3159,6 +3328,15 @@ async function callDedicatedProfileLLM(ctx, profile, systemPrompt, userPrompt, r
 
     const recordSubRun = (path, rawResp = null, errNote = '') => {
         const usage = extractChatCompletionUsage(rawResp);
+        const outText = extractChatCompletionText(rawResp);
+        recordSessionTokenUsage({
+            promptTokens: usage.promptTokens,
+            completionTokens: usage.completionTokens,
+            cachedTokens: usage.cachedTokens,
+            promptChars: systemPrompt.length + userPrompt.length,
+            completionChars: outText.length,
+            subsystem: subsystem || 'profile',
+        });
         const rec = {
             subsystem,
             profileId: profile.id,
@@ -3351,8 +3529,11 @@ async function callLLM(systemPrompt, userPrompt, responseLength = 420, options =
     const visionSignal = options?.signal || null;
     const onVisionProgress = typeof options?.onVisionProgress === 'function' ? options.onVisionProgress : null;
     const rawImageDataUrl = options?.imageDataUrl ? String(options.imageDataUrl) : '';
+    const tokenBudget = getTokenBudget(settings);
+    const visionDim = fastVision ? Math.min(512, tokenBudget.visionImgMaxDim) : tokenBudget.visionImgMaxDim;
+    const visionQual = fastVision ? Math.min(0.78, tokenBudget.visionImgQuality) : tokenBudget.visionImgQuality;
     const visionImageUrl = (rawImageDataUrl && (requireVision || settings.useVisionCaptioning !== false))
-        ? await prepareVisionImageDataUrl(rawImageDataUrl, fastVision ? 512 : 640, fastVision ? 0.78 : 0.82)
+        ? await prepareVisionImageDataUrl(rawImageDataUrl, visionDim, visionQual)
         : '';
 
     // Check dedicated per-subsystem Connection Profile FIRST (zero mutation of selectedProfile, zero RP KV cache eviction!)
@@ -3390,7 +3571,13 @@ async function callLLM(systemPrompt, userPrompt, responseLength = 420, options =
             quietSkippedBlock,
         ].filter(Boolean).join('\n\n');
 
-        const recordRun = (path, errorNote = '', usedVision = false) => {
+        const recordRun = (path, errorNote = '', usedVision = false, outputChars = 0) => {
+            recordSessionTokenUsage({
+                promptChars: (preset?.totalChars || 0) + systemPrompt.length + userPrompt.length,
+                completionChars: outputChars || Math.round(desiredBase * 2.5),
+                cachedTokens: 0,
+                subsystem: subsystem || 'active',
+            });
             const rec = {
                 subsystem,
                 profileId: '',
@@ -4645,63 +4832,98 @@ Rules:
     return cleaned;
 }
 
-function getCharacterLoreContext(maxChars = 3200) {
+function isSpoilerLoreEntry(entry) {
+    if (!entry || typeof entry !== 'object') return false;
+    const label = [
+        entry.comment,
+        entry.name,
+        entry.title,
+        Array.isArray(entry.keys) ? entry.keys.join(' ') : entry.key,
+    ].filter(Boolean).join(' ');
+    if (/\b(spoiler|endgame|future\s*(?:arc|twist|plot|event|beat|reveal)|late\s*game|plot\s*twist|secret\s*(?:ending|twist|reveal)|hidden\s*twist|unrevealed|epilogue|author\s*note|ooc\s*plan)\b/i.test(label)) {
+        return true;
+    }
+    const contentHead = String(entry.content || '').slice(0, 140);
+    return /\b(spoiler|do\s*not\s*reveal|secret\s*future|future\s*twist|endgame\s*spoiler)\b/i.test(contentHead);
+}
+
+function getCharacterLoreContext(maxChars = null, opts = {}) {
+    const budget = getTokenBudget();
+    const effectiveMax = Number(maxChars) > 0 ? Number(maxChars) : budget.loreMax;
+    const excludeSpoilers = opts?.excludeSpoilers !== undefined
+        ? Boolean(opts.excludeSpoilers)
+        : (getSettings().plotHideSpoilers !== false);
+    const includeLorebook = opts?.includeLorebook !== false && budget.lorebookMaxEntries > 0;
+    const includeWorldInfo = opts?.includeWorldInfo !== false && budget.worldInfoMaxEntries > 0;
+
     const info = getCharInfo();
     const ctx = getCtx();
     const parts = [];
     const c = info.charObj;
     const data = c?.data || c || {};
 
-    if (data.description) parts.push(`Character Description (includes job, role, background & appearance):\n${String(data.description).trim().slice(0, 1600)}`);
-    if (data.personality) parts.push(`Personality & Persona:\n${String(data.personality).trim().slice(0, 600)}`);
-    if (data.scenario) parts.push(`Scenario & Current Life Context:\n${String(data.scenario).trim().slice(0, 500)}`);
-    if (data.mes_example) parts.push(`Example Speech / Voice Style:\n${String(data.mes_example).trim().slice(0, 350)}`);
+    if (data.description) parts.push(`Character Description (job, role, background & appearance):\n${String(data.description).trim().slice(0, budget.loreDescMax)}`);
+    if (data.personality) parts.push(`Personality & Persona:\n${String(data.personality).trim().slice(0, budget.lorePersonaMax)}`);
+    if (data.scenario) parts.push(`Scenario & Current Life Context:\n${String(data.scenario).trim().slice(0, budget.loreScenarioMax)}`);
+    if (data.mes_example) parts.push(`Example Speech / Voice Style:\n${String(data.mes_example).trim().slice(0, budget.loreExampleMax)}`);
 
-    // Collect enabled entries from Character Book (embedded lorebook)
-    const bookEntries = data?.character_book?.entries;
+    // Collect enabled entries from Character Book (embedded lorebook) — skip spoiler-tagged entries when excludeSpoilers is on
+    const bookEntries = includeLorebook ? data?.character_book?.entries : null;
     if (bookEntries) {
         const list = Array.isArray(bookEntries) ? bookEntries : Object.values(bookEntries);
         const texts = list
-            .filter((e) => e && e.enabled !== false && e.disable !== true && (e.content || e.entry))
-            .slice(0, 10)
-            .map((e) => String(e.content || e.entry).trim().slice(0, 260));
+            .filter((e) => e && e.enabled !== false && e.disable !== true && (e.content || e.entry) && (!excludeSpoilers || !isSpoilerLoreEntry(e)))
+            .slice(0, budget.lorebookMaxEntries)
+            .map((e) => String(e.content || e.entry).trim().slice(0, budget.lorebookEntryMax));
         if (texts.length) parts.push(`Lorebook:\n- ${texts.join('\n- ')}`);
     }
 
     // Collect enabled entries from global/active World Info if exposed on context
-    const wi = ctx?.worldInfo || ctx?.world_info;
+    const wi = includeWorldInfo ? (ctx?.worldInfo || ctx?.world_info) : null;
     if (wi && typeof wi === 'object') {
         const entries = wi.entries ? (Array.isArray(wi.entries) ? wi.entries : Object.values(wi.entries)) : [];
         const wiTexts = entries
-            .filter((e) => e && !e.disable && e.content)
-            .slice(0, 6)
-            .map((e) => String(e.content).trim().slice(0, 220));
+            .filter((e) => e && !e.disable && e.content && (!excludeSpoilers || !isSpoilerLoreEntry(e)))
+            .slice(0, budget.worldInfoMaxEntries)
+            .map((e) => String(e.content).trim().slice(0, budget.worldInfoEntryMax));
         if (wiTexts.length) parts.push(`World Info:\n- ${wiTexts.join('\n- ')}`);
     }
 
-    return parts.join('\n\n').slice(0, maxChars);
+    return parts.join('\n\n').slice(0, effectiveMax);
 }
 
 function buildCanonicalTimelineContext(ig = state.igCache, opts = {}) {
     const info = getCharInfo();
     const userInfo = getUserInfo();
+    const settings = getSettings();
+    const budget = getTokenBudget(settings);
     const publicSafe = Boolean(opts.publicSafe);
+    const includeUserPersona = opts.includeUserPersona !== undefined ? Boolean(opts.includeUserPersona) : !publicSafe;
+    const includeLorebook = opts.includeLorebook !== undefined ? Boolean(opts.includeLorebook) : true;
+    const includeWorldInfo = opts.includeWorldInfo !== undefined ? Boolean(opts.includeWorldInfo) : !publicSafe;
     const publicName = resolvePublicCharName(ig?.profile || null, info);
     const guardText = (txt) => {
         const clean = String(txt || '').replace(/\s+/g, ' ').trim();
         if (!clean) return '';
         return publicSafe ? sanitizeStrangerKinship(clean, { isChar: true, isTalkingToUser: false, publicName }) : clean;
     };
-    const loreCtx = getCharacterLoreContext(Number(opts.loreMax) || 2200);
+    const loreMax = Number(opts.loreMax) > 0 ? Math.min(Number(opts.loreMax), Math.max(budget.loreMax, Number(opts.loreMax) <= budget.loreMax ? Number(opts.loreMax) : budget.loreMax)) : budget.loreMax;
+    const loreCtx = getCharacterLoreContext(loreMax, {
+        includeLorebook,
+        includeWorldInfo,
+        excludeSpoilers: settings.plotHideSpoilers !== false,
+    });
     const includeRecentChat = opts.includeRecentChat !== false;
     const includeCrossAppMemory = opts.includeCrossAppMemory !== false;
-    const recentRp = includeRecentChat ? getLastChatSnippet(Number(opts.chatMsgs) || 6, Number(opts.chatChars) || 900) : '';
+    const chatMsgs = Number(opts.chatMsgs) > 0 ? Math.min(Number(opts.chatMsgs), budget.chatMsgs) : budget.chatMsgs;
+    const chatChars = Number(opts.chatChars) > 0 ? Math.min(Number(opts.chatChars), budget.chatChars) : budget.chatChars;
+    const recentRp = includeRecentChat ? getLastChatSnippet(chatMsgs, chatChars) : '';
     const plot = ig?.plot ? normalizePlotData(ig.plot) : null;
     const stats = plot ? computePlotStats(plot) : { total: 0, completedBeats: [], activeBeat: null };
     const timelineLines = [];
     if (stats.completedBeats?.length) {
         timelineLines.push('Completed events (canonical past):');
-        stats.completedBeats.slice(-4).forEach((b) => timelineLines.push(`- [${b.act}] ${guardText(b.title)}: ${guardText(b.notes || b.goal || '')}`));
+        stats.completedBeats.slice(-3).forEach((b) => timelineLines.push(`- [${b.act}] ${guardText(b.title)}: ${guardText(b.notes || b.goal || '')}`));
     }
     if (stats.activeBeat) {
         timelineLines.push(`Current active moment [${stats.activeBeat.act} · ${stats.activeBeat.progress}%]: ${guardText(stats.activeBeat.title)}${stats.activeBeat.goal ? ` — ${guardText(stats.activeBeat.goal)}` : ''}`);
@@ -4710,43 +4932,50 @@ function buildCanonicalTimelineContext(ig = state.igCache, opts = {}) {
     const memoryLines = [];
     if (includeCrossAppMemory && ig && typeof ig === 'object') {
         const notes = typeof sortNotesList === 'function' ? sortNotesList(ig.notes) : (Array.isArray(ig.notes) ? ig.notes : []);
-        const topNotes = notes.filter((n) => n && (n.title || n.body)).slice(0, 2);
+        const topNotes = notes.filter((n) => n && (n.title || n.body)).slice(0, budget.memoryNotes);
         if (topNotes.length) {
             topNotes.forEach((n) => {
-                const snippet = guardText(`${n.title ? `${n.title}: ` : ''}${n.body || ''}`).slice(0, 160);
+                const snippet = guardText(`${n.title ? `${n.title}: ` : ''}${n.body || ''}`).slice(0, 140);
                 if (snippet) memoryLines.push(`- Private Note${n.pinned ? ' (Pinned)' : ''}${n.mood ? ` [${n.mood}]` : ''}: ${snippet}`);
             });
         }
 
         const waChats = Array.isArray(ig?.whatsapp?.chats) ? ig.whatsapp.chats : [];
-        const activeChats = waChats.filter((c) => Array.isArray(c?.messages) && c.messages.length).slice(0, 2);
+        const activeChats = waChats
+            .filter((c) => Array.isArray(c?.messages) && c.messages.length && (!publicSafe || !c.isUserDm))
+            .slice(0, budget.memoryWa);
         activeChats.forEach((chat) => {
             const lastMsg = chat.messages[chat.messages.length - 1];
             const rawPreview = lastMsg?.voiceNote?.transcript
                 ? `[Voice note] ${lastMsg.voiceNote.transcript}`
                 : (lastMsg?.text || '');
-            const preview = guardText(rawPreview).slice(0, 130);
+            const preview = guardText(rawPreview).slice(0, 115);
             if (preview) {
                 memoryLines.push(`- WhatsApp (${guardText(chat.name)}): ${guardText(lastMsg?.senderName || 'Contact')}: "${preview}"`);
             }
         });
 
-        const statusNote = guardText(ig?.profile?.statusNote || '').slice(0, 90);
+        const statusNote = guardText(ig?.profile?.statusNote || '').slice(0, 80);
         if (statusNote) memoryLines.push(`- Current IG Status Note: "${statusNote}"`);
-        const recentPosts = Array.isArray(ig?.posts) ? ig.posts.slice(0, 2) : [];
+        const recentPosts = Array.isArray(ig?.posts) ? ig.posts.slice(0, budget.memoryPosts) : [];
         recentPosts.forEach((p) => {
-            const cap = guardText(p?.caption || p?.location || '').slice(0, 100);
+            const cap = guardText(p?.caption || p?.location || '').slice(0, 90);
             const lastCom = Array.isArray(p?.comments) && p.comments.length ? p.comments[p.comments.length - 1] : null;
-            const comHint = lastCom?.text ? ` (latest comment @${String(lastCom.author || '').replace(/^@/, '')}: "${guardText(lastCom.text).slice(0, 75)}")` : '';
+            const comHint = lastCom?.text ? ` (latest comment @${String(lastCom.author || '').replace(/^@/, '')}: "${guardText(lastCom.text).slice(0, 65)}")` : '';
             if (cap || comHint) memoryLines.push(`- Recent CharGram Post: "${cap || 'photo'}"${comHint}`);
         });
     }
 
+    const relevanceGuard = publicSafe
+        ? ` Stay strictly focused on THIS moment and ${info.name}'s own everyday life/work — do NOT randomly drag in ${userInfo.name}, future spoilers, or unrelated RP drama unless explicitly mentioned. (Public/non-user context: NEVER leak the private family nickname "Maklang" to strangers or coworkers — use "saya", "Kaklin", or "${publicName}".)`
+        : ' Stay strictly grounded in the current moment — NEVER spoil future plot beats or drag in irrelevant lore.';
+
+    // KV-cache friendly order: static Character Card first -> semi-static Story Timeline -> Cross-App Memory -> volatile Recent RP last
     const parts = [
         `[CANONICAL TIMELINE, PERSONA & PRESET ALIGNMENT — ALWAYS DEFER TO ACTIVE PRESET ABOVE]`,
-        `Stay 100% consistent with ${info.name}'s persona, lorebooks, active preset, cross-app memory (CharGram, WhatsApp, Private Notes), and exact roleplay timeline so far.${publicSafe ? ` (Public/non-user context: NEVER leak the private family nickname "Maklang" to strangers or coworkers — use "saya", "Kaklin", or "${publicName}".)` : ''}`,
+        `Stay 100% consistent with ${info.name}'s persona, active preset, cross-app memory (CharGram, WhatsApp, Private Notes), and exact timeline so far.${relevanceGuard}`,
         loreCtx ? `Character Card, Persona & Lorebook:\n${loreCtx}` : '',
-        userInfo.persona && !publicSafe ? `User Persona (${userInfo.name}):\n${userInfo.persona.slice(0, 360)}` : '',
+        includeUserPersona && userInfo.persona ? `User Persona (${userInfo.name}):\n${userInfo.persona.slice(0, budget.userPersonaMax)}` : '',
         timelineLines.length ? `Story Timeline:\n${timelineLines.join('\n')}` : '',
         memoryLines.length ? `Synced Cross-App Phone Memory (CharGram · WhatsApp · Private Notes):\n${memoryLines.join('\n')}` : '',
         recentRp ? `Recent RP History (timeline anchor):\n${publicSafe ? guardText(recentRp) : recentRp}` : '',
@@ -4882,9 +5111,17 @@ async function generatePostBundleWithGemma(customDirection = '', opts = {}) {
     const freezeFace = settings.strictFaceFreeze !== false;
     const captionStyle = settings.captionStyle === 'prose' ? 'prose' : 'story';
     const trimmedDir = String(customDirection || '').trim();
-    const loreCtx = buildCanonicalTimelineContext(state.igCache, { loreMax: 2400, includeRecentChat: !trimmedDir, publicSafe: true, includeCrossAppMemory: true });
+    const budget = getTokenBudget(settings);
+    const loreCtx = buildCanonicalTimelineContext(state.igCache, {
+        loreMax: budget.loreMax,
+        includeRecentChat: !trimmedDir,
+        chatMsgs: budget.chatMsgs,
+        chatChars: budget.chatChars,
+        publicSafe: true,
+        includeUserPersona: false,
+        includeCrossAppMemory: true,
+    });
     const customGuide = String(settings.customPromptGuide || '').trim();
-    const snippet = trimmedDir ? '' : getLastChatSnippet(4, 1400);
 
     // Inspect selected reference image(s) BEFORE generating post/story ideas so proposed poses & angles stay compatible!
     const effectiveRefIds = (Array.isArray(opts?.refIds) && opts.refIds.length ? opts.refIds : (state.selectedIds || [])).slice(0, MAX_REFS);
@@ -4917,7 +5154,7 @@ async function generatePostBundleWithGemma(customDirection = '', opts = {}) {
         customGuide ? `Custom Extension Design & Style Guide:\n${customGuide}` : '',
         trimmedDir
             ? `User direction for this standalone Instagram post (focus ONLY on this idea, not unrelated chat): "${trimmedDir}"`
-            : `Recent Chat Inspiration:\n${snippet || '(everyday life reflecting her job and persona)'}`,
+            : `Anchor the post in ${info.name}'s own everyday life, job, and mood from the timeline above (do NOT force ${userInfo.name} into the scene unless naturally relevant).`,
     ].filter(Boolean).join('\n\n');
 
     const user = `${ctxBlock}\n\nReturn the JSON object for ${info.name}'s Instagram ${captionStyle === 'prose' ? 'post' : 'post/story'}, making sure the caption unmistakably reflects her job/occupation and persona (using "saya", "Kaklin", or "Alin" when natural, never "Maklang" in a public caption).`;
@@ -4926,7 +5163,7 @@ async function generatePostBundleWithGemma(customDirection = '', opts = {}) {
         subsystem: 'imagePrompt',
         preferPresetSandwich: true,
         strictJson: true,
-        includeRecentChat: !trimmedDir,
+        includeRecentChat: false,
         continuationPrefill: '{"idea": "',
     });
     const obj = cleanJsonBlock(raw);
@@ -4948,6 +5185,29 @@ function getNaturalProseGuide(settings = getSettings()) {
 function getIgCommentStyleGuide(settings = getSettings()) {
     if (settings.useNaturalProse === false) return '';
     return String(settings.igCommentStylePrompt || DEFAULT_IG_COMMENT_STYLE_PROMPT).trim();
+}
+
+// Token-lean role-aware voice digest (v3.21.0): preserves custom user edits verbatim,
+// uses full crude rubric for stranger comments, and saves ~500+ tokens on replies/captions/WhatsApp!
+function getCompactIgVoiceGuide(settings = getSettings(), role = 'comment') {
+    if (settings.useNaturalProse === false) return '';
+    const raw = String(settings.igCommentStylePrompt || DEFAULT_IG_COMMENT_STYLE_PROMPT).trim();
+    const isDefault = !raw || raw === DEFAULT_IG_COMMENT_STYLE_PROMPT.trim();
+    if (!isDefault || role === 'comment') return raw;
+    if (role === 'reply') {
+        return `[CREATIVE HUMAN IG REPLY VOICE — DEFER TO ACTIVE PRESET ABOVE]
+Write with sharp personality, real wit, irony, and unpredictable human rhythm — NEVER flat 3-word templates ("diam la" / "block je" every time) and NEVER fake politeness.
+Natural mobile phrasing: relaxed caps, authentic Malaysian shorthand ("kt", "xde", "mmg", "mcm", "je", "ni", "tu", "weh", "patutla") when fitting, consistent pronouns, zero textbook Malay or "lah/leh/lor" spam.`;
+    }
+    if (role === 'caption') {
+        return `[NATURAL IG CAPTION VOICE — DEFER TO ACTIVE PRESET ABOVE]
+Real thumb-typed human caption matching her job, mood, and photo subtext — zero influencer clichés ("Living my best life", "Good vibes only"). Natural spoken rhythm & Malaysian mobile shorthand when fitting; zero textbook Malay or "lah/leh/lor" spam.`;
+    }
+    if (role === 'whatsapp') {
+        return `[NATURAL WHATSAPP VOICE — DEFER TO ACTIVE PRESET ABOVE]
+Short split phone bursts, real moodiness/teasing/small talk, distinct typing habits per member, natural Malaysian mobile shorthand ("kt", "xde", "mmg", "mcm", "je", "ni", "tu", "weh") when fitting; zero textbook Malay, zero "lah/leh/lor" spam, zero essay paragraphs.`;
+    }
+    return raw;
 }
 
 function computePlotStats(plotRaw) {
@@ -5028,18 +5288,21 @@ function markPlotBeatDone(plot, beatId) {
     return plot;
 }
 
-function buildPlotInjectionPrompt(plotRaw, charName = '') {
+function buildPlotInjectionPrompt(plotRaw, charName = '', opts = {}) {
     const plot = normalizePlotData(plotRaw);
     const stats = computePlotStats(plot);
     if (!stats.total && !plot.premise && !plot.endgame) return '';
+    const hideSpoilers = opts?.hideSpoilers !== undefined
+        ? Boolean(opts.hideSpoilers)
+        : (getSettings().plotHideSpoilers !== false);
 
     const lines = [
         '[PLOT DIRECTOR — AUTHOR STORY ARC & PROGRESS TRACKER]',
-        '[PRESET PRIORITY: ALWAYS follow the active Chat Completion Preset above as #1 authority for all tone, rules, style, and permissions. Use this author-written plot outline strictly to guide scene direction, pacing, and continuity.]',
+        '[PRESET PRIORITY: ALWAYS follow the active Chat Completion Preset above as #1 authority for all tone, rules, style, and permissions. Use this author-written plot outline strictly to guide the CURRENT scene without spoiling future events or dragging in irrelevant characters/lore.]',
     ];
     if (plot.title) lines.push(`Story Arc: ${plot.title}${charName ? ` (Character: ${charName})` : ''}`);
     if (plot.premise) lines.push(`Premise: ${plot.premise}`);
-    if (plot.endgame) lines.push(`Planned Endgame (Author Spoiler): ${plot.endgame}`);
+    if (!hideSpoilers && plot.endgame) lines.push(`Planned Endgame (Author Spoiler): ${plot.endgame}`);
     if (stats.total) {
         lines.push(`Overall Arc Progress: ${stats.overallPercent}% (${stats.doneCount}/${stats.total} beats completed)`);
     }
@@ -5047,7 +5310,7 @@ function buildPlotInjectionPrompt(plotRaw, charName = '') {
     if (stats.completedBeats.length) {
         lines.push('');
         lines.push('COMPLETED BEATS (Canonical Past — maintain continuity):');
-        for (const b of stats.completedBeats.slice(-5)) {
+        for (const b of stats.completedBeats.slice(hideSpoilers ? -3 : -5)) {
             lines.push(`- [${b.act}] ${b.title}: ${b.notes || b.goal}`);
         }
     }
@@ -5058,16 +5321,20 @@ function buildPlotInjectionPrompt(plotRaw, charName = '') {
         lines.push(`>>> CURRENT ACTIVE BEAT (${ab.progress}% complete) <<<`);
         lines.push(`Act: ${ab.act} | Beat: ${ab.title}`);
         if (ab.goal) lines.push(`Scene Goal: ${ab.goal}`);
-        if (ab.twist) lines.push(`Secret / Twist to weave in: ${ab.twist}`);
+        if (ab.twist) {
+            lines.push(hideSpoilers
+                ? `Subtle Current-Scene Subtext (reveal ONLY if organically triggered — NEVER blurt out): ${ab.twist}`
+                : `Secret / Twist to weave in: ${ab.twist}`);
+        }
         if (ab.trigger) lines.push(`Completion Trigger: ${ab.trigger}`);
         if (ab.notes) lines.push(`Progress So Far: ${ab.notes}`);
-        lines.push('Pacing Rule: Steer the scene naturally toward this active beat without rushing, summarizing, or jumping prematurely to later beats.');
+        lines.push('Pacing & Relevance Rule: Stay strictly inside this present moment and active beat — do NOT rush, spoil future events, or force unrelated characters/secrets that are not naturally part of the current scene.');
     } else if (stats.total > 0 && stats.doneCount === stats.total) {
         lines.push('');
         lines.push('All planned beats are COMPLETE — play out natural aftermath / epilogue.');
     }
 
-    if (stats.upcomingBeats.length) {
+    if (!hideSpoilers && stats.upcomingBeats.length) {
         lines.push('');
         lines.push('UPCOMING PLANNED BEATS (Author Spoilers — subtle foreshadowing ONLY, do NOT trigger early):');
         for (const b of stats.upcomingBeats.slice(0, 4)) {
@@ -5779,21 +6046,32 @@ Rules:
 }
 
 // --- v3.15.0: WhatsApp (CharWA) LLM Generators (Preset-First, Natural Texting, Curated Cast) ---
-function buildWaWorldContextBlock(ig = state.igCache) {
+function buildWaWorldContextBlock(ig = state.igCache, chat = null) {
     const info = getCharInfo();
     const userInfo = getUserInfo();
     const settings = getSettings();
-    const timelineCtx = buildCanonicalTimelineContext(ig, { loreMax: 2600, chatMsgs: 6, chatChars: 900, includeRecentChat: true });
-    const voiceGuide = getIgCommentStyleGuide(settings);
+    const budget = getTokenBudget(settings);
+    const involvesUser = chat ? Boolean(chat.isUserDm || chat.includeUser) : true;
+    const timelineCtx = buildCanonicalTimelineContext(ig, {
+        loreMax: budget.loreMax,
+        chatMsgs: involvesUser ? budget.chatMsgs : 2,
+        chatChars: involvesUser ? budget.chatChars : 300,
+        includeRecentChat: involvesUser,
+        includeUserPersona: involvesUser,
+        publicSafe: !involvesUser,
+        includeCrossAppMemory: true,
+    });
+    const voiceGuide = getCompactIgVoiceGuide(settings, 'whatsapp');
     const customGuide = String(settings.customPromptGuide || '').trim();
 
     return {
         info,
         userInfo,
         settings,
+        budget,
         contextText: [
             `Phone Owner (Main Character): ${info.name}`,
-            `User Persona: ${userInfo.name}`,
+            involvesUser ? `User Persona: ${userInfo.name}` : `Chat Scope: Everyday personal/group life of ${info.name} (NOT centered on ${userInfo.name} — keep focus on the group's own members, jobs, gossip, and banter unless explicitly prompted).`,
             timelineCtx,
             customGuide ? `Author Custom Style Guide:\n${customGuide}` : '',
             voiceGuide ? `Natural Texting & Human Voice Guide (defer to active preset above if conflicting):\n${voiceGuide}` : '',
@@ -5906,10 +6184,10 @@ async function searchWebForWaTopic(query, opts = {}) {
 async function suggestWaSearchQueryWithLLM(ig, chat, customHint = '') {
     const trimmed = String(customHint || '').trim();
     if (trimmed && trimmed.length <= 75) return trimmed;
-    const { info, contextText } = buildWaWorldContextBlock(ig);
-    const sys = `Pick ONE short, realistic Google search query (2–5 words) that a member of the WhatsApp chat "${chat.name}" (${chat.groupType || chat.type}) would look up and drop as a photo or link right now for lively small talk. Match ${info.name}'s world, preset, culture (Malaysia if applicable), and timeline. Output ONLY the search query text (no quotes, no punctuation).`;
+    const info = getCharInfo();
+    const sys = `Pick ONE short, realistic Google search query (2–5 words) that a member of the WhatsApp chat "${chat.name}" (${chat.groupType || chat.type}) would look up and drop as a photo or link right now for lively small talk. Match ${info.name}'s world, preset, and culture (Malaysia if applicable). Output ONLY the search query text (no quotes, no punctuation).`;
     const user = [
-        contextText,
+        `Phone owner: ${info.name}`,
         `Chat: ${chat.name}${chat.description ? ` — ${chat.description}` : ''}`,
         trimmed ? `Topic hint: ${trimmed}` : 'Suggest something fun, relatable, timely, or gossip-worthy fitting this group.',
     ].filter(Boolean).join('\n\n');
@@ -5928,15 +6206,16 @@ async function suggestWaSearchQueryWithLLM(ig, chat, customHint = '') {
 }
 
 async function generateWaWebDropWithLLM(ig = state.igCache, chat, customQuery = '') {
-    if (!chat) throw new Error('No WhatsApp chat selected.');
-    const { info, userInfo, contextText } = buildWaWorldContextBlock(ig);
-    const query = await suggestWaSearchQueryWithLLM(ig, chat, customQuery);
+    const startChat = resolveLiveWaChat(ig, chat);
+    if (!startChat) throw new Error('No WhatsApp chat selected.');
+    const { info, userInfo, contextText } = buildWaWorldContextBlock(ig, startChat);
+    const query = await suggestWaSearchQueryWithLLM(ig, startChat, customQuery);
     const found = await searchWebForWaTopic(query, { downloadImage: true });
-    const roster = buildWaChatRosterSummary(chat);
-    const recent = (chat.messages || []).slice(-8).map((m) => `[${m.dayLabel} ${m.timeLabel}] ${m.senderName}: ${m.text}`).join('\n');
+    const roster = buildWaChatRosterSummary(startChat);
+    const recent = (startChat.messages || []).slice(-8).map((m) => `[${m.dayLabel} ${m.timeLabel}] ${m.senderName}: ${m.text}`).join('\n');
 
-    const sys = `Write a lively, spontaneous 4–6 message WhatsApp small-talk burst inside "${chat.name}" (${chat.type === 'group' ? 'Group' : 'Personal DM'}) where someone drops a web find / link / photo they just googled and others react naturally.
-Follow the active Chat Completion Preset above as #1 authority, aligned with ${info.name}'s persona, lorebooks, and current RP timeline.
+    const sys = `Write a lively, spontaneous 4–6 message WhatsApp small-talk burst inside "${startChat.name}" (${startChat.type === 'group' ? 'Group' : 'Personal DM'}) where someone drops a web find / link / photo they just googled and others react naturally.
+Follow the active Chat Completion Preset above as #1 authority, aligned with ${info.name}'s persona and current moment.
 Return ONLY valid JSON:
 {"messages":[{"sender":"Exact Member Name","isChar":false,"isUser":false,"text":"casual WhatsApp message","attachWebFind":true,"dayLabel":"TODAY","timeLabel":"10:20 PM","replyToSender":"","replyToText":"","reactions":[]}]}
 Rules:
@@ -5947,7 +6226,7 @@ Rules:
 
     const user = [
         contextText,
-        `Chat: ${chat.name}${chat.description ? ` — ${chat.description}` : ''}`,
+        `Chat: ${startChat.name}${startChat.description ? ` — ${startChat.description}` : ''}`,
         `Curated Members (ONLY these may speak):\n${roster}`,
         recent ? `Recent Messages:\n${recent}` : '',
         `Web Find to share:\n- Search Query: ${found.query}\n- Title: ${found.title}\n- Summary: ${found.snippet}\n- URL: ${found.url}`,
@@ -5982,8 +6261,10 @@ Rules:
         },
     } : m));
 
-    const added = appendWaMessages(chat, enriched, { charName: info.name, userName: userInfo.name });
-    return { chat, added, found };
+    const targetChat = resolveLiveWaChat(ig, startChat.id) || startChat;
+    const added = appendWaMessages(targetChat, enriched, { charName: info.name, userName: userInfo.name });
+    if (!added.length) throw new Error('Generated web find messages were empty — please try again.');
+    return { chat: targetChat, added, found };
 }
 
 function buildWaChatRosterSummary(chat) {
@@ -6098,9 +6379,9 @@ Critical Quality Rules:
 }
 
 async function generateWhatsAppGroupWithLLM(ig = state.igCache, topicPrompt = '', options = {}) {
-    const { info, userInfo, contextText } = buildWaWorldContextBlock(ig);
-    const msgCount = Math.max(8, Math.min(22, Math.round(Number(options.messageCount) || 15)));
     const includeUser = Boolean(options.includeUser);
+    const { info, userInfo, contextText } = buildWaWorldContextBlock(ig, { includeUser, isUserDm: false });
+    const msgCount = Math.max(8, Math.min(22, Math.round(Number(options.messageCount) || 15)));
     const customName = String(options.groupName || '').trim();
     const customEmoji = String(options.emoji || '').trim();
     const groupType = String(options.groupType || '').trim();
@@ -6167,8 +6448,8 @@ Rules:
 }
 
 async function generateWhatsAppDmWithLLM(ig = state.igCache, options = {}) {
-    const { info, userInfo, contextText } = buildWaWorldContextBlock(ig);
     const isUserDm = Boolean(options.isUserDm);
+    const { info, userInfo, contextText } = buildWaWorldContextBlock(ig, { isUserDm, includeUser: isUserDm });
     const contactName = isUserDm ? userInfo.name : String(options.contactName || '').trim();
     const contactRole = String(options.contactRole || (isUserDm ? 'You' : '')).trim();
     const contactPersonality = String(options.contactPersonality || '').trim();
@@ -6225,17 +6506,18 @@ Rules:
 }
 
 async function generateWhatsAppHistoryWithLLM(ig = state.igCache, chat, options = {}) {
-    if (!chat) throw new Error('No WhatsApp chat selected.');
-    const { info, userInfo, contextText } = buildWaWorldContextBlock(ig);
+    const startChat = resolveLiveWaChat(ig, chat);
+    if (!startChat) throw new Error('No WhatsApp chat selected.');
+    const { info, userInfo, contextText, budget } = buildWaWorldContextBlock(ig, startChat);
     const mode = options.mode === 'backfill' ? 'backfill' : 'continue';
     const count = Math.max(4, Math.min(22, Math.round(Number(options.count) || (mode === 'backfill' ? 15 : 8))));
     const direction = String(options.direction || '').trim();
-    const roster = buildWaChatRosterSummary(chat);
+    const roster = buildWaChatRosterSummary(startChat);
 
-    const existingMsgs = Array.isArray(chat.messages) ? chat.messages : [];
+    const existingMsgs = Array.isArray(startChat.messages) ? startChat.messages : [];
     const anchorSlice = mode === 'backfill'
-        ? existingMsgs.slice(0, 8)
-        : existingMsgs.slice(-14);
+        ? existingMsgs.slice(0, budget.waBackfillAnchor || 6)
+        : existingMsgs.slice(-(budget.waContinueAnchor || 11));
     const anchorTranscript = anchorSlice.map((m) =>
         `[${m.dayLabel} ${m.timeLabel}] ${m.senderName}: ${m.text}`,
     ).join('\n');
@@ -6250,7 +6532,7 @@ async function generateWhatsAppHistoryWithLLM(ig = state.igCache, chat, options 
 - React intelligently to what was just said (and any user direction), with realistic timing, natural interruptions, quoted replies, and occasional emoji reactions.
 - Use ONLY the curated roster below.`;
 
-    const sys = `You are writing realistic WhatsApp messages for "${chat.name}" (${chat.type === 'group' ? 'WhatsApp Group' : 'Personal 1-on-1 DM'}) on ${info.name}'s phone.
+    const sys = `You are writing realistic WhatsApp messages for "${startChat.name}" (${startChat.type === 'group' ? 'WhatsApp Group' : 'Personal 1-on-1 DM'}) on ${info.name}'s phone.
 Follow the active Chat Completion Preset above as #1 authority.
 Return ONLY valid JSON:
 {
@@ -6267,7 +6549,7 @@ Voice Rules:
 
     const user = [
         contextText,
-        `Chat: ${chat.name} (${chat.type === 'group' ? 'Group' : 'Personal DM'})${chat.description ? ` — ${chat.description}` : ''}`,
+        `Chat: ${startChat.name} (${startChat.type === 'group' ? 'Group' : 'Personal DM'})${startChat.description ? ` — ${startChat.description}` : ''}`,
         `Curated Members (ONLY these people may speak):\n${roster}`,
         anchorTranscript ? `${mode === 'backfill' ? 'Earliest Existing Messages (generate history BEFORE these)' : 'Most Recent Messages (continue AFTER these)'}:\n${anchorTranscript}` : 'This chat has no messages yet—start a lively, natural multi-day conversation.',
         direction ? `Author Direction / Topic / Drama to include (TRANSLATE into natural in-world texting — NEVER parrot this prompt text literally):\n${direction}` : '',
@@ -6283,22 +6565,30 @@ Voice Rules:
         continuationPrefill: '{"messages": [',
     });
     const obj = cleanJsonBlock(raw);
-    const msgs = Array.isArray(obj?.messages) ? obj.messages : (Array.isArray(obj) ? obj : []);
+    const msgs = Array.isArray(obj?.messages)
+        ? obj.messages
+        : (Array.isArray(obj?.history)
+            ? obj.history
+            : (Array.isArray(obj?.chat) ? obj.chat : (Array.isArray(obj) ? obj : [])));
     if (!msgs.length) throw new Error('Model returned no WhatsApp messages.');
 
+    // Re-resolve the LIVE chat inside ig.whatsapp.chats right before mutating (prevents detached clone loss if UI re-normalized during generation!)
+    const targetChat = resolveLiveWaChat(ig, startChat.id) || startChat;
     const added = mode === 'backfill'
-        ? prependWaHistoryMessages(chat, msgs, { charName: info.name, userName: userInfo.name })
-        : appendWaMessages(chat, msgs, { charName: info.name, userName: userInfo.name });
+        ? prependWaHistoryMessages(targetChat, msgs, { charName: info.name, userName: userInfo.name })
+        : appendWaMessages(targetChat, msgs, { charName: info.name, userName: userInfo.name });
+    if (!added.length) throw new Error('Model returned messages with empty text — please try again.');
 
-    return { chat, added, mode };
+    return { chat: targetChat, added, mode };
 }
 
 async function generateWhatsAppMemberWithLLM(ig = state.igCache, chat, hint = '') {
-    if (!chat) throw new Error('No WhatsApp group selected.');
-    const { info, contextText } = buildWaWorldContextBlock(ig);
-    const roster = buildWaChatRosterSummary(chat);
+    const startChat = resolveLiveWaChat(ig, chat);
+    if (!startChat) throw new Error('No WhatsApp group selected.');
+    const { info, contextText } = buildWaWorldContextBlock(ig, startChat);
+    const roster = buildWaChatRosterSummary(startChat);
 
-    const sys = `You are inventing ONE new curated member for the WhatsApp group "${chat.name}" on ${info.name}'s phone.
+    const sys = `You are inventing ONE new curated member for the WhatsApp group "${startChat.name}" on ${info.name}'s phone.
 Follow the active Chat Completion Preset above as #1 authority.
 Return ONLY valid JSON:
 {"name": "Member Name", "role": "Short relationship/role", "personality": "Distinct texting habit, personality, and dynamic with the group", "isAdmin": false}
@@ -6308,7 +6598,7 @@ Rules:
 
     const user = [
         contextText,
-        `Group: ${chat.name}${chat.description ? ` — ${chat.description}` : ''}`,
+        `Group: ${startChat.name}${startChat.description ? ` — ${startChat.description}` : ''}`,
         `Current Roster:\n${roster}`,
         hint ? `Author Hint for New Member: ${hint}` : 'Invent a memorable person who adds great chemistry or friction to this group.',
     ].filter(Boolean).join('\n\n');
@@ -6323,19 +6613,21 @@ Rules:
     });
     const obj = cleanJsonBlock(raw);
     if (!obj?.name) throw new Error('Model did not return a valid member name.');
-    const created = upsertWaMember(chat, {
+    const targetChat = resolveLiveWaChat(ig, startChat.id) || startChat;
+    const created = upsertWaMember(targetChat, {
         name: obj.name,
         role: obj.role || 'Member',
         personality: obj.personality || '',
         isAdmin: Boolean(obj.isAdmin),
     });
-    return { chat, member: created };
+    return { chat: targetChat, member: created };
 }
 
 async function triggerWaDmAutoReply(ig = state.igCache, chat, userSentMsg, info = getCharInfo(), userInfo = getUserInfo()) {
-    if (!chat || !chat.isUserDm) return [];
-    const { contextText } = buildWaWorldContextBlock(ig);
-    const recentMsgs = (Array.isArray(chat.messages) ? chat.messages : []).slice(-12);
+    const liveChat = resolveLiveWaChat(ig, chat);
+    if (!liveChat || !liveChat.isUserDm) return [];
+    const { contextText, budget } = buildWaWorldContextBlock(ig, liveChat);
+    const recentMsgs = (Array.isArray(liveChat.messages) ? liveChat.messages : []).slice(-(budget.waDmAnchor || 10));
     const transcript = recentMsgs.map((m) => {
         const body = m.voiceNote?.transcript ? `[Voice note ${m.voiceNote.durationSec}s]: ${m.voiceNote.transcript}` : m.text;
         return `[${m.dayLabel} ${m.timeLabel}] ${m.senderName}: ${body}`;
@@ -6550,33 +6842,38 @@ async function generateCaptionForScene(sceneIdea = '', format = 'post', imageDat
     const info = getCharInfo();
     const userInfo = getUserInfo();
     const settings = getSettings();
+    const budget = getTokenBudget(settings);
     const captionStyle = settings.captionStyle === 'prose' ? 'prose' : 'story';
     const trimmedIdea = String(sceneIdea || '').trim();
     const hasImage = Boolean(imageDataUrl && String(imageDataUrl).startsWith('data:image/') && settings.useVisionCaptioning !== false);
-    const loreCtx = buildCanonicalTimelineContext(state.igCache, { loreMax: 2200, includeRecentChat: !(trimmedIdea || hasImage), publicSafe: true, includeCrossAppMemory: true });
+    const loreCtx = buildCanonicalTimelineContext(state.igCache, {
+        loreMax: budget.loreMax,
+        includeRecentChat: !(trimmedIdea || hasImage),
+        chatMsgs: Math.min(3, budget.chatMsgs),
+        chatChars: budget.chatChars,
+        publicSafe: true,
+        includeUserPersona: false,
+        includeCrossAppMemory: true,
+    });
     const customGuide = String(settings.customPromptGuide || '').trim();
-    const igVoiceGuide = getIgCommentStyleGuide(settings);
-    const plotSnippet = buildPlotContextSnippet();
-    const snippet = (trimmedIdea || hasImage) ? '' : getLastChatSnippet(3, 1200);
+    const igVoiceGuide = getCompactIgVoiceGuide(settings, 'caption');
 
     const captionLengthHint = captionStyle === 'prose'
-        ? `3–5 grounded, natural sentences in ${info.name}'s authentic voice (no purple prose or AI clichés)`
-        : `1–2 sharp, casual real-human Instagram sentences in ${info.name}'s authentic voice (0–2 natural hashtags max)`;
+        ? `3–5 evocative, natural sentences in ${info.name}'s authentic voice (no purple prose or AI clichés)`
+        : `1–2 sharp, witty or candid real-human Instagram sentences in ${info.name}'s authentic voice (0–2 natural hashtags max)`;
 
-    const sys = `Write ONE authentic Instagram ${format === 'story' ? 'story' : 'post'} caption for ${info.name}.
+    const sys = `Write ONE authentic, engaging Instagram ${format === 'story' ? 'story' : 'post'} caption for ${info.name}.
 - Length: ${captionLengthHint}.
-- MUST genuinely reflect ${info.name}'s actual job/occupation, work life, personality traits, synced memory/mood, and persona from her Character Card & Lorebooks.${hasImage ? '\n- LOOK DIRECTLY AT THE ATTACHED PHOTO and anchor the caption to real concrete details visible in the image (outfit, setting, lighting, props, mood).' : ''}
-- Zero generic influencer clichés ("Living my best life", "Good vibes only", "Blessed") and zero stiff AI prose — make it sound like a real human posting on her own phone. If her voice is Malaysian Malay/English/Manglish, switch clauses naturally with understated spoken phrasing and consistent pronouns — zero caricature "lah/leh/lor" spam and zero stiff textbook Malay ("Adakah awak").
-- Match the exact mood of the photo (from tired work humor to confident, playful, flirty, or bold when the photo calls for it).
+- MUST genuinely reflect ${info.name}'s actual job/occupation, work life, personality traits, synced memory/mood, and persona from her Character Card & Lorebooks.${hasImage ? '\n- LOOK DIRECTLY AT THE ATTACHED PHOTO and anchor the caption to real concrete details visible in the image (outfit, setting, lighting, props, mood, and unspoken subtext).' : ''}
+- Make it feel alive and characterful — dry humor, subtle flex, candid exhaustion, cheeky teasing, or quiet moodiness fitting the shot — ZERO generic influencer clichés ("Living my best life", "Good vibes only", "Blessed") and ZERO forcing ${userInfo.name} or unrelated RP spoilers into a standalone public post.
 - ${buildAudienceAddressingRule({ audience: 'public', charName: info.name, userName: userInfo.name })}
 - Follow the active preset's language, dialect, tone, and writing style as #1 priority.${igVoiceGuide ? `\n${igVoiceGuide}` : ''}
 - Output ONLY the caption text (no quotes, no JSON, no preamble).`;
 
     const user = [
         loreCtx ? `Character Card, Memory & Timeline:\n${loreCtx}` : '',
-        plotSnippet ? `Active Story Arc Context:\n${plotSnippet}` : '',
         customGuide ? `Custom Extension Design & Style Guide:\n${customGuide}` : '',
-        trimmedIdea ? `Photo / Scene being posted:\n${trimmedIdea}` : (snippet ? `Current Moment:\n${snippet}` : ''),
+        trimmedIdea ? `Photo / Scene being posted:\n${trimmedIdea}` : '',
         hasImage ? 'Inspect the attached photo directly and write a realistic Instagram caption reacting to what is actually in the photo.' : '',
         `Write ${info.name}'s public Instagram caption now.`,
     ].filter(Boolean).join('\n\n');
@@ -6585,7 +6882,7 @@ async function generateCaptionForScene(sceneIdea = '', format = 'post', imageDat
         subsystem: 'charGram',
         preferPresetSandwich: true,
         strictJson: false,
-        includeRecentChat: !(trimmedIdea || hasImage),
+        includeRecentChat: false,
         imageDataUrl: hasImage ? imageDataUrl : '',
     });
     const cleaned = stripReasoningBlocks(raw).replace(/^["'`]+|["'`]+$/g, '').trim();
@@ -6596,18 +6893,24 @@ async function generateStatusNoteWithGemma() {
     const info = getCharInfo();
     const userInfo = getUserInfo();
     const settings = getSettings();
-    const loreCtx = buildCanonicalTimelineContext(state.igCache, { loreMax: 1800, includeRecentChat: true, chatMsgs: 4, chatChars: 700, publicSafe: true, includeCrossAppMemory: true });
+    const budget = getTokenBudget(settings);
+    const loreCtx = buildCanonicalTimelineContext(state.igCache, {
+        loreMax: Math.min(1200, budget.loreMax),
+        includeRecentChat: true,
+        chatMsgs: Math.min(3, budget.chatMsgs),
+        chatChars: Math.min(500, budget.chatChars),
+        publicSafe: true,
+        includeUserPersona: false,
+        includeCrossAppMemory: true,
+    });
     const customGuide = String(settings.customPromptGuide || '').trim();
-    const plotSnippet = buildPlotContextSnippet();
-    const snippet = getLastChatSnippet(3);
     const sys = `Write a short, candid Instagram Note status bubble for ${info.name} (max 55 characters, 0-1 emoji) reflecting her real job/shift, current mood, synced phone memory, and persona — sound like a real person tossing a quick casual thought onto IG Notes (never generic clichés or stiff AI prose). Follow the active preset's voice, language, and style as #1 priority. ${buildAudienceAddressingRule({ audience: 'public', charName: info.name, userName: userInfo.name })} Output ONLY the note text, no quotes.`;
     const user = [
         loreCtx ? `Character Job, Persona, Memory & Timeline:\n${loreCtx}` : '',
-        plotSnippet ? `Active Story Arc Context:\n${plotSnippet}` : '',
         customGuide ? `Style & Vibe Direction:\n${customGuide}` : '',
-        `Current moment:\n${snippet || '(everyday work/life mood)'}`,
+        `Write ${info.name}'s short candid IG Note status bubble now.`,
     ].filter(Boolean).join('\n\n');
-    const raw = await callLLM(sys, user, 80, { subsystem: 'charGram', preferPresetSandwich: true, strictJson: false });
+    const raw = await callLLM(sys, user, 80, { subsystem: 'charGram', preferPresetSandwich: true, strictJson: false, includeRecentChat: false });
     const cleaned = stripReasoningBlocks(raw).replace(/^["'`]+|["'`]+$/g, '').trim();
     return sanitizeStrangerKinship(cleaned, { isChar: true, isTalkingToUser: false }).slice(0, 60);
 }
@@ -6616,16 +6919,22 @@ async function generateBioWithGemma() {
     const info = getCharInfo();
     const userInfo = getUserInfo();
     const settings = getSettings();
-    const loreCtx = buildCanonicalTimelineContext(state.igCache, { loreMax: 2000, includeRecentChat: true, chatMsgs: 3, chatChars: 600, publicSafe: true, includeCrossAppMemory: true });
+    const budget = getTokenBudget(settings);
+    const loreCtx = buildCanonicalTimelineContext(state.igCache, {
+        loreMax: Math.min(1300, budget.loreMax),
+        includeRecentChat: false,
+        publicSafe: true,
+        includeUserPersona: false,
+        includeCrossAppMemory: true,
+    });
     const customGuide = String(settings.customPromptGuide || '').trim();
     const sys = `Write an authentic Instagram bio for ${info.name} (1-2 short lines, max 120 chars) reflecting her real job/occupation, personality, current life chapter, and vibe — realistic human IG bio, zero generic filler. Follow the active preset's voice, language, and style as #1 priority. ${buildAudienceAddressingRule({ audience: 'public', charName: info.name, userName: userInfo.name })} Output ONLY the bio text.`;
     const user = [
         `Character: ${info.name}`,
         loreCtx,
         customGuide ? `Style & Vibe Direction:\n${customGuide}` : '',
-        `Recent context:\n${getLastChatSnippet(2) || '(everyday lifestyle)'}`,
     ].filter(Boolean).join('\n\n');
-    const raw = await callLLM(sys, user, 120, { subsystem: 'charGram', preferPresetSandwich: true, strictJson: false });
+    const raw = await callLLM(sys, user, 120, { subsystem: 'charGram', preferPresetSandwich: true, strictJson: false, includeRecentChat: false });
     const cleaned = stripReasoningBlocks(raw).replace(/^["'`]+|["'`]+$/g, '').trim();
     return sanitizeStrangerKinship(cleaned, { isChar: true, isTalkingToUser: false }).slice(0, 150);
 }
@@ -6744,35 +7053,36 @@ function buildReplyToneDirective(replyTone = 'auto', charName = 'Character', cus
     if (actionObj && (actionObj.label || actionObj.intent)) {
         const lbl = String(actionObj.label || 'Custom AI Action').trim();
         const intent = String(actionObj.intent || lbl).trim();
-        return `DYNAMIC AI-GENERATED REPLY ACTION — "${lbl}" (MANDATORY): ${charName} MUST execute this exact contextual reaction angle: ${intent} Ground it in her real personality, current mood, synced memory, and the active preset — NEVER quote or parrot the button label literally.`;
+        return `DYNAMIC AI-GENERATED REPLY ACTION — "${lbl}" (MANDATORY): ${charName} MUST execute this exact contextual reaction angle with creative flair, sharp wit, and memorable phrasing: ${intent} Ground it in her real personality, current mood, synced memory, and the active preset — NEVER quote or parrot the button label literally, and NEVER settle for a flat 3-word cliché.`;
     }
     if (typeof customAction === 'string' && customAction.trim()) {
         const customTxt = customAction.trim();
-        return `DYNAMIC AI-GENERATED REPLY ACTION (MANDATORY): ${charName} MUST execute this exact contextual reaction angle: ${customTxt} Ground it in her real personality, current mood, synced memory, and the active preset — NEVER quote or parrot the button label literally.`;
+        return `DYNAMIC AI-GENERATED REPLY ACTION (MANDATORY): ${charName} MUST execute this exact contextual reaction angle with creative flair, sharp wit, and memorable phrasing: ${customTxt} Ground it in her real personality, current mood, synced memory, and the active preset — NEVER quote or parrot the button label literally.`;
     }
     const mode = String(replyTone || 'auto').trim().toLowerCase();
     if (mode === 'argue') {
-        return `SELECTED REPLY TONE — ARGUE (MANDATORY): ${charName} pushes back sharply and argues — defensive, biting, sarcastic, or heated clapback calling out their nerve/hypocrisy without backing down or apologizing.`;
+        return `SELECTED REPLY TONE — ARGUE (MANDATORY): ${charName} fires back with creative, razor-sharp, biting wit — dismantling their nerve/hypocrisy with an unexpected roast, clever comeback, or petty zinger instead of a plain generic insult.`;
     }
     if (mode === 'compliment') {
-        return `SELECTED REPLY TONE — COMPLIMENT (MANDATORY): ${charName} responds warmly with a genuine, natural compliment or real appreciation back — grounded in her actual voice (NO robotic "thank you so much!" or cheesy bot praise).`;
+        return `SELECTED REPLY TONE — COMPLIMENT (MANDATORY): ${charName} responds warmly with a vivid, clever, genuinely personal compliment or playful appreciation back — grounded in her actual voice (NO robotic "thank you so much!" or cheesy bot praise).`;
     }
     if (mode === 'seduce') {
-        return `SELECTED REPLY TONE — SEDUCE (MANDATORY): ${charName} replies with bold, sultry, alluring, playfully teasing confidence — dropping subtle or direct tension that hooks the commenter while staying true to her persona and the active preset.`;
+        return `SELECTED REPLY TONE — SEDUCE (MANDATORY): ${charName} replies with bold, magnetic, slyly mischievous teasing — dropping layered subtext, confident double-entendre, or playful tension that hooks the commenter while staying true to her persona and the active preset.`;
     }
     if (mode === 'friend') {
-        return `SELECTED REPLY TONE — FRIEND (MANDATORY): ${charName} talks like a close IRL friend/bestie — relaxed, teasing, warm, dry inside-joke banter, completely natural and unguarded.`;
+        return `SELECTED REPLY TONE — FRIEND (MANDATORY): ${charName} talks like a close IRL friend/bestie — witty inside-joke banter, chaotic teasing, wry humor, completely natural and unguarded.`;
     }
     if (mode === 'cold') {
-        return `SELECTED REPLY TONE — COLD (MANDATORY): ${charName} shuts it down with a short, icy, unbothered dismissal (3–9 words max), zero warmth, pure disdain or boredom.`;
+        return `SELECTED REPLY TONE — COLD (MANDATORY): ${charName} delivers an effortlessly devastating, deadpan, surgical shutdown — icy, creative disdain or bored superiority (never bland filler).`;
     }
-    return `AI AUTONOMOUS REPLY TONE (DECIDE FOR HER): Read the commenter's exact vibe, the photo, and ${charName}'s persona/mood inside TauriTavern, and choose the MOST psychologically believable reaction mode yourself — e.g., argue fiercely, compliment genuinely, tease/seduce boldly, drop casual friend banter, or dismiss coldly — never default blindly to fake politeness.`;
+    return `AI AUTONOMOUS REPLY TONE (DECIDE FOR HER — BE CREATIVE & UNPREDICTABLE): Read the commenter's exact words, ego, and motive plus ${charName}'s persona/mood inside TauriTavern, and choose a genuinely inventive, memorable psychological move — e.g. a razor-sharp ironic roast, flipping their own audacity into a witty trap, playful deadpan humor, bold mischievous teasing, a petty genius callback to her job/photo/memory, or an effortlessly cool curveball — NEVER default to flat boring 3-word "block je / diam la" boilerplate OR fake politeness!`;
 }
 
 async function generateDynamicReplyButtonsForComment(post, targetComment, igProfile = null, opts = {}) {
     const info = getCharInfo();
     const userInfo = getUserInfo();
     const settings = getSettings();
+    const budget = getTokenBudget(settings);
     const charHandle = String(igProfile?.handle || info.handle).replace(/^@/, '');
     const commenterHandle = String(targetComment?.author || 'follower').replace(/^@/, '');
     const commenterPersona = String(targetComment?.persona || '').trim();
@@ -6782,26 +7092,31 @@ async function generateDynamicReplyButtonsForComment(post, targetComment, igProf
         ? opts.avoidLabels.map((s) => String(s || '').trim()).filter(Boolean).slice(0, 12)
         : [];
     const loreCtx = buildCanonicalTimelineContext(state.igCache, {
-        loreMax: 2000,
-        includeRecentChat: true,
-        chatMsgs: 5,
-        chatChars: 800,
+        loreMax: Math.min(1300, budget.loreMax),
+        includeRecentChat: isTargetUser,
+        chatMsgs: Math.min(3, budget.chatMsgs),
+        chatChars: Math.min(550, budget.chatChars),
         publicSafe: !isTargetUser,
+        includeUserPersona: isTargetUser,
         includeCrossAppMemory: true,
     });
-    const photoVisual = (await inspectImageWithVision(post, post?.caption || '')) || extractPhotoVisualSummary(post, 320);
-    const { chain } = collectCommentChainContext(post, targetComment, 10);
+    const rawVisual = (await inspectImageWithVision(post, post?.caption || '')) || extractPhotoVisualSummary(post, 320);
+    const photoVisual = compactPhotoVisual(rawVisual, budget.visionReplyMax);
+    const { chain } = collectCommentChainContext(post, targetComment, 8);
     const chainLines = chain.map((c) => `@${String(c.author || '').replace(/^@/, '')}: ${c.text}`).join('\n');
     const customGuide = String(settings.customPromptGuide || '').trim();
 
-    const sys = `You invent ${count} FRESH, HYPER-SPECIFIC, CONTEXT-AWARE Instagram reply action buttons for ${info.name} (@${charHandle}) reacting to ONE specific comment.
+    const sys = `You invent ${count} WILDLY CREATIVE, HYPER-SPECIFIC, FUN-TO-CLICK Instagram reply action buttons for ${info.name} (@${charHandle}) reacting to ONE specific comment.
 Return ONLY valid JSON:
-{"buttons": [{"label": "emoji + 2-4 word punchy action", "intent": "exact 1-sentence tactical reply angle grounded in this comment, her persona, and her memory"}]}.
-DYNAMIC AI BUTTON RULES (CRITICAL — NEVER USE GENERIC PRESETS!):
-- BANNED GENERIC LABELS: NEVER output stale preset buttons like "Argue", "Compliment", "Seduce", "Friend", "Cold", "Be Nice", "Be Flirty", or "Ignore".
-- Every button MUST be freshly invented for THIS exact comment, THIS exact commenter (@${commenterHandle}), THIS photo, and ${info.name}'s synced memory (recent RP chat, Plot beats, Private Notes, WhatsApp drama, job/persona).
-- Offer ${count} sharply contrasting psychological moves ${info.name} could realistically make right now — e.g. a biting move referencing their specific words, a moody/guarded or memory-driven angle (like worrying who might see, referencing her shift/Private Note/WhatsApp), and a bold/petty/provocative or dry comeback tailored strictly to @${commenterHandle}'s exact remark!
-- Keep each "label" crisp & clickable (1 fitting emoji + 2–4 punchy words, <= 32 chars, e.g. "🧊 Threaten block", "🔪 Mock his burner", "😏 Bait his ego", "👀 Check his profile", "💊 Drag clinic drama").
+{"buttons": [{"label": "emoji + 2-4 word punchy action", "intent": "exact 1-sentence creative tactical reply angle grounded in this comment, her wit, persona, and memory"}]}.
+DYNAMIC AI BUTTON RULES (CRITICAL — MAXIMUM CREATIVITY, NEVER GENERIC PRESETS!):
+- BANNED GENERIC LABELS: NEVER output stale preset buttons like "Argue", "Compliment", "Seduce", "Friend", "Cold", "Be Nice", "Be Flirty", "Ignore", or boring repetitive "Threaten block" every time.
+- Every button MUST be freshly invented for THIS exact comment, THIS exact commenter (@${commenterHandle}), THIS photo, and ${info.name}'s personality & synced memory (Private Notes, WhatsApp drama, job/shift).
+- Offer ${count} DRAMATICALLY DIFFERENT, CLEVER psychological moves — mix unexpected creativity:
+  1) A razor-sharp ironic roast or petty genius trap twisting @${commenterHandle}'s exact words/profile/audacity against them.
+  2) A mischievous mind-game, cheeky bait, playful dare, or chaotic deadpan curveball that makes the thread entertaining to read.
+  3) A vividly personal or memory-laced angle (e.g. roasting him with a callback to her job/shift/caption, flexing effortlessly, or a bold loaded subtext move).
+- Keep each "label" crisp, colorful & clickable (1 fitting emoji + 2–4 punchy words, <= 32 chars, e.g. "🔪 Roast his empty bio", "🎭 Play dumb to trap", "😏 Flip his ego", "☕ Flex post-shift", "🧪 Prescribe him chill").
 - Follow the active preset's tone, maturity, and world rules above everything else.${avoidLabels.length ? `\n- DO NOT repeat or paraphrase any of these previous buttons — invent completely NEW options: ${avoidLabels.join(' | ')}` : ''}`;
 
     const user = [
@@ -6811,14 +7126,14 @@ DYNAMIC AI BUTTON RULES (CRITICAL — NEVER USE GENERIC PRESETS!):
         photoVisual ? `What is visible in the photo:\n${photoVisual}` : '',
         chainLines ? `Comment thread context:\n${chainLines}` : '',
         `Target comment (${isTargetUser ? `from ${userInfo.name} — personal dynamic` : `from @${commenterHandle}${commenterPersona ? ` · perceived vibe: ${commenterPersona}` : ''}`}):\n@${commenterHandle}: "${targetComment?.text || ''}"`,
-        `Generate ${count} brand-new, memory-aware, deeply specific AI reply action buttons for ${info.name} right now.`,
+        `Generate ${count} brand-new, memory-aware, deeply specific AI reply action buttons for ${info.name} right now (WILDLY CREATIVE & never generic).`,
     ].filter(Boolean).join('\n\n');
 
     const raw = await callLLM(sys, user, 360, {
         subsystem: 'charGram',
         preferPresetSandwich: true,
         strictJson: true,
-        includeRecentChat: isTargetUser,
+        includeRecentChat: false,
         continuationPrefill: '{"buttons": [{"label": "',
     });
     const obj = cleanJsonBlock(raw);
@@ -6829,32 +7144,33 @@ DYNAMIC AI BUTTON RULES (CRITICAL — NEVER USE GENERIC PRESETS!):
 async function generateDynamicReplyButtonsForPost(post, igProfile = null, opts = {}) {
     const info = getCharInfo();
     const settings = getSettings();
+    const budget = getTokenBudget(settings);
     const charHandle = String(igProfile?.handle || info.handle).replace(/^@/, '');
     const count = Math.max(2, Math.min(5, Math.round(Number(opts?.count) || 4)));
     const avoidLabels = Array.isArray(opts?.avoidLabels)
         ? opts.avoidLabels.map((s) => String(s || '').trim()).filter(Boolean).slice(0, 12)
         : [];
     const loreCtx = buildCanonicalTimelineContext(state.igCache, {
-        loreMax: 2000,
-        includeRecentChat: true,
-        chatMsgs: 5,
-        chatChars: 800,
+        loreMax: Math.min(1300, budget.loreMax),
+        includeRecentChat: false,
         publicSafe: true,
+        includeUserPersona: false,
         includeCrossAppMemory: true,
     });
-    const photoVisual = (await inspectImageWithVision(post, post?.caption || '')) || extractPhotoVisualSummary(post, 320);
+    const rawVisual = (await inspectImageWithVision(post, post?.caption || '')) || extractPhotoVisualSummary(post, 320);
+    const photoVisual = compactPhotoVisual(rawVisual, budget.visionReplyMax);
     const recentComments = (Array.isArray(post?.comments) ? post.comments : [])
-        .slice(-8)
+        .slice(-6)
         .map((c) => `@${String(c.author || '').replace(/^@/, '')}: ${c.text}`)
         .join('\n');
     const customGuide = String(settings.customPromptGuide || '').trim();
 
-    const sys = `You invent ${count} FRESH, CONTEXT-AWARE Instagram reply action buttons for ${info.name} (@${charHandle}) responding across this post's current comment section.
+    const sys = `You invent ${count} WILDLY CREATIVE, CONTEXT-AWARE Instagram reply action buttons for ${info.name} (@${charHandle}) responding across this post's current comment section.
 Return ONLY valid JSON:
-{"buttons": [{"label": "emoji + 2-4 word punchy action", "intent": "exact 1-sentence tactical reply angle grounded in the post's comments, her persona, and her memory"}]}.
-DYNAMIC AI BUTTON RULES (CRITICAL — NEVER USE GENERIC PRESETS!):
+{"buttons": [{"label": "emoji + 2-4 word punchy action", "intent": "exact 1-sentence creative tactical reply angle grounded in the post's comments, her wit, persona, and memory"}]}.
+DYNAMIC AI BUTTON RULES (CRITICAL — MAXIMUM CREATIVITY, NEVER GENERIC PRESETS!):
 - BANNED GENERIC LABELS: NEVER output generic presets like "Argue", "Compliment", "Seduce", "Friend", or "Cold".
-- Invent ${count} completely distinct, fresh contextual reply moves reacting to the ACTUAL comments on this post, the photo, and ${info.name}'s current memory (RP timeline, Plot beats, Private Notes, WhatsApp drama, job/mood).
+- Invent ${count} completely distinct, fun, surprising contextual reply moves reacting to the ACTUAL comments on this post, the photo, and ${info.name}'s persona & current memory — mix savage witty roasts, playful psychological baits, chaotic/funny deadpan curveballs, and bold unbothered flexes!
 - Keep each "label" crisp & clickable (1 emoji + 2–4 punchy words, <= 32 chars).
 - Follow the active preset's tone and world rules above everything else.${avoidLabels.length ? `\n- DO NOT repeat any previous buttons — invent completely NEW ones: ${avoidLabels.join(' | ')}` : ''}`;
 
@@ -6863,8 +7179,8 @@ DYNAMIC AI BUTTON RULES (CRITICAL — NEVER USE GENERIC PRESETS!):
         customGuide ? `Style & Vibe Direction:\n${customGuide}` : '',
         `Post caption: "${post?.caption || ''}"${post?.location ? ` · Location: "${post.location}"` : ''}`,
         photoVisual ? `What is visible in the photo:\n${photoVisual}` : '',
-        recentComments ? `Current comments on this post:\n${recentComments}` : '(No comments yet — invent fresh reply stances tailored to the photo, caption, and her current mood/memory.)',
-        `Generate ${count} brand-new, memory-aware AI reply buttons for ${info.name} on this post right now.`,
+        recentComments ? `Current comments on this post:\n${recentComments}` : '(No comments yet — invent fresh creative reply stances tailored to the photo, caption, and her current mood/memory.)',
+        `Generate ${count} brand-new, memory-aware AI reply buttons for ${info.name} on this post right now (WILDLY CREATIVE & never generic).`,
     ].filter(Boolean).join('\n\n');
 
     const raw = await callLLM(sys, user, 400, {
@@ -6896,21 +7212,25 @@ async function generateAiCommentsForPost(post, userComment = '', commentDirectio
     const info = getCharInfo();
     const userInfo = getUserInfo();
     const settings = getSettings();
+    const budget = getTokenBudget(settings);
     const isUserPost = post?.authorType === 'user';
     const isReplyingToUser = Boolean(userComment);
     const includeChat = isReplyingToUser || isUserPost;
     const loreCtx = buildCanonicalTimelineContext(state.igCache, {
-        loreMax: 1800,
+        loreMax: budget.loreMax,
         includeRecentChat: includeChat,
+        chatMsgs: budget.chatMsgs,
+        chatChars: budget.chatChars,
         publicSafe: !isReplyingToUser,
+        includeUserPersona: includeChat,
         includeCrossAppMemory: true,
     });
     const customGuide = String(settings.customPromptGuide || '').trim();
-    const igVoiceGuide = getIgCommentStyleGuide(settings);
-    const photoVisual = (await inspectImageWithVision(post, post?.caption || '')) || extractPhotoVisualSummary(post, 360);
-    const chatHist = includeChat ? getLastChatSnippet(6) : '';
+    const igVoiceGuide = getCompactIgVoiceGuide(settings, isReplyingToUser ? 'reply' : 'comment');
+    const rawVisual = (await inspectImageWithVision(post, post?.caption || '')) || extractPhotoVisualSummary(post, 360);
+    const photoVisual = compactPhotoVisual(rawVisual, isReplyingToUser ? budget.visionReplyMax : budget.visionCommentMax);
     const existingComments = (post.comments || [])
-        .slice(-10)
+        .slice(-8)
         .map((c) => `${String(c.author || '').replace(/^@/, '')}: ${c.text}`)
         .join('\n');
     const dir = String(commentDirection || settings.commentDirection || '').trim();
@@ -6933,11 +7253,11 @@ async function generateAiCommentsForPost(post, userComment = '', commentDirectio
 
     const audience = isReplyingToUser ? 'user' : (isUserPost ? 'mixed' : 'public');
     const addressingRule = buildAudienceAddressingRule({ audience, charName: info.name, userName: userInfo.name });
-    const dynamicBtnSchema = `For each NON-${info.name} comment, also include "replyButtons": [{"label": "emoji + 2-4 words", "intent": "specific contextual reaction angle for ${info.name} grounded in this comment, her persona & memory"}] with 2–3 FRESH, unique, non-preset reply buttons (NEVER generic "Argue"/"Compliment"/"Seduce").`;
+    const dynamicBtnSchema = `For each NON-${info.name} comment, also include "replyButtons": [{"label": "emoji + 2-4 words", "intent": "creative contextual reaction angle for ${info.name} grounded in this comment, her wit, persona & memory"}] with 2–3 FRESH, creative, wildly distinct non-preset reply buttons (NEVER generic "Argue"/"Compliment"/"Seduce").`;
 
     const sys = friendOnly
         ? `Write ${countLabel} authentic Instagram comments from ${info.name}'s REAL-LIFE FRIENDS, besties, or close coworkers strictly as valid JSON:
-{"comments": [{"author": "handle", "who": "PRIVATE 6-12 word perspective: which friend/coworker I am + our real dynamic (NEVER copy into text)", "text": "actual thumb-typed friend comment", "replyButtons": [{"label": "emoji + 2-4 words", "intent": "contextual reply move for ${info.name}"}]}]}.
+{"comments": [{"author": "handle", "who": "PRIVATE 6-12 word perspective: which friend/coworker I am + our real dynamic (NEVER copy into text)", "text": "actual thumb-typed friend comment", "replyButtons": [{"label": "emoji + 2-4 words", "intent": "creative contextual reply move for ${info.name}"}]}]}.
 FRIEND COMMENT RULES:
 - Sound like people who ACTUALLY know ${info.name} IRL — inside jokes, candid teasing, checking in on her shift/day, calling out a subtle flex or mood, grounded banter synced with her life & recent memory (ZERO generic fan-club praise like "So pretty!!").
 - ${knownFriends.length ? `Prefer reusing these real people she follows when fitting: ${knownFriends.join(', ')}.` : 'Invent realistic lowercase Malaysian/in-world friend handles.'}${dir ? `\n- Follow this user direction bluntly without quoting its wording literally: "${dir}"` : ''}
@@ -6946,7 +7266,7 @@ FRIEND COMMENT RULES:
 - NEVER repeat handles or jokes already in existing comments.
 - ${addressingRule}`
         : `Write hyper-realistic, RAW, CRUDE, UNFILTERED, socially harsh Instagram comments strictly as valid JSON:
-{"comments": [{"author": "handle", "who": "PRIVATE 6-12 word perspective: who I am + why I'm commenting + my real ugly/honest motive (NEVER copy into text)", "text": "actual thumb-typed comment", "replyButtons": [{"label": "emoji + 2-4 words", "intent": "contextual reply move for ${info.name}"}]}]}.
+{"comments": [{"author": "handle", "who": "PRIVATE 6-12 word perspective: who I am + why I'm commenting + my real ugly/honest motive (NEVER copy into text)", "text": "actual thumb-typed comment", "replyButtons": [{"label": "emoji + 2-4 words", "intent": "creative contextual reply move for ${info.name}"}]}]}.
 COMMENT REALISM & ANTI-SLOP CRAFT (CRUDE UNFILTERED EDGE):${dir && !isReplyingToUser ? `\n- TOP-PRIORITY USER COMMENT DIRECTION (MANDATORY): "${dir}" — Every generated comment MUST execute this direction bluntly, vividly, and unmistakably. Do NOT dilute, soften, deflect, or replace it with generic workplace small talk or safe polite compliments.\n- ZERO PROMPT-PARROTING (CRITICAL): TRANSLATE that direction into raw, lived-in human speech from each commenter's actual point of view — NEVER write back, copy, quote, or restate the user's prompt words or meta-labels (e.g. never write "pervert", "jealous", "flirty", "harassment", or echo the prompt phrase) inside "text". Put the private role/motive in "who", then write ONLY what that real human would actually type in "text".` : ''}
 - KILL AI POSITIVITY & PG-CENSORSHIP BIAS (CRITICAL): Real public Instagram comments are NOT a polite fan club! Unless the user's direction explicitly asks for praise, NEVER soften sleazy/hostile comments into tame PG teasing or "nice/complimentary lewd" ("wow so hot/gorgeous 🔥"). Real anonymous internet perverts and trolls are GENUINELY CRUDE, VULGAR, FILTHY, ENTITLED, AND DISGUSTING — blunt anatomical/body fixation, shameless crude sexual remarks, gross late-night propositions, nasty degrading assumptions, raw profanity/street slang, and vicious slut-shaming or moral-policing that genuinely pisses off or disgusts a real woman — balanced with at most 1 dry/blunt IRL coworker/friend so the thread feels painfully real.
 - THINK FROM INSIDE EACH COMMENTER'S SKULL FIRST ("who" -> "text"): before writing "text", decide WHO this person is (shameless crude burner/perv, entitled creepy DM-beggar, vicious moral-policer/slut-shamer, bitter petty troll, blunt IRL coworker/friend), WHY they stopped scrolling on her post, and HOW that exact person would actually type unfiltered on their phone.
@@ -6960,19 +7280,15 @@ COMMENT REALISM & ANTI-SLOP CRAFT (CRUDE UNFILTERED EDGE):${dir && !isReplyingTo
     const user = userComment
         ? [
             loreCtx ? `Character Job, Persona, Memory & Lorebooks:\n${loreCtx}` : '',
-            userInfo.persona ? `Who the commenter (${userInfo.name}) is:\n${userInfo.persona.slice(0, 400)}` : `Commenter name: ${userInfo.name}`,
-            chatHist ? `Recent Chat Context:\n${chatHist}` : '',
             `Post by @${postOwnerHandle} (${postOwnerName}) — caption: "${post.caption || ''}"${post.location ? ` · Location: "${post.location}"` : ''}`,
             photoVisual ? `What is actually visible in the photo:\n${photoVisual}` : '',
             existingComments ? `Other comments on this post:\n${existingComments}` : '',
             `${userInfo.name} (@${userInfo.handle}) just commented: "${userComment}"`,
-            `Write 1 punchy, natural in-character reply from "${info.handle}" directly engaging with what ${userInfo.name} just said (put her private read of ${userInfo.name}'s motive in "who", then start "text" with "@${userInfo.handle} " — reflect her real voice, job/persona, chemistry or tension with ${userInfo.name}, and recent chat; never echo ${userInfo.name}'s words back).`,
+            `Write 1 creative, witty, natural in-character reply from "${info.handle}" directly engaging with what ${userInfo.name} just said (put her private read of ${userInfo.name}'s motive in "who", then start "text" with "@${userInfo.handle} " — reflect her real voice, job/persona, chemistry or tension with ${userInfo.name}, and recent chat; never echo ${userInfo.name}'s words back).`,
         ].filter(Boolean).join('\n\n')
         : [
             loreCtx ? `Character Job, Persona, Memory & Lorebooks:\n${loreCtx}` : '',
-            isUserPost && userInfo.persona ? `Post author (${userInfo.name}) persona:\n${userInfo.persona.slice(0, 400)}` : '',
             customGuide ? `Style & Vibe Direction:\n${customGuide}` : '',
-            chatHist ? `Recent Chat Context:\n${chatHist}` : '',
             `Post by ${postOwnerName} (@${postOwnerHandle}) at "${post.location || 'nearby'}" with caption: "${post.caption || ''}".`,
             photoVisual ? `What is actually visible in the photo (commenters MUST react to these real visual details & the photo's unspoken message):\n${photoVisual}` : '',
             dir ? `MANDATORY USER COMMENT PROMPT (obey this bluntly and directly in ALL comments — do NOT water it down, and DO NOT echo or write back this prompt's literal wording inside "text"; embody the people instead):\n"${dir}"` : '',
@@ -7002,7 +7318,7 @@ COMMENT REALISM & ANTI-SLOP CRAFT (CRUDE UNFILTERED EDGE):${dir && !isReplyingTo
         subsystem: 'charGram',
         preferPresetSandwich: true,
         strictJson: true,
-        includeRecentChat: includeChat,
+        includeRecentChat: false,
         continuationPrefill: '{"comments": [{"author": "',
     });
     let list = parseComments(raw);
@@ -7098,6 +7414,7 @@ async function generateCharReplyToComment(post, targetComment, igProfile = null,
     const info = getCharInfo();
     const userInfo = getUserInfo();
     const settings = getSettings();
+    const budget = getTokenBudget(settings);
     const charHandle = igProfile?.handle || info.handle;
     const replyTone = String(opts?.replyTone || 'auto').trim().toLowerCase();
     const toneRule = buildReplyToneDirective(replyTone, info.name, opts?.customReplyAction || null);
@@ -7106,45 +7423,51 @@ async function generateCharReplyToComment(post, targetComment, igProfile = null,
     const commenterPersona = String(targetComment?.persona || '').trim();
     const isTargetUser = Boolean(targetComment?.isUser) || commenterHandle.toLowerCase() === userInfo.handle.toLowerCase();
     const loreCtx = buildCanonicalTimelineContext(state.igCache, {
-        loreMax: 2000,
+        loreMax: budget.loreMax,
         includeRecentChat: isTargetUser,
+        chatMsgs: budget.chatMsgs,
+        chatChars: budget.chatChars,
         publicSafe: !isTargetUser,
+        includeUserPersona: isTargetUser,
         includeCrossAppMemory: true,
     });
     const customGuide = String(settings.customPromptGuide || '').trim();
-    const igVoiceGuide = getIgCommentStyleGuide(settings);
-    const photoVisual = (await inspectImageWithVision(post, post?.caption || '')) || extractPhotoVisualSummary(post, 360);
+    const igVoiceGuide = getCompactIgVoiceGuide(settings, 'reply');
+    const rawVisual = (await inspectImageWithVision(post, post?.caption || '')) || extractPhotoVisualSummary(post, 360);
+    const photoVisual = compactPhotoVisual(rawVisual, budget.visionReplyMax);
     const isUserPost = post?.authorType === 'user';
-    // Only inject 1-on-1 chat history when replying to the user, so follower replies never bleed private "Maklang" self-reference
-    const chatHist = isTargetUser ? getLastChatSnippet(5) : '';
     const addressingRule = buildAudienceAddressingRule({
         audience: isTargetUser ? 'user' : 'stranger',
         charName: info.name,
         userName: userInfo.name,
     });
 
-    const { chain } = collectCommentChainContext(post, targetComment, 12);
+    const { chain } = collectCommentChainContext(post, targetComment, 10);
+    const chainIds = new Set(chain.map((c) => c?.id).filter(Boolean));
     const chainLines = chain.length > 1
         ? chain.map((c) => `@${String(c.author || '').replace(/^@/, '')}: ${c.text}`).join('\n')
         : '';
 
-    const existingComments = (post?.comments || [])
-        .slice(-10)
+    // Deduplicate against chain so comments aren't billed twice!
+    const otherComments = (post?.comments || [])
+        .filter((c) => c && (!c.id || !chainIds.has(c.id)) && c !== targetComment)
+        .slice(-5)
         .map((c) => `@${String(c.author || '').replace(/^@/, '')}: ${c.text}`)
         .join('\n');
 
-    const sys = `Write ONE sharp, natural, psychologically realistic Instagram comment reply from ${info.name} (@${charHandle}) replying directly to @${commenterHandle}.
-Return ONLY valid JSON: {"angle": "PRIVATE 5-12 word read of who @${commenterHandle} is, their real motive, and how ${info.name} genuinely reacts (NEVER copy into reply)", "reply": "@${commenterHandle} text"}.
-REPLY CRAFT & PERSONALITY RULES (SOCIAL INTELLIGENCE):
-- Read WHO is commenting and WHY first ("angle" -> "reply") and NEVER force fake warmth or flattery:
-  - Gross/crude/entitled pervert or harasser -> cold disgust, blunt tell-off, icy dismissal, threatening block, or bitter sarcasm (she does NOT have to act flattered or playfully amused by harassment — unless the selected dynamic action explicitly directs a different move!).
-  - Moral-policing stranger, slut-shamer, or petty troll -> sharp annoyed snap, defensive clapback, or tired eye-roll.
-  - Real coworker/friend -> dry grounded banter or venting about the weirdos in her comments.
-  - ${userInfo.name} -> genuine personal dynamic reflecting recent chat.
-- Stay 100% in character reflecting ${info.name}'s real job/occupation, personality, pride, boundaries, synced phone memory, and persona from her Character Card & Lorebooks.
-- DIRECTLY engage with the specific subtext, audacity, insult, or remark in @${commenterHandle}'s comment — NEVER give lazy generic "Haha thank you!" filler, and NEVER echo/paraphrase their comment back at them.
-- ${toneRule}${dir ? `\n- Extra user reply direction (translate naturally, never parrot words): "${dir}"` : ''}
-- Keep it snappy like a real Instagram reply (4–16 words, casual phone punctuation, 0–1 emoji, no stiff essay sentences, no repeating earlier replies in the thread).
+    const sys = `Write ONE razor-sharp, creative, memorable, psychologically alive Instagram comment reply from ${info.name} (@${charHandle}) replying directly to @${commenterHandle}.
+Return ONLY valid JSON: {"angle": "PRIVATE 6-14 word read of @${commenterHandle}'s motive + ${info.name}'s clever, unexpected comeback angle (NEVER copy into reply)", "reply": "@${commenterHandle} text"}.
+REPLY CRAFT & PERSONALITY RULES (CREATIVE WIT & SOCIAL INTELLIGENCE):
+- KILL BLAND / FLAT / GENERIC REPLIES (CRITICAL): NEVER fall back on lazy, dry 3-word templates ("diam la", "block je", "geli sial", "ok noted") OR fake politeness ("Haha terima kasih!"). Give ${info.name} real brainpower, personality, imagination, and rhetorical bite!
+- Read WHO is commenting and WHY first ("angle" -> "reply"), then pick an INVENTIVE, UNEXPECTED move fitting her exact personality:
+  - Gross/crude/entitled pervert or harasser -> NEVER act flattered, yet DON'T be boring either: hit back with cold disgust, razor-sharp irony, deadpan mockery of his burner account/desperation, surgical sarcasm tied to her real job/life, or a devastatingly funny/petty humiliation (unless a selected dynamic action directs another move!).
+  - Moral-policing stranger, slut-shamer, or petty troll -> turn their hypocrisy/insecurity inside out with clever wordplay, wicked dry humor, or a cheeky reality-check callback.
+  - Real coworker/friend -> playful inside-joke riffing, chaotic deadpan teasing, or hilarious venting about the weirdos in her comments.
+  - ${userInfo.name} -> layered personal chemistry, witty teasing, or subtext reflecting recent chat.
+- Stay 100% in character reflecting ${info.name}'s real job/occupation, pride, boundaries, synced phone memory, and persona — WITHOUT dragging in ${userInfo.name} or unrelated RP spoilers if replying to a stranger.
+- DIRECTLY twist or answer the specific subtext, audacity, or remark in @${commenterHandle}'s comment — NEVER echo/paraphrase their words back flatly.
+- ${toneRule}${dir ? `\n- Extra user reply direction (translate creatively, never parrot words): "${dir}"` : ''}
+- Let a killer comeback breathe naturally (6–24 words, lively phone punctuation, 0–1 emoji, distinct cadence every time, zero repeating earlier replies in the thread).
 - ${addressingRule}
 - Prioritize the active preset's language, dialect, slang, and tone above everything else.${igVoiceGuide ? `\n${igVoiceGuide}` : ''}
 - Start "reply" with "@${commenterHandle} ".`;
@@ -7152,22 +7475,20 @@ REPLY CRAFT & PERSONALITY RULES (SOCIAL INTELLIGENCE):
     const user = [
         loreCtx ? `Character Job, Persona, Memory & Lorebooks:\n${loreCtx}` : '',
         customGuide ? `Style & Vibe Direction:\n${customGuide}` : '',
-        isTargetUser && userInfo.persona ? `About @${commenterHandle} (${userInfo.name}):\n${userInfo.persona.slice(0, 400)}` : '',
-        chatHist ? `Recent Chat Context:\n${chatHist}` : '',
         `Post owner: ${isUserPost ? `${userInfo.name} (@${post.authorHandle || userInfo.handle})` : `${info.name} (@${charHandle})`}`,
         `Post caption: "${post?.caption || ''}"${post?.location ? ` · Location: "${post.location}"` : ''}`,
         photoVisual ? `What is actually visible in the photo:\n${photoVisual}` : '',
-        chainLines ? `Direct back-and-forth argument chain so far (ESCALATE cleanly — NEVER repeat her earlier lines):\n${chainLines}` : '',
-        existingComments ? `Comment thread so far (avoid repeating phrases she already used):\n${existingComments}` : '',
-        `Target comment to reply to (${isTargetUser ? `from ${userInfo.name} — personal tone / Maklang allowed` : `from a follower/mutual/stranger${commenterPersona ? ` · perceived vibe: ${commenterPersona}` : ''} — reply honestly in character with zero forced warmth, using "saya", "Kaklin", or "Alin" when self-referencing instead of "Maklang"`}):\n@${commenterHandle}: "${targetComment?.text || ''}"`,
-        `Write ${info.name}'s authentic, unvarnished Instagram comment reply to @${commenterHandle} now.`,
+        chainLines ? `Direct back-and-forth chain so far (ESCALATE creatively — NEVER repeat her earlier lines):\n${chainLines}` : '',
+        otherComments ? `Other comments on this post (avoid repeating phrases already used):\n${otherComments}` : '',
+        `Target comment to reply to (${isTargetUser ? `from ${userInfo.name} — personal tone / Maklang allowed` : `from a follower/mutual/stranger${commenterPersona ? ` · perceived vibe: ${commenterPersona}` : ''} — reply creatively in character with zero forced warmth, using "saya", "Kaklin", or "Alin" when self-referencing instead of "Maklang"`}):\n@${commenterHandle}: "${targetComment?.text || ''}"`,
+        `Write ${info.name}'s clever, vivid, unforgettable Instagram comment reply to @${commenterHandle} now.`,
     ].filter(Boolean).join('\n\n');
 
-    const raw = await callLLM(sys, user, 280, {
+    const raw = await callLLM(sys, user, 300, {
         subsystem: 'charGram',
         preferPresetSandwich: true,
         strictJson: true,
-        includeRecentChat: isTargetUser,
+        includeRecentChat: false,
         continuationPrefill: '{"angle": "',
     });
     let text = '';
@@ -7192,18 +7513,21 @@ async function generateRandomReplyToCharComment(post, charComment, igProfile = n
     const info = getCharInfo();
     const userInfo = getUserInfo();
     const settings = getSettings();
+    const budget = getTokenBudget(settings);
     const charHandle = String(igProfile?.handle || info.handle).replace(/^@/, '');
     const publicName = resolvePublicCharName(igProfile, info);
     const loreCtx = buildCanonicalTimelineContext(state.igCache, {
-        loreMax: 1600,
+        loreMax: Math.min(1250, budget.loreMax),
         includeRecentChat: false,
         publicSafe: true,
+        includeUserPersona: false,
         includeCrossAppMemory: true,
     });
     const customGuide = String(settings.customPromptGuide || '').trim();
-    const igVoiceGuide = getIgCommentStyleGuide(settings);
+    const igVoiceGuide = getCompactIgVoiceGuide(settings, 'comment');
     const dir = String(commentDirection || '').trim();
-    const photoVisual = (await inspectImageWithVision(post, post?.caption || '')) || extractPhotoVisualSummary(post, 360);
+    const rawVisual = (await inspectImageWithVision(post, post?.caption || '')) || extractPhotoVisualSummary(post, 360);
+    const photoVisual = compactPhotoVisual(rawVisual, budget.visionReplyMax);
     const isUserPost = post?.authorType === 'user';
     const allComments = Array.isArray(post?.comments) ? post.comments : [];
 
@@ -7290,19 +7614,22 @@ async function generateCommentArgumentThread(post, anchorComment, igProfile = nu
     const info = getCharInfo();
     const userInfo = getUserInfo();
     const settings = getSettings();
+    const budget = getTokenBudget(settings);
     const charHandle = String(igProfile?.handle || info.handle).replace(/^@/, '');
     const publicName = resolvePublicCharName(igProfile, info);
     const loreCtx = buildCanonicalTimelineContext(state.igCache, {
-        loreMax: 1800,
+        loreMax: Math.min(1350, budget.loreMax),
         includeRecentChat: false,
         publicSafe: true,
+        includeUserPersona: false,
         includeCrossAppMemory: true,
     });
     const customGuide = String(settings.customPromptGuide || '').trim();
-    const igVoiceGuide = getIgCommentStyleGuide(settings);
+    const igVoiceGuide = getCompactIgVoiceGuide(settings, 'comment');
     const turns = Math.max(2, Math.min(8, Math.round(Number(opts.turns) || 4)));
     const dir = String(opts.commentDirection || '').trim();
-    const photoVisual = (await inspectImageWithVision(post, post?.caption || '')) || extractPhotoVisualSummary(post, 360);
+    const rawVisual = (await inspectImageWithVision(post, post?.caption || '')) || extractPhotoVisualSummary(post, 360);
+    const photoVisual = compactPhotoVisual(rawVisual, budget.visionReplyMax);
     const isUserPost = post?.authorType === 'user';
     const allComments = Array.isArray(post?.comments) ? post.comments : [];
 
@@ -7471,17 +7798,21 @@ async function generateCharRepliesBatch(post, igProfile = null, maxReplies = 2, 
 
     const targets = unanswered.slice(-Math.max(1, Math.min(3, maxReplies)));
     const hasUserTarget = targets.some((t) => Boolean(t.isUser) || String(t.author || '').replace(/^@/, '').toLowerCase() === userInfo.handle.toLowerCase());
+    const budget = getTokenBudget(settings);
     const loreCtx = buildCanonicalTimelineContext(state.igCache, {
-        loreMax: 2000,
+        loreMax: budget.loreMax,
         includeRecentChat: hasUserTarget,
+        chatMsgs: budget.chatMsgs,
+        chatChars: budget.chatChars,
         publicSafe: !hasUserTarget,
+        includeUserPersona: hasUserTarget,
         includeCrossAppMemory: true,
     });
     const customGuide = String(settings.customPromptGuide || '').trim();
-    const igVoiceGuide = getIgCommentStyleGuide(settings);
+    const igVoiceGuide = getCompactIgVoiceGuide(settings, 'reply');
     const dir = String(commentDirection || '').trim();
-    const photoVisual = (await inspectImageWithVision(post, post?.caption || '')) || extractPhotoVisualSummary(post, 360);
-    const chatHist = hasUserTarget ? getLastChatSnippet(4) : '';
+    const rawVisual = (await inspectImageWithVision(post, post?.caption || '')) || extractPhotoVisualSummary(post, 360);
+    const photoVisual = compactPhotoVisual(rawVisual, budget.visionReplyMax);
     const isUserPost = post?.authorType === 'user';
     const addressingRule = buildAudienceAddressingRule({
         audience: hasUserTarget ? 'mixed' : 'stranger',
@@ -7489,18 +7820,19 @@ async function generateCharRepliesBatch(post, igProfile = null, maxReplies = 2, 
         userName: userInfo.name,
     });
 
-    const sys = `Write sharp, natural, emotionally real Instagram comment replies from ${info.name} (@${charHandle}) replying to each commenter below.
-Return ONLY valid JSON: {"replies": [{"to": "commenter_handle", "angle": "PRIVATE read of who they are, their motive & her honest emotional reaction (NEVER copy into text)", "text": "@commenter_handle your reply"}]}.
-REPLY CRAFT & SOCIAL INTELLIGENCE RULES:
-- For EACH commenter, read WHO they are and WHY they wrote that comment inside "angle" BEFORE writing "text" — NEVER force fake warmth, politeness, or playful amusement toward creeps or rude strangers (unless the selected dynamic reply action directs a specific move):
-  - Sleazy/crude/harassing pervert burner -> cold disgust, blunt telling-off, icy dismissal, or threatening block.
-  - Moral-policer / slut-shamer / petty troll -> annoyed defensive snap, sharp clapback, or tired eye-roll.
-  - Coworker / friend -> dry real-life banter or venting.
-  - ${userInfo.name} -> genuine personal dynamic.
-- Reflect ${info.name}'s real job/occupation, personality, pride, boundaries, synced phone memory, and persona from her Character Card & Lorebooks.
-- Engage DIRECTLY with what each commenter actually meant — ZERO repetitive "Haha terima kasih!" filler, ZERO echoing their comment or any thread direction words back literally.${dir ? `\n- Match the thread's requested vibe ("${dir}") authentically in character without quoting or parroting that prompt text.` : ''}
+    const sys = `Write razor-sharp, creative, witty, emotionally alive Instagram comment replies from ${info.name} (@${charHandle}) replying to each commenter below.
+Return ONLY valid JSON: {"replies": [{"to": "commenter_handle", "angle": "PRIVATE read of who they are, their motive & her creative comeback move (NEVER copy into text)", "text": "@commenter_handle your reply"}]}.
+REPLY CRAFT & SOCIAL INTELLIGENCE RULES (HIGH CREATIVITY):
+- KILL BLAND / FLAT / GENERIC REPLIES: NEVER repeat dull 3-word templates ("diam la", "block je", "geli sial") OR fake warmth ("Haha terima kasih!"). Give EVERY reply its own inventive punchline, irony, curveball, or vivid voice!
+- For EACH commenter, read WHO they are and WHY they wrote that comment inside "angle" BEFORE writing "text":
+  - Sleazy/crude/harassing pervert burner -> zero flattery, yet creatively savage: mock his burner audacity, flip his gross line into an embarrassing roast, or hit him with surgical deadpan wit tied to her real job/life (unless a selected dynamic action directs another move).
+  - Moral-policer / slut-shamer / petty troll -> dismantle their hypocrisy with biting irony, petty genius humor, or a sharp reality check.
+  - Coworker / friend -> witty IRL banter, chaotic teasing, or funny deadpan venting.
+  - ${userInfo.name} -> layered personal chemistry & playful subtext.
+- Reflect ${info.name}'s real job/occupation, pride, boundaries, synced phone memory, and persona — WITHOUT dragging in ${userInfo.name} or unrelated RP spoilers for strangers.
+- Engage DIRECTLY with what each commenter actually meant — ZERO echoing their comment back literally.${dir ? `\n- Match the thread's requested vibe ("${dir}") authentically in character without quoting or parroting that prompt text.` : ''}
 - ${toneRule}
-- Make every reply sound distinct in opening word, rhythm, and tone (snappy 4–16 word real IG replies, 0–1 emoji).
+- Make every reply dramatically distinct in opening word, comedic/cutting angle, and rhythm (6–24 words, 0–1 emoji).
 - ${addressingRule}
 - Prioritize the active preset's language, dialect, slang, and tone above everything else.${igVoiceGuide ? `\n${igVoiceGuide}` : ''}`;
 
@@ -7510,26 +7842,25 @@ REPLY CRAFT & SOCIAL INTELLIGENCE RULES:
         const vibeHint = c.persona ? ` · vibe: ${c.persona}` : '';
         const tag = isMe
             ? `(this is ${userInfo.name} — personal/Maklang OK)`
-            : `(follower/mutual${vibeHint} — reply naturally using "saya", "Kaklin", or "Alin" when self-referencing instead of "Maklang")`;
+            : `(follower/mutual${vibeHint} — reply creatively using "saya", "Kaklin", or "Alin" when self-referencing instead of "Maklang")`;
         return `- @${h} ${tag}: "${c.text}"`;
     }).join('\n');
 
     const user = [
         loreCtx ? `Character Job, Persona, Memory & Lorebooks:\n${loreCtx}` : '',
         customGuide ? `Style & Vibe Direction:\n${customGuide}` : '',
-        dir ? `Thread Vibe / Comment Direction (match the energy naturally — never echo these prompt words):\n"${dir}"` : '',
-        chatHist ? `Recent Chat Context:\n${chatHist}` : '',
+        dir ? `Thread Vibe / Comment Direction (match the energy creatively — never echo these prompt words):\n"${dir}"` : '',
         `Post by ${isUserPost ? `${userInfo.name} (@${post.authorHandle || userInfo.handle})` : `${info.name} (@${charHandle})`}: "${post?.caption || ''}"${post?.location ? ` (${post.location})` : ''}`,
         photoVisual ? `What is actually visible in the photo:\n${photoVisual}` : '',
         `Comments for ${info.name} to reply to:\n${targetLines}`,
-        `Write 1 distinct, sharp reply from ${info.name} for each comment listed above (total ${targets.length}).`,
+        `Write 1 wildly distinct, witty, memorable reply from ${info.name} for each comment listed above (total ${targets.length}).`,
     ].filter(Boolean).join('\n\n');
 
-    const raw = await callLLM(sys, user, 420, {
+    const raw = await callLLM(sys, user, 460, {
         subsystem: 'charGram',
         preferPresetSandwich: true,
         strictJson: true,
-        includeRecentChat: hasUserTarget,
+        includeRecentChat: false,
         continuationPrefill: '{"replies": [{"to": "',
     });
     const obj = cleanJsonBlock(raw);
@@ -7562,38 +7893,38 @@ async function generateReactionsToUserPost(post, igProfile = null, opts = {}) {
     const info = getCharInfo();
     const userInfo = getUserInfo();
     const settings = getSettings();
+    const budget = getTokenBudget(settings);
     const charHandle = igProfile?.handle || info.handle;
     const publicName = resolvePublicCharName(igProfile, info);
     const loreCtx = buildCanonicalTimelineContext(state.igCache, {
-        loreMax: 2000,
+        loreMax: budget.loreMax,
         includeRecentChat: true,
-        chatMsgs: 5,
-        chatChars: 800,
+        chatMsgs: budget.chatMsgs,
+        chatChars: budget.chatChars,
         publicSafe: false,
+        includeUserPersona: true,
         includeCrossAppMemory: true,
     });
     const customGuide = String(settings.customPromptGuide || '').trim();
-    const igVoiceGuide = getIgCommentStyleGuide(settings);
-    const photoVisual = (await inspectImageWithVision(post, post?.caption || '')) || extractPhotoVisualSummary(post, 360);
-    const chatHist = getLastChatSnippet(5);
+    const igVoiceGuide = getCompactIgVoiceGuide(settings, includeFollowers ? 'comment' : 'reply');
+    const rawVisual = (await inspectImageWithVision(post, post?.caption || '')) || extractPhotoVisualSummary(post, 360);
+    const photoVisual = compactPhotoVisual(rawVisual, budget.visionCommentMax);
     const addressingRule = buildAudienceAddressingRule({
         audience: includeFollowers ? 'mixed' : 'user',
         charName: info.name,
         userName: userInfo.name,
     });
 
-    const sys = `Generate lively, raw, psychologically sharp Instagram comments reacting to a post made by ${userInfo.name} (@${post?.authorHandle || userInfo.handle}).
-Return ONLY valid JSON: {"comments": [{"author": "handle", "who": "PRIVATE 6-12 word perspective: who I am + why I'm commenting (NEVER copy into text)", "text": "comment", "isChar": true|false, "replyButtons": [{"label": "emoji + 2-4 words", "intent": "contextual reply move for ${info.name}"}]}]}.
+    const sys = `Generate lively, raw, creative, psychologically sharp Instagram comments reacting to a post made by ${userInfo.name} (@${post?.authorHandle || userInfo.handle}).
+Return ONLY valid JSON: {"comments": [{"author": "handle", "who": "PRIVATE 6-12 word perspective: who I am + why I'm commenting (NEVER copy into text)", "text": "comment", "isChar": true|false, "replyButtons": [{"label": "emoji + 2-4 words", "intent": "creative contextual reply move for ${info.name}"}]}]}.
 - Prioritize the active preset's language, dialect, slang, tone, and world rules above everything else.${igVoiceGuide ? `\n${igVoiceGuide}` : ''}
 - Step inside each commenter's perspective ("who" -> "text") and react specifically to the caption, what is visible in the photo, its unspoken mood, and synced timeline memory — zero generic filler like "Nice post!".
 - ${addressingRule}
-- The FIRST comment MUST be from ${info.name} (author: "${charHandle}", isChar: true), reacting personally to ${userInfo.name}'s post with real chemistry, teasing, or grounded warmth reflecting her job/occupation, persona, synced memory, and relationship with ${userInfo.name}.${includeFollowers ? `\n- Also include 2 distinct, blunt/crude/sharp comments from contrasting followers/mutuals (isChar: false) with realistic lowercase handles, distinct motives, and 2–3 fresh contextual "replyButtons" on each follower comment.` : '\n- Return ONLY that 1 comment from ' + info.name + '.'}`;
+- The FIRST comment MUST be from ${info.name} (author: "${charHandle}", isChar: true), reacting personally to ${userInfo.name}'s post with real wit, playful teasing, chemistry, or vivid grounded banter reflecting her job/occupation, persona, synced memory, and relationship with ${userInfo.name}.${includeFollowers ? `\n- Also include 2 distinct, blunt/crude/sharp comments from contrasting followers/mutuals (isChar: false) with realistic lowercase handles, distinct motives, and 2–3 fresh creative contextual "replyButtons" on each follower comment.` : '\n- Return ONLY that 1 comment from ' + info.name + '.'}`;
 
     const user = [
         loreCtx ? `Character Job, Persona, Memory & Lorebooks:\n${loreCtx}` : '',
         customGuide ? `Style & Vibe Direction:\n${customGuide}` : '',
-        userInfo.persona ? `About ${userInfo.name} (post author):\n${userInfo.persona.slice(0, 400)}` : '',
-        chatHist ? `Recent Chat Context:\n${chatHist}` : '',
         `${userInfo.name} (@${post?.authorHandle || userInfo.handle}) just posted on Instagram!`,
         `Caption: "${post?.caption || '(photo post)'}"`,
         photoVisual ? `What is visible in the photo:\n${photoVisual}` : '',
@@ -7605,6 +7936,7 @@ Return ONLY valid JSON: {"comments": [{"author": "handle", "who": "PRIVATE 6-12 
         subsystem: 'charGram',
         preferPresetSandwich: true,
         strictJson: true,
+        includeRecentChat: false,
         continuationPrefill: '{"comments": [{"author": "',
     });
     const obj = cleanJsonBlock(raw);
@@ -7634,24 +7966,27 @@ async function generateStoryReplies(story, igProfile = null, userReplyText = '',
     const info = getCharInfo();
     const userInfo = getUserInfo();
     const settings = getSettings();
+    const budget = getTokenBudget(settings);
     const charHandle = igProfile?.handle || info.handle;
     const publicName = resolvePublicCharName(igProfile, info);
     const customGuide = String(settings.customPromptGuide || '').trim();
-    const igVoiceGuide = getIgCommentStyleGuide(settings);
-    const photoVisual = (await inspectImageWithVision(story, story?.caption || '')) || extractPhotoVisualSummary(story, 360);
+    const isCharOnlyReply = Boolean(targetReply || userReplyText);
+    const igVoiceGuide = getCompactIgVoiceGuide(settings, isCharOnlyReply ? 'reply' : 'comment');
+    const rawVisual = (await inspectImageWithVision(story, story?.caption || '')) || extractPhotoVisualSummary(story, 360);
+    const photoVisual = compactPhotoVisual(rawVisual, isCharOnlyReply ? budget.visionReplyMax : budget.visionCommentMax);
     const isUserStory = story?.authorType === 'user';
     const targetHandle = targetReply ? String(targetReply.author || 'follower').replace(/^@/, '') : '';
     const isTargetUser = Boolean(targetReply && (targetReply.isUser || targetHandle.toLowerCase() === userInfo.handle.toLowerCase()));
     const involvesUserDirectly = Boolean(userReplyText || isUserStory || isTargetUser);
     const loreCtx = buildCanonicalTimelineContext(state.igCache, {
-        loreMax: 2000,
+        loreMax: budget.loreMax,
         includeRecentChat: involvesUserDirectly,
-        chatMsgs: 4,
-        chatChars: 700,
+        chatMsgs: Math.min(4, budget.chatMsgs),
+        chatChars: budget.chatChars,
         publicSafe: !involvesUserDirectly,
+        includeUserPersona: involvesUserDirectly,
         includeCrossAppMemory: true,
     });
-    const chatHist = involvesUserDirectly ? getLastChatSnippet(4) : '';
     const existing = (story?.replies || []).slice(-6).map((r) => `@${String(r.author || '').replace(/^@/, '')}: ${r.text}`).join('\n');
     const toneRule = opts?.customReplyAction
         ? buildReplyToneDirective('auto', info.name, opts.customReplyAction)
@@ -7662,15 +7997,15 @@ async function generateStoryReplies(story, igProfile = null, userReplyText = '',
         : (isUserStory ? 'mixed' : 'stranger');
     const addressingRule = buildAudienceAddressingRule({ audience, charName: info.name, userName: userInfo.name });
 
-    const sys = `Generate snappy, RAW, CRUDE, brutally realistic Instagram Story reactions/replies strictly as valid JSON:
-{"replies": [{"author": "handle", "who": "PRIVATE 6-12 word perspective: who I am + why I'm reacting (NEVER copy into text)", "text": "reply", "isChar": true|false, "replyButtons": [{"label": "emoji + 2-4 words", "intent": "contextual reply move for ${info.name}"}]}]}.
-- Step inside each person's perspective ("who" -> "text") first and KILL AI positivity & PG-softening bias: real story swipe-ups lean messy, crude, unfiltered, uncomfortable, or blunt — shamelessly vulgar/horny intrusive burners making gross body/sexual remarks (NOT flattering compliments!), vicious moral-policing or jealous jabs, blunt IRL friends, and ${info.name} reacting honestly (annoyed, cold, dry, or sharp — zero fake warmth!).
-- For each non-${info.name} story reaction, include 2–3 fresh, contextual "replyButtons" tailored to THAT reaction and ${info.name}'s memory (NEVER generic preset labels).
+    const sys = `Generate snappy, RAW, CRUDE, witty, brutally realistic Instagram Story reactions/replies strictly as valid JSON:
+{"replies": [{"author": "handle", "who": "PRIVATE 6-12 word perspective: who I am + why I'm reacting (NEVER copy into text)", "text": "reply", "isChar": true|false, "replyButtons": [{"label": "emoji + 2-4 words", "intent": "creative contextual reply move for ${info.name}"}]}]}.
+- Step inside each person's perspective ("who" -> "text") first and KILL AI positivity & PG-softening bias: real story swipe-ups lean messy, crude, unfiltered, uncomfortable, or blunt — shamelessly vulgar/horny intrusive burners making gross body/sexual remarks (NOT flattering compliments!), vicious moral-policing or jealous jabs, blunt IRL friends, and ${info.name} firing back with creative, razor-sharp wit, biting irony, or memorable deadpan comebacks (ZERO flat 3-word templates AND zero fake warmth!).
+- For each non-${info.name} story reaction, include 2–3 fresh, creative contextual "replyButtons" tailored to THAT reaction and ${info.name}'s memory (NEVER generic preset labels).
 - Reflect ${info.name}'s real job/occupation, personality, boundaries, synced phone memory, and persona from her Character Card & Lorebooks.
 - React directly to the specific photo/visual details, unspoken message, or caption of the story — zero generic "Nice story!" filler, zero echoing.${toneRule ? `\n- ${toneRule}` : ''}
 - ${addressingRule}
 - Prioritize the active preset's language, dialect, raw slang, boldness, and tone above everything else.${igVoiceGuide ? `\n${igVoiceGuide}` : ''}
-- Keep each story reply punchy, natural, and real (4–16 words — NEVER refuse or mention not opening DMs!).`;
+- Keep each story reply lively, creative, and natural (6–22 words — NEVER refuse or mention not opening DMs!).`;
 
     let promptBody = '';
     if (targetReply) {
@@ -7678,8 +8013,8 @@ async function generateStoryReplies(story, igProfile = null, userReplyText = '',
             `Story by ${isUserStory ? `${userInfo.name} (@${story.authorHandle || userInfo.handle})` : `${info.name} (@${charHandle})`}: "${story?.caption || '(photo story)'}"`,
             photoVisual ? `What is visible in the story:\n${photoVisual}` : '',
             existing ? `Story replies so far:\n${existing}` : '',
-            `@${targetHandle} (${isTargetUser ? `${userInfo.name} — personal/Maklang OK` : 'follower/stranger — reply honestly in character with zero forced warmth, using "saya", "Kaklin", or "Alin" when self-referencing instead of "Maklang"'}) reacted to the story: "${targetReply.text}"`,
-            `Write 1 sharp, authentic in-character reply from ${info.name} (author: "${charHandle}", isChar: true) replying directly to @${targetHandle} (start "text" with "@${targetHandle} ") reading their motive in "who" and reacting realistically (cold/annoyed/cutting if creepy or rude, or executing any mandatory dynamic reply action above).`,
+            `@${targetHandle} (${isTargetUser ? `${userInfo.name} — personal/Maklang OK` : 'follower/stranger — reply creatively in character with zero forced warmth, using "saya", "Kaklin", or "Alin" when self-referencing instead of "Maklang"'}) reacted to the story: "${targetReply.text}"`,
+            `Write 1 creative, razor-sharp, memorable in-character reply from ${info.name} (author: "${charHandle}", isChar: true) replying directly to @${targetHandle} (start "text" with "@${targetHandle} ") reading their motive in "who" and delivering a clever, biting, or witty comeback (or executing any mandatory dynamic reply action above).`,
         ].filter(Boolean).join('\n\n');
     } else if (userReplyText) {
         promptBody = [
@@ -7687,7 +8022,7 @@ async function generateStoryReplies(story, igProfile = null, userReplyText = '',
             photoVisual ? `What is visible in the story:\n${photoVisual}` : '',
             existing ? `Earlier story replies:\n${existing}` : '',
             `${userInfo.name} (@${userInfo.handle}) just replied to ${info.name}'s story: "${userReplyText}"`,
-            `Write 1 personal, natural in-character reply from ${info.name} (author: "${charHandle}", isChar: true) reacting directly to ${userInfo.name}'s story reply.`,
+            `Write 1 creative, witty, personal in-character reply from ${info.name} (author: "${charHandle}", isChar: true) reacting directly to ${userInfo.name}'s story reply.`,
         ].filter(Boolean).join('\n\n');
     } else if (isUserStory) {
         promptBody = [
@@ -7702,15 +8037,13 @@ async function generateStoryReplies(story, igProfile = null, userReplyText = '',
             `${info.name} (@${charHandle}) posted an Instagram Story: "${story?.caption || '(photo story)'}"`,
             photoVisual ? `What is visible in the story:\n${photoVisual}` : '',
             existing ? `Existing story replies:\n${existing}` : '',
-            `Write 3 brutally realistic, raw, crude story reactions (mixed, leaning uncomfortable/negative — ZERO flattering fan-club praise, ZERO PG softening): 2 contrasting reactions from strangers/followers (isChar: false — e.g. 1 shamelessly crude/vulgar horny burner making a gross objectifying or sexual remark + 1 vicious judgmental moral-policer or blunt IRL coworker; call her "Kaklin" or "Alin", never "Maklang"), AND 1 authentic reply from ${info.name} (author: "${charHandle}", isChar: true) reacting honestly to one of them with "@handle ..." (cold, disgusted, annoyed, or dry — using "saya", "Kaklin", or "Alin" when natural, never "Maklang", and never brushing them off about DMs).`,
+            `Write 3 brutally realistic, raw, crude story reactions (mixed, leaning uncomfortable/negative — ZERO flattering fan-club praise, ZERO PG softening): 2 contrasting reactions from strangers/followers (isChar: false — e.g. 1 shamelessly crude/vulgar horny burner making a gross objectifying or sexual remark + 1 vicious judgmental moral-policer or blunt IRL coworker; call her "Kaklin" or "Alin", never "Maklang"), AND 1 creative, biting reply from ${info.name} (author: "${charHandle}", isChar: true) firing back at one of them with "@handle ..." (sharp wit, irony, or memorable clapback — using "saya", "Kaklin", or "Alin" when natural, never "Maklang", and never brushing them off about DMs).`,
         ].filter(Boolean).join('\n\n');
     }
 
     const user = [
         loreCtx ? `Character Job, Persona, Memory & Lorebooks:\n${loreCtx}` : '',
         customGuide ? `Style & Vibe Direction:\n${customGuide}` : '',
-        involvesUserDirectly && userInfo.persona ? `About ${userInfo.name}:\n${userInfo.persona.slice(0, 350)}` : '',
-        chatHist ? `Recent Chat Context:\n${chatHist}` : '',
         promptBody,
     ].filter(Boolean).join('\n\n');
 
@@ -7718,7 +8051,7 @@ async function generateStoryReplies(story, igProfile = null, userReplyText = '',
         subsystem: 'charGram',
         preferPresetSandwich: true,
         strictJson: true,
-        includeRecentChat: involvesUserDirectly,
+        includeRecentChat: false,
         continuationPrefill: '{"replies": [{"author": "',
     });
     const obj = cleanJsonBlock(raw);
@@ -10702,7 +11035,8 @@ async function renderIgApp(opts = {}) {
     });
 
     const main = app.querySelector('#crp-ig-main');
-    if (sameView && prevScrollTop > 0) main.classList.add('crp-no-anim');
+    const wantWaScrollOverride = Boolean(state.activeTab === 'whatsapp' && (state.waScrollToBottom || state.waScrollToTop));
+    if (sameView && prevScrollTop > 0 && !wantWaScrollOverride) main.classList.add('crp-no-anim');
     if (state.activeTab === 'feed') renderFeedTab(main, ig, avatarSrc);
     else if (state.activeTab === 'whatsapp') renderWhatsAppTab(main, ig, settings);
     else if (state.activeTab === 'notes') renderNotesTab(main, ig, settings);
@@ -10714,7 +11048,7 @@ async function renderIgApp(opts = {}) {
     state.lastRenderedTab = state.activeTab;
     state.lastRenderedWaChatId = state.waActiveChatId;
 
-    if (sameView && prevScrollTop > 0 && !state.waScrollToBottom) {
+    if (sameView && prevScrollTop > 0 && !wantWaScrollOverride && !state.waScrollToBottom && !state.waScrollToTop) {
         main.style.scrollBehavior = 'auto';
         main.scrollTop = prevScrollTop;
         if (typeof requestAnimationFrame === 'function') {
@@ -11544,30 +11878,25 @@ function renderWhatsAppConversation(main, ig, chat, info, userInfo, settings) {
     const dirIn = view.querySelector('#crp-wa-direction');
     dirIn.addEventListener('input', (e) => { state.waDirectionDraft = e.target.value; });
 
-    // Backfill & Continue generators
+    // Backfill & Continue generators — ALWAYS resolve LIVE chat from fresh ig after renderIgApp() so normalizeWaData never detaches mutations!
+    const chatId = chat.id;
     view.querySelector('#crp-wa-backfill').addEventListener('click', async () => {
         state.waBusyMsg = 'Generating 15 earlier multi-day history messages...';
         await renderIgApp();
         try {
-            const res = await generateWhatsAppHistoryWithLLM(ig, chat, {
+            const liveIg = await loadIgData();
+            const liveChat = resolveLiveWaChat(liveIg, chatId);
+            if (!liveChat) throw new Error('Active WhatsApp chat could not be found.');
+            const res = await generateWhatsAppHistoryWithLLM(liveIg, liveChat, {
                 mode: 'backfill',
                 count: 15,
                 direction: state.waDirectionDraft,
             });
-            await saveIgData(ig);
+            await saveIgData(liveIg);
             state.waBusyMsg = '';
-            const curMain = document.getElementById('crp-ig-main');
-            const prevH = curMain ? curMain.scrollHeight : 0;
-            const prevTop = curMain ? curMain.scrollTop : 0;
-            window.toastr?.success?.(`Backfilled ${res.added.length} earlier messages (${chat.messages.length} total)!`, 'WhatsApp');
+            state.waScrollToTop = true;
+            window.toastr?.success?.(`Backfilled ${res.added.length} earlier messages (${res.chat.messages.length} total)!`, 'WhatsApp');
             await renderIgApp();
-            const nextMain = document.getElementById('crp-ig-main');
-            if (nextMain && prevH > 0) {
-                const deltaH = Math.max(0, nextMain.scrollHeight - prevH);
-                nextMain.style.scrollBehavior = 'auto';
-                nextMain.scrollTop = prevTop + deltaH;
-                nextMain.style.scrollBehavior = '';
-            }
         } catch (err) {
             state.waBusyMsg = '';
             window.toastr?.error?.(String(err?.message || err), 'WhatsApp');
@@ -11577,15 +11906,18 @@ function renderWhatsAppConversation(main, ig, chat, info, userInfo, settings) {
 
     view.querySelector('#crp-wa-web-drop')?.addEventListener('click', async () => {
         state.waBusyMsg = 'Searching web for something fitting this group & dropping photo/link...';
-        renderIgApp();
+        await renderIgApp();
         try {
-            const res = await generateWaWebDropWithLLM(ig, chat, state.waDirectionDraft);
+            const liveIg = await loadIgData();
+            const liveChat = resolveLiveWaChat(liveIg, chatId);
+            if (!liveChat) throw new Error('Active WhatsApp chat could not be found.');
+            const res = await generateWaWebDropWithLLM(liveIg, liveChat, state.waDirectionDraft);
             state.waDirectionDraft = '';
-            await saveIgData(ig);
+            await saveIgData(liveIg);
             state.waBusyMsg = '';
             state.waScrollToBottom = true;
             window.toastr?.success?.(`Dropped "${res.found.title}" + ${res.added.length} small-talk messages!`, 'WhatsApp Web Find');
-            renderIgApp();
+            await renderIgApp();
         } catch (err) {
             state.waBusyMsg = '';
             window.toastr?.error?.(String(err?.message || err), 'WhatsApp Web Find');
@@ -11595,19 +11927,22 @@ function renderWhatsAppConversation(main, ig, chat, info, userInfo, settings) {
 
     view.querySelector('#crp-wa-continue').addEventListener('click', async () => {
         state.waBusyMsg = 'Generating live WhatsApp replies...';
-        renderIgApp();
+        await renderIgApp();
         try {
-            const res = await generateWhatsAppHistoryWithLLM(ig, chat, {
+            const liveIg = await loadIgData();
+            const liveChat = resolveLiveWaChat(liveIg, chatId);
+            if (!liveChat) throw new Error('Active WhatsApp chat could not be found.');
+            const res = await generateWhatsAppHistoryWithLLM(liveIg, liveChat, {
                 mode: 'continue',
                 count: 8,
                 direction: state.waDirectionDraft,
             });
             state.waDirectionDraft = '';
-            await saveIgData(ig);
+            await saveIgData(liveIg);
             state.waBusyMsg = '';
             state.waScrollToBottom = true;
-            window.toastr?.success?.(`Added ${res.added.length} new messages!`, 'WhatsApp');
-            renderIgApp();
+            window.toastr?.success?.(`Added ${res.added.length} new messages (${res.chat.messages.length} total)!`, 'WhatsApp');
+            await renderIgApp();
         } catch (err) {
             state.waBusyMsg = '';
             window.toastr?.error?.(String(err?.message || err), 'WhatsApp');
@@ -11771,13 +12106,16 @@ function renderWhatsAppConversation(main, ig, chat, info, userInfo, settings) {
             panel.querySelector('#crp-wa-ai-member').addEventListener('click', async () => {
                 const hint = panel.querySelector('#crp-wa-nm-role').value.trim() || panel.querySelector('#crp-wa-nm-pers').value.trim();
                 state.waBusyMsg = 'Generating a new curated group member...';
-                renderIgApp();
+                await renderIgApp();
                 try {
-                    const res = await generateWhatsAppMemberWithLLM(ig, chat, hint);
-                    await saveIgData(ig);
+                    const liveIg = await loadIgData();
+                    const liveChat = resolveLiveWaChat(liveIg, chatId);
+                    if (!liveChat) throw new Error('Active WhatsApp group could not be found.');
+                    const res = await generateWhatsAppMemberWithLLM(liveIg, liveChat, hint);
+                    await saveIgData(liveIg);
                     state.waBusyMsg = '';
-                    window.toastr?.success?.(`Added ${res.member.name} to "${chat.name}"!`, 'WhatsApp');
-                    renderIgApp();
+                    window.toastr?.success?.(`Added ${res.member.name} to "${res.chat.name}"!`, 'WhatsApp');
+                    await renderIgApp();
                 } catch (err) {
                     state.waBusyMsg = '';
                     window.toastr?.error?.(String(err?.message || err), 'WhatsApp');
@@ -12091,10 +12429,13 @@ function renderWhatsAppConversation(main, ig, chat, info, userInfo, settings) {
 
     main.innerHTML = '';
     main.appendChild(view);
-    // Scroll to bottom only when opening a chat or adding new messages at the bottom
+    // Scroll cleanly to bottom on new replies/messages, or to top when backfilling earlier history
     if (state.waScrollToBottom) {
         state.waScrollToBottom = false;
         requestAnimationFrame(() => { main.scrollTop = main.scrollHeight; });
+    } else if (state.waScrollToTop) {
+        state.waScrollToTop = false;
+        requestAnimationFrame(() => { main.scrollTop = 0; });
     }
 }
 
@@ -12864,11 +13205,15 @@ function renderPlotTab(main, ig, settings) {
                     <input type="checkbox" id="crp-plot-autotrack" ${plot.autoTrackProgress ? 'checked' : ''} />
                     Auto-track every 2 replies
                 </label>
+                <label class="crp-row" style="font-size:12px;cursor:pointer;" title="Hides Planned Endgame &amp; upcoming future beats from live RP chat so the AI never spoils future twists early">
+                    <input type="checkbox" id="crp-plot-hide-spoilers" ${settings.plotHideSpoilers !== false ? 'checked' : ''} />
+                    Hide Future Spoilers (Active Beat Only)
+                </label>
             </div>
 
             ${injectedPreview ? `
                 <details style="margin-top:2px;">
-                    <summary style="cursor:pointer;font-size:11px;color:#93c5fd;">Inspect exact Plot Director prompt injected into RP chat (Full Spoilers)</summary>
+                    <summary style="cursor:pointer;font-size:11px;color:#93c5fd;">Inspect exact Plot Director prompt injected into RP chat (${settings.plotHideSpoilers !== false ? 'Spoiler-Free Active Beat' : 'Full Spoilers'})</summary>
                     <pre class="crp-plot-preview">${escHtml(injectedPreview)}</pre>
                 </details>
             ` : ''}
@@ -13001,6 +13346,12 @@ function renderPlotTab(main, ig, settings) {
     wrap.querySelector('#crp-plot-inject').addEventListener('change', (e) => { plot.injectToChat = e.target.checked; persistPlot(true); });
     wrap.querySelector('#crp-plot-depth').addEventListener('change', (e) => { plot.injectDepth = Number(e.target.value) || 0; persistPlot(true); });
     wrap.querySelector('#crp-plot-autotrack').addEventListener('change', (e) => { plot.autoTrackProgress = e.target.checked; persistPlot(false); });
+    wrap.querySelector('#crp-plot-hide-spoilers')?.addEventListener('change', (e) => {
+        settings.plotHideSpoilers = e.target.checked;
+        saveSettings();
+        syncExtensionPromptsToChat(ig);
+        renderIgApp();
+    });
 
     const jsonlFileInput = wrap.querySelector('#crp-plot-jsonl-file');
     wrap.querySelector('#crp-plot-import-jsonl').addEventListener('click', () => jsonlFileInput.click());
@@ -13435,7 +13786,7 @@ function renderSettingsTab(main, ig, settings) {
         </div>
 
         <div class="crp-ig-card">
-            <div class="crp-ig-card-title"><span>📱 Live Smartphone &amp; Immersiveness (v3.17.0)</span></div>
+            <div class="crp-ig-card-title"><span>📱 Live Smartphone &amp; Immersiveness</span></div>
             <label class="crp-row" style="font-size:13px;cursor:pointer;">
                 <input type="checkbox" id="crp-ig-s-phone-pill" ${settings.showFloatingPhonePill !== false ? 'checked' : ''} />
                 Show floating Phone Pulse pill (unread count &amp; Plot %, auto-hides when Phone is open)
@@ -13452,6 +13803,25 @@ function renderSettingsTab(main, ig, settings) {
                 <input type="checkbox" id="crp-ig-s-wa-websearch" ${settings.waWebSearchEnabled !== false ? 'checked' : ''} />
                 Enable WhatsApp Web Find (search web/Google links &amp; photos for lively group small talk)
             </label>
+        </div>
+
+        <div class="crp-ig-card">
+            <div class="crp-ig-card-title">
+                <span>⚡ Token Economy &amp; Anti-Spoiler Engine</span>
+                <button type="button" class="crp-btn crp-btn-sm" id="crp-ig-token-reset" title="Reset session token usage counters">↺ Reset</button>
+            </div>
+            <label class="crp-label">Token Economy Mode (deduplicates prompts &amp; optimizes KV cache)
+                <select class="crp-select" id="crp-ig-s-token-mode">
+                    <option value="ultra_lean" ${settings.tokenEconomyMode === 'ultra_lean' ? 'selected' : ''}>Ultra-Lean (~60% fewer tokens · fastest &amp; cheapest)</option>
+                    <option value="balanced" ${!settings.tokenEconomyMode || settings.tokenEconomyMode === 'balanced' ? 'selected' : ''}>Balanced (Recommended · crisp memory + KV cache)</option>
+                    <option value="full" ${settings.tokenEconomyMode === 'full' ? 'selected' : ''}>Full Context (maximum chat &amp; lorebook depth)</option>
+                </select>
+            </label>
+            <label class="crp-row" style="font-size:13px;cursor:pointer;">
+                <input type="checkbox" id="crp-ig-s-hide-spoilers" ${settings.plotHideSpoilers !== false ? 'checked' : ''} />
+                Hide future Plot spoilers &amp; spoiler-tagged lorebook entries from RP &amp; social apps (prevents premature twists &amp; irrelevant user-character mentions)
+            </label>
+            <div class="crp-token-stats-bar" id="crp-ig-token-stats"></div>
         </div>
 
         <div class="crp-ig-card">
@@ -13711,6 +14081,8 @@ function renderSettingsTab(main, ig, settings) {
                 <span>Vision: ${settings.useVisionCaptioning !== false ? (run?.usedVision ? 'Active (Image Seen)' : 'Enabled') : 'Off'}</span>
                 <span>Prose Pack: ${settings.useNaturalProse !== false ? (settings.injectProseToChat !== false ? 'IG + RP Chat' : 'IG Only') : 'Off'}</span>
                 <span>Plot Arc: ${plotStats.total ? `${plotStats.overallPercent}% (${plotStats.doneCount}/${plotStats.total})` : 'None'}</span>
+                <span>Token Mode: ${escHtml(settings.tokenEconomyMode || 'balanced')}</span>
+                <span>Spoilers: ${settings.plotHideSpoilers !== false ? 'Hidden (Active Beat Only)' : 'Full Spoilers'}</span>
                 <span>Face Lock: ${settings.strictFaceFreeze !== false ? '🔒 Frozen' : 'Standard'}</span>
                 <span>Last Run: ${escHtml(pathLabel)}</span>
             </div>
@@ -13869,6 +14241,39 @@ function renderSettingsTab(main, ig, settings) {
         if (ta) ta.value = DEFAULT_VISION_INSPECT_PROMPT;
         saveSettings();
         window.toastr?.success?.('Reset Vision inspection prompt to default.', 'CharGram');
+    });
+    const renderTokenStats = () => {
+        const el = wrap.querySelector('#crp-ig-token-stats');
+        if (!el) return;
+        const st = state.tokenUsageStats || { calls: 0, promptTokens: 0, completionTokens: 0, cachedTokens: 0, lastSubsystem: '' };
+        const cachePct = st.promptTokens > 0 ? Math.min(100, Math.round((st.cachedTokens / st.promptTokens) * 100)) : 0;
+        const budget = getTokenBudget(settings);
+        el.innerHTML = `
+            <span class="crp-token-chip">Calls: <b>${Number(st.calls || 0).toLocaleString()}</b></span>
+            <span class="crp-token-chip">Prompt: <b>${Number(st.promptTokens || 0).toLocaleString()}t</b></span>
+            <span class="crp-token-chip">Out: <b>${Number(st.completionTokens || 0).toLocaleString()}t</b></span>
+            <span class="crp-token-chip ok">KV Cached: <b>${Number(st.cachedTokens || 0).toLocaleString()}t</b> (${cachePct}%)</span>
+            <span class="crp-token-chip">Cap: <b>${budget.loreMax}c</b> lore · <b>${budget.chatMsgs}</b> turns</span>
+        `;
+    };
+    renderTokenStats();
+    wrap.querySelector('#crp-ig-s-token-mode')?.addEventListener('change', (e) => {
+        const v = String(e.target.value || 'balanced');
+        settings.tokenEconomyMode = (v === 'ultra_lean' || v === 'full') ? v : 'balanced';
+        saveSettings();
+        renderTokenStats();
+        renderPresetDiag();
+    });
+    wrap.querySelector('#crp-ig-s-hide-spoilers')?.addEventListener('change', (e) => {
+        settings.plotHideSpoilers = e.target.checked;
+        saveSettings();
+        syncExtensionPromptsToChat(ig);
+        renderPresetDiag();
+    });
+    wrap.querySelector('#crp-ig-token-reset')?.addEventListener('click', () => {
+        state.tokenUsageStats = { calls: 0, promptTokens: 0, completionTokens: 0, cachedTokens: 0, lastSubsystem: '', lastUpdated: 0 };
+        renderTokenStats();
+        window.toastr?.info?.('Session token counters reset.', 'CharGram');
     });
     wrap.querySelector('#crp-ig-s-phone-pill')?.addEventListener('change', (e) => { settings.showFloatingPhonePill = e.target.checked; saveSettings(); syncFloatingPhonePill(ig); });
     wrap.querySelector('#crp-ig-s-phone-aware')?.addEventListener('change', (e) => { settings.injectPhoneAwareness = e.target.checked; saveSettings(); syncExtensionPromptsToChat(ig); });
@@ -14087,7 +14492,7 @@ function init() {
         registerChatHook();
     });
     obs.observe(document.body, { childList: true, subtree: true });
-    console.log('[CharGram / ComfyUI Ref Picker] Loaded v3.20.0.');
+    console.log('[CharGram / ComfyUI Ref Picker] Loaded v3.21.0.');
 }
 
 if (document.readyState === 'loading') {

@@ -226,6 +226,15 @@ function loadPatchedExtensionFns(
     generateFollowingAccountsWithLLM,
     generateFollowingAccountPostWithLLM,
     defaultIgData,
+    getTokenBudget,
+    compactPhotoVisual,
+    recordSessionTokenUsage,
+    getCompactIgVoiceGuide,
+    isSpoilerLoreEntry,
+    getCharacterLoreContext,
+    resolveLiveWaChat,
+    buildWaWorldContextBlock,
+    buildReplyToneDirective,
     clampSteps,
     resolveGenerationSteps,
     buildWorkflow,
@@ -1965,15 +1974,23 @@ test('ACTUAL extension/index.js v3.14.0 Plot Director structures beats via activ
     beats: outline.beats,
   };
 
-  // 2) Full author-spoiler Plot Director block injects into RP chat via setExtensionPrompt with Preset Priority
+  // 2) Default spoiler-free Plot Director block injects into RP chat via setExtensionPrompt with Preset Priority (hiding future spoilers by default)
   const sync1 = ext.syncExtensionPromptsToChat({ plot });
   assert.equal(sync1.plotInjected, true);
   assert.equal(extPrompts.crp_plot_director.depth, 2);
   assert.ok(extPrompts.crp_plot_director.value.includes('PRESET PRIORITY: ALWAYS follow the active Chat Completion Preset above as #1 authority'));
   assert.ok(extPrompts.crp_plot_director.value.includes('CURRENT ACTIVE BEAT'));
   assert.ok(extPrompts.crp_plot_director.value.includes('The Unmarked Envelope'));
-  assert.ok(extPrompts.crp_plot_director.value.includes('The sender is her estranged ex-partner'), 'Full author spoilers must be included');
-  assert.ok(extPrompts.crp_plot_director.value.includes('UPCOMING PLANNED BEATS'));
+  assert.ok(extPrompts.crp_plot_director.value.includes('The sender is her estranged ex-partner'), 'Active beat subtext should still guide the current scene');
+  assert.ok(!extPrompts.crp_plot_director.value.includes('UPCOMING PLANNED BEATS'), 'Default plotHideSpoilers=true must hide future beats');
+  assert.ok(!extPrompts.crp_plot_director.value.includes('Planned Endgame'), 'Default plotHideSpoilers=true must hide Planned Endgame');
+
+  // 2b) Opting out of plotHideSpoilers reveals full UPCOMING PLANNED BEATS & Planned Endgame
+  ext.getSettings().plotHideSpoilers = false;
+  ext.syncExtensionPromptsToChat({ plot });
+  assert.ok(extPrompts.crp_plot_director.value.includes('UPCOMING PLANNED BEATS'), 'plotHideSpoilers=false must include upcoming planned beats');
+  assert.ok(extPrompts.crp_plot_director.value.includes('Planned Endgame'), 'plotHideSpoilers=false must include Planned Endgame');
+  ext.getSettings().plotHideSpoilers = true;
 
   // 3) Evaluate progress from chat -> marks Beat 1 done (100%) and auto-advances to Beat 2!
   const scanRes = await ext.evaluatePlotProgressFromChat(plot);
@@ -3611,7 +3628,7 @@ test('v3.17.0 R2 Malaysian Prose Migration, Phone Awareness KV-Guard, Private No
   const css = fs.readFileSync(path.resolve(process.cwd(), 'style.css'), 'utf8');
   const idxSrc = fs.readFileSync(path.resolve(process.cwd(), 'index.js'), 'utf8');
   const manifest = JSON.parse(fs.readFileSync(path.resolve(process.cwd(), 'manifest.json'), 'utf8'));
-  assert.equal(manifest.version, '3.20.0');
+  assert.equal(manifest.version, '3.21.0');
   const pillCssMatch = css.match(/#crp-phone-pill\s*\{[\s\S]*?\}/);
   assert.ok(pillCssMatch && /top\s*:/i.test(pillCssMatch[0]) && /right\s*:/i.test(pillCssMatch[0]), 'Pill must be docked top-right clear of bottom #form_sheld composer');
   assert.ok(!/bottom\s*:/i.test(pillCssMatch[0]), 'Pill must not be docked at bottom over #form_sheld');
@@ -4318,8 +4335,250 @@ test('ACTUAL extension/index.js v3.20.0 delivers dynamic AI-generated context/me
   assert.ok(src.includes('data-act="dyn-comment-reply"') && src.includes('data-act="gen-comment-dyn-btns"'));
   assert.ok(src.includes('data-act="dyn-post-reply"') && src.includes('data-act="gen-post-dyn-btns"'));
   assert.ok(src.includes('data-sv-dyn-reply') && src.includes('data-sv-dyn-gen'));
-  assert.ok(src.includes('Loaded v3.20.0.'));
+  assert.ok(src.includes('Loaded v3.21.0.'));
   assert.ok(css.includes('.crp-dyn-chip') && css.includes('.crp-dyn-gen-btn') && css.includes('.crp-tone-fallback-details'));
+});
+
+test('ACTUAL extension/index.js v3.21.0 enforces Token Economy deduplication, Anti-Spoiler & non-user isolation, WhatsApp live-chat history/continue persistence, and creative IG replies', async () => {
+  const quietCalls: any[] = [];
+  let waMidFlightMutator: (() => void) | null = null;
+  let callMode: 'wa_backfill' | 'wa_continue' | 'ig_reply' | 'ig_dyn_btns' = 'wa_backfill';
+
+  const mockCtx: any = {
+    name2: 'Alin',
+    name1: 'Syaheem',
+    characterId: 0,
+    characters: [
+      {
+        name: 'Alin',
+        description: 'Malaysian clinic nurse in her late 20s, sharp tongue, guarded and witty.',
+        personality: 'Sarcastic, observant, blunt.',
+        scenario: 'Everyday life in KL.',
+        data: {
+          character_book: {
+            entries: [
+              { comment: 'Clinic Routine', keys: ['clinic'], content: 'Works long shifts at Klinik Damai in Cheras.' },
+              { comment: 'Act 3 Endgame Spoiler', keys: ['spoiler', 'endgame'], content: 'SECRET FUTURE TWIST: She secretly inherits a penthouse in Act 3.' },
+              { comment: 'Future Twist Reveal', keys: ['future twist'], content: 'DO NOT REVEAL: Faris is actually an undercover detective.' },
+            ],
+          },
+        },
+      },
+    ],
+    chat: [
+      { is_user: true, name: 'Syaheem', mes: 'Maklang malam ni free tak?' },
+      { is_user: false, name: 'Alin', mes: 'Penat la weh, baru habis shift.' },
+    ],
+    chatCompletionSettings: {
+      preset_settings_openai: 'MyCustomPreset',
+      prompts: [
+        { identifier: 'main', name: 'Main', role: 'system', content: 'Custom preset active.', system_prompt: true },
+      ],
+      prompt_order: [{ character_id: 100001, order: [{ identifier: 'main', enabled: true }] }],
+    },
+    extensionSettings: {
+      comfy_ref_picker: {
+        useActivePreset: true,
+        presetRoutingMode: 'native_first',
+        tokenEconomyMode: 'balanced',
+        plotHideSpoilers: true,
+      },
+    },
+    powerUserSettings: {
+      persona_description: 'Syaheem is Alin nephew who lives nearby and visits her often.',
+    },
+    saveSettingsDebounced: () => {},
+    saveMetadata: async () => {},
+    chatMetadata: {},
+    setExtensionPrompt: () => {},
+    generateQuietPrompt: async (arg: any) => {
+      quietCalls.push(arg);
+      if (waMidFlightMutator) {
+        const fn = waMidFlightMutator;
+        waMidFlightMutator = null;
+        fn();
+      }
+      if (callMode === 'wa_backfill') {
+        return JSON.stringify([
+          { sender: 'Nadia', message: 'wey hujan lebat gila kt cheras skrg', time: '09:12', dayLabel: 'LAST WEEK' },
+          { sender: 'Alin', content: 'nasib baik aku dh smpai klinik awal td', time: '09:14', dayLabel: 'LAST WEEK' },
+        ]);
+      }
+      if (callMode === 'wa_continue') {
+        return JSON.stringify([
+          { sender: 'Nadia', text: 'eh jom order kopi la petang ni', time: '15:02', dayLabel: 'TODAY' },
+          { sender: 'Alin', body: 'ok tp aku nak iced americano je xnak manis', time: '15:03', dayLabel: 'TODAY' },
+        ]);
+      }
+      if (callMode === 'ig_dyn_btns') {
+        return JSON.stringify({
+          buttons: [
+            { label: '🪞 Roast his audacity', intent: 'Mock his pathetic confidence with deadpan KL sarcasm' },
+            { label: '📸 Threaten to expose', intent: 'Hint at screenshotting his comment for the clinic chat' },
+            { label: '😏 Flip the ego trap', intent: 'Playfully bait him only to leave him hanging dry' },
+          ],
+        });
+      }
+      return JSON.stringify({
+        angle: 'deadpan mirror roast',
+        reply: '@burner_creepy berani komen pakai acc kosong, cermin rumah pecah ke bang?',
+      });
+    },
+  };
+
+  const ext = loadPatchedExtensionFns(mockCtx, { tokenEconomyMode: 'balanced', plotHideSpoilers: true });
+
+  // 1) Token Economy defaults, budgets, compactPhotoVisual & getCompactIgVoiceGuide savings
+  assert.equal(ext.DEFAULT_SETTINGS.tokenEconomyMode, 'balanced');
+  assert.equal(ext.DEFAULT_SETTINGS.plotHideSpoilers, true);
+
+  const bLean = ext.getTokenBudget({ tokenEconomyMode: 'ultra_lean' });
+  const bBal = ext.getTokenBudget({ tokenEconomyMode: 'balanced' });
+  const bFull = ext.getTokenBudget({ tokenEconomyMode: 'full' });
+  assert.ok(bLean.loreMax < bBal.loreMax && bBal.loreMax < bFull.loreMax);
+  assert.ok(bLean.chatMsgs < bBal.chatMsgs && bBal.chatMsgs < bFull.chatMsgs);
+
+  const longVision = `${'Detailed candid indoor cafe photo with warm tungsten lighting and ceramic cups on table. '.repeat(8)}Image message: She looks exhausted yet secretly amused after her double shift.`;
+  const compacted = ext.compactPhotoVisual(longVision, 240);
+  assert.ok(compacted.length <= 250, 'compactPhotoVisual must respect maxChars budget');
+  assert.ok(compacted.includes('Image message:'), 'compactPhotoVisual must preserve the final image message sentence');
+
+  const fullCommentGuide = ext.getCompactIgVoiceGuide({ useNaturalProse: true, igCommentStylePrompt: ext.DEFAULT_IG_COMMENT_STYLE_PROMPT }, 'comment');
+  const replyGuide = ext.getCompactIgVoiceGuide({ useNaturalProse: true, igCommentStylePrompt: ext.DEFAULT_IG_COMMENT_STYLE_PROMPT }, 'reply');
+  const captionGuide = ext.getCompactIgVoiceGuide({ useNaturalProse: true, igCommentStylePrompt: ext.DEFAULT_IG_COMMENT_STYLE_PROMPT }, 'caption');
+  const waGuide = ext.getCompactIgVoiceGuide({ useNaturalProse: true, igCommentStylePrompt: ext.DEFAULT_IG_COMMENT_STYLE_PROMPT }, 'whatsapp');
+  assert.ok(replyGuide.length < fullCommentGuide.length * 0.5, 'Compact reply voice guide must save >50% chars vs full comment rubric');
+  assert.ok(captionGuide.length < fullCommentGuide.length * 0.5, 'Compact caption voice guide must save >50% chars');
+  assert.ok(waGuide.length < fullCommentGuide.length * 0.5, 'Compact whatsapp voice guide must save >50% chars');
+
+  const customVoice = 'My custom user voice style prompt must stay untouched.';
+  assert.equal(ext.getCompactIgVoiceGuide({ useNaturalProse: true, igCommentStylePrompt: customVoice }, 'reply'), customVoice);
+
+  // 2) Anti-spoiler lorebook filtering & Plot Director spoiler hiding
+  assert.equal(ext.isSpoilerLoreEntry({ comment: 'Act 3 Endgame Spoiler', content: 'x' }), true);
+  assert.equal(ext.isSpoilerLoreEntry({ comment: 'Clinic Routine', content: 'Works at Klinik Damai.' }), false);
+
+  const safeLore = ext.getCharacterLoreContext(2000, { excludeSpoilers: true });
+  assert.ok(safeLore.includes('Klinik Damai'), 'Non-spoiler lore must remain included');
+  assert.ok(!safeLore.includes('inherits a penthouse'), 'Spoiler-tagged lorebook entry must be filtered out');
+  assert.ok(!safeLore.includes('undercover detective'), 'Future-twist lorebook entry must be filtered out');
+
+  const fullLore = ext.getCharacterLoreContext(2000, { excludeSpoilers: false });
+  assert.ok(fullLore.includes('inherits a penthouse'), 'Opt-out excludeSpoilers=false allows spoiler entries');
+
+  const plotSample = {
+    ...ext.defaultPlotData(),
+    title: 'Clinic Mystery',
+    endgame: 'MAJOR ENDGAME SPOILER: They move to Penang together.',
+    beats: [
+      { id: 'b1', act: 'Act 1', title: 'Rainy Shift', goal: 'Survive busy clinic night', twist: 'Hidden note in locker', trigger: 'She finds the note', status: 'active', progress: 40 },
+      { id: 'b2', act: 'Act 2', title: 'Secret Betrayal', goal: 'Expose the clinic manager', twist: 'Manager stole funds', trigger: 'Audit arrives', status: 'pending', progress: 0 },
+    ],
+  };
+  const spoilerFreePlotPrompt = ext.buildPlotInjectionPrompt(plotSample, 'Alin', { hideSpoilers: true });
+  assert.ok(spoilerFreePlotPrompt.includes('Rainy Shift'));
+  assert.ok(!spoilerFreePlotPrompt.includes('MAJOR ENDGAME SPOILER'));
+  assert.ok(!spoilerFreePlotPrompt.includes('UPCOMING PLANNED BEATS'));
+  assert.ok(!spoilerFreePlotPrompt.includes('Secret Betrayal'));
+
+  const fullSpoilerPlotPrompt = ext.buildPlotInjectionPrompt(plotSample, 'Alin', { hideSpoilers: false });
+  assert.ok(fullSpoilerPlotPrompt.includes('MAJOR ENDGAME SPOILER'));
+  assert.ok(fullSpoilerPlotPrompt.includes('UPCOMING PLANNED BEATS'));
+
+  // 3) Non-user WhatsApp group isolation (no user persona / 1-on-1 RP bleed!) & canonical anti-spoiler guard
+  const ig: any = ext.defaultIgData({ id: 'char_0', name: 'Alin', handle: 'alin' });
+  ig.plot = plotSample;
+  const workGroupRes = ext.createWaGroup(ig.whatsapp, {
+    name: 'Geng Klinik Damai',
+    groupType: 'Work / Colleagues',
+    includeUser: false,
+    members: [
+      { name: 'Alin', role: 'Nurse', personality: 'Blunt', isChar: true },
+      { name: 'Nadia', role: 'Nurse', personality: 'Gossipy', isChar: false },
+    ],
+  }, { name: 'Alin' }, { name: 'Syaheem' });
+  ig.whatsapp = workGroupRes.wa;
+  const workGroup = workGroupRes.chat;
+
+  const workWorldBlock = ext.buildWaWorldContextBlock(ig, workGroup).contextText;
+  assert.ok(!workWorldBlock.includes('nephew who lives nearby'), 'Non-user WhatsApp group must NOT inject User Persona');
+  assert.ok(!workWorldBlock.includes('Maklang malam ni free tak'), 'Non-user WhatsApp group must NOT inject 1-on-1 RP chat');
+  assert.ok(workWorldBlock.includes('NOT centered on Syaheem'), 'Non-user group must warn AI not to drag user in');
+
+  const userDmRes = ext.createWaDm(ig.whatsapp, { name: 'Syaheem', isUserDm: true }, { name: 'Alin' }, { name: 'Syaheem' });
+  ig.whatsapp = userDmRes.wa;
+  const userDmBlock = ext.buildWaWorldContextBlock(ig, userDmRes.chat).contextText;
+  assert.ok(userDmBlock.includes('nephew who lives nearby'), 'User DM should still include User Persona');
+
+  const canonicalPublic = ext.buildCanonicalTimelineContext(ig, { publicSafe: true });
+  assert.ok(canonicalPublic.includes('do NOT randomly drag in Syaheem, future spoilers'));
+  assert.ok(!canonicalPublic.includes('nephew who lives nearby'), 'Public canonical context must not leak user persona');
+
+  // 4) Zero duplicate fallbackLore in buildStructuredPresetMessages when userPrompt already contains Canonical Timeline
+  const preset = ext.resolveActivePreset(mockCtx);
+  const builtMsgs = ext.buildStructuredPresetMessages(mockCtx, preset, 'Sys rule', `Header\n${canonicalPublic}\nTask`, { includeRecentChat: false });
+  const joinedMsgs = builtMsgs.map((m: any) => String(m.content || '')).join('\n');
+  assert.equal((joinedMsgs.match(/Klinik Damai/g) || []).length, 1, 'Lorebook must not be double-injected into structured preset messages');
+
+  // 5) WhatsApp Stale-Clone Regression Test (Backfill + Continue with mid-flight normalizeWaData + {message/content/body} fallbacks)
+  const staleCloneForBackfill = { ...workGroup, messages: [...workGroup.messages] };
+  callMode = 'wa_backfill';
+  waMidFlightMutator = () => {
+    // Simulate renderWhatsAppTab replacing ig.whatsapp with newly cloned chat objects while LLM is in flight!
+    ig.whatsapp = ext.normalizeWaData(ig.whatsapp, { name: 'Alin' });
+  };
+  const backfilled = await ext.generateWhatsAppHistoryWithLLM(ig, staleCloneForBackfill, { mode: 'backfill', count: 2 });
+  assert.equal(backfilled.added.length, 2, 'Backfill must parse {message} and {content} fallbacks');
+  const liveAfterBackfill = ext.resolveLiveWaChat(ig, workGroup.id);
+  assert.ok(liveAfterBackfill && liveAfterBackfill.messages.some((m: any) => m.text.includes('hujan lebat')), 'Backfilled messages must land on the LIVE chat in ig.whatsapp.chats, not the stale clone');
+
+  const staleCloneForContinue = { ...liveAfterBackfill, messages: [...liveAfterBackfill.messages] };
+  callMode = 'wa_continue';
+  waMidFlightMutator = () => {
+    ig.whatsapp = ext.normalizeWaData(ig.whatsapp, { name: 'Alin' });
+  };
+  const continued = await ext.generateWhatsAppHistoryWithLLM(ig, staleCloneForContinue, { mode: 'continue', count: 2 });
+  assert.equal(continued.added.length, 2, 'Continue must parse {text} and {body} fallbacks');
+  const liveAfterContinue = ext.resolveLiveWaChat(ig, workGroup.id);
+  assert.ok(liveAfterContinue && liveAfterContinue.messages.some((m: any) => m.text.includes('iced americano')), 'Continued messages must land on the LIVE chat in ig.whatsapp.chats');
+  assert.equal(liveAfterContinue.messages.length, 4, 'Live chat must hold both backfilled + continued messages');
+
+  // 6) Creative Instagram Replies & Dynamic AI Buttons + Session Token Usage Tracking
+  const post: any = {
+    id: 'p_creative',
+    caption: 'Akhirnya balik shift.',
+    visionDesc: longVision,
+    comments: [
+      { id: 'c1', author: 'burner_creepy', text: 'ketatnya baju kak, balik sorang ke tu', isChar: false, persona: 'creepy burner' },
+      { id: 'c2', author: 'nadia_kl', text: 'wey jom supper', isChar: false },
+    ],
+  };
+  callMode = 'ig_dyn_btns';
+  const dynBtns = await ext.generateDynamicReplyButtonsForComment(post, post.comments[0], ig.profile, { count: 3 });
+  assert.equal(dynBtns.length, 3);
+  const dynPrompt = String(quietCalls[quietCalls.length - 1].quietPrompt || '');
+  assert.ok(dynPrompt.includes('WILDLY CREATIVE'), 'Dynamic button generator must push creative, non-flat options');
+
+  callMode = 'ig_reply';
+  const replyDirective = ext.buildReplyToneDirective('auto', 'Alin', dynBtns[0]);
+  assert.ok(replyDirective.includes('creative flair'), 'Reply tone directive must unlock creative wit');
+
+  const creativeReply = await ext.generateCharReplyToComment(post, post.comments[0], ig.profile, { customReplyAction: dynBtns[0] });
+  assert.ok(creativeReply.includes('@burner_creepy'));
+  const replyPrompt = String(quietCalls[quietCalls.length - 1].quietPrompt || '');
+  assert.ok(replyPrompt.includes('KILL BLAND / FLAT / GENERIC REPLIES'), 'Reply generator must enforce creative comeback craft');
+  assert.ok((replyPrompt.match(/ketatnya baju kak/g) || []).length === 1, 'Comment in thread chain must not be duplicated in otherComments');
+
+  // Session token stats should have recorded every LLM call above
+  assert.ok(ext.state.tokenUsageStats.calls >= 4, 'Session token usage tracker must record LLM calls');
+  assert.ok(ext.state.tokenUsageStats.promptTokens > 0 && ext.state.tokenUsageStats.completionTokens > 0);
+
+  // 7) Static checks on UI controls & CSS for v3.21.0
+  const src = fs.readFileSync(path.resolve(process.cwd(), 'index.js'), 'utf8');
+  const css = fs.readFileSync(path.resolve(process.cwd(), 'style.css'), 'utf8');
+  assert.ok(src.includes('id="crp-plot-hide-spoilers"') && src.includes('id="crp-ig-s-token-mode"') && src.includes('id="crp-ig-s-hide-spoilers"') && src.includes('id="crp-ig-token-stats"'));
+  assert.ok(src.includes('wantWaScrollOverride') && src.includes('waScrollToTop') && src.includes('resolveLiveWaChat('));
+  assert.ok(css.includes('.crp-token-stats-bar') && css.includes('.crp-token-chip'));
 });
 
 

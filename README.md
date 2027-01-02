@@ -2,6 +2,18 @@
 
 Turn your character's smartphone into a living **Instagram (`CharGram`) + WhatsApp (`CharWA`) + Private Notes + Plot Director** suite powered by **Gemma 4** (or any active TauriTavern LLM / per-subsystem Connection Profile) + **ComfyUI Qwen-Image-2.1**, with a persistent reference photo library and Lasso/Crop/Resize editor.
 
+## What's New in v3.21.0
+- **Token Economy Engine & Prompt Deduplication (40–60% Fewer Tokens + Better KV Caching):**
+  - Eliminated double/triple injections of lorebooks, chat history, Plot Director snippets, and full IG comment rubrics across every Instagram, WhatsApp, and preset-sandwich call (`getTokenBudget`, `compactPhotoVisual`, `getCompactIgVoiceGuide`, plus KV-cache-friendly static-before-volatile ordering in `buildCanonicalTimelineContext`).
+  - Added **Token Economy Mode** (`Ultra-Lean`, `Balanced`, `Full`) and a live **Session Token & KV Cache** readout in **Settings** (`#crp-ig-s-token-mode`, `#crp-ig-token-stats`), plus a lean ~350-char query builder for WhatsApp **Web Find** (`suggestWaSearchQueryWithLLM`).
+- **Fixed WhatsApp (`CharWA`) History & Continue UI Bug:**
+  - Fixed the stale detached chat-clone bug where clicking **`📜 +15 Earlier History`**, **`✨ Continue (+8)`**, **`🌐 Web Find`**, or **`✨ AI Add Member`** re-rendered `normalizeWaData` mid-flight and mutated an orphaned chat object—causing the toast to report new messages while the UI showed nothing. All handlers and generators now resolve the live chat via `resolveLiveWaChat(ig, chatId)`, accept `text`/`message`/`content`/`body` fallbacks, and scroll cleanly to newly prepended (`waScrollToTop`) or appended (`waScrollToBottom`) messages without `renderIgApp` overriding scroll position.
+- **Anti-Spoiler Shield & Relevance Isolation (Stop Premature Spoilers & Irrelevant User Mentions):**
+  - Added **Hide Future Spoilers (Active Beat Only)** (`settings.plotHideSpoilers`, on by default in **Plot Director** & **Settings**): hides `Planned Endgame` and `UPCOMING PLANNED BEATS` from live RP/social prompts and skips spoiler/endgame/twist-tagged Character Book & World Info entries (`isSpoilerLoreEntry`), keeping the active beat's twist strictly as subtle subtext.
+  - Scoped WhatsApp groups (`buildWaWorldContextBlock`) and public IG calls so non-user groups/public comment sections do **not** inject `{{user}}`'s persona or 1-on-1 RP history—stopping unrelated coworkers and strangers from constantly dragging in your character.
+- **Creative, Razor-Sharp Instagram Replies & Dynamic AI Buttons:**
+  - Upgraded `buildReplyToneDirective`, `generateDynamicReplyButtonsForComment`, `generateDynamicReplyButtonsForPost`, `generateCharReplyToComment`, `generateCharRepliesBatch`, and `generateStoryReplies` to kill flat/dry 3-word templates and unlock genuinely inventive wit, deadpan irony, ego traps, petty genius callbacks, and wildly distinct contextual reply buttons (6–24 words, still honoring her persona, active preset, and zero fake warmth).
+
 ## What's New in v3.20.0
 - **Dynamic AI-Generated Contextual Reply Buttons (No More Rigid Presets!):**
   - Every non-character comment on a CharGram post or Story now arrives with **fresh, AI-generated contextual reply action buttons** (`replyOptions`) tailored specifically to THAT comment, the commenter's motive, the photo (`visionDesc`), her persona/lorebook, and her synced cross-app memory (recent RP chat, Plot beats, Private Notes, WhatsApp drama, and CharGram feed).
